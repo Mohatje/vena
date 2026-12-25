@@ -71,7 +71,10 @@ def write_wix(filename, exe):
         InstallPrivileges="limited")
     add(product, "MajorUpgrade", DowngradeErrorMessage="A newer Vena is already installed.")
     add(product, "MediaTemplate", EmbedCab="yes")
-    add(product, "Icon", Id="Vena.ico", SourceFile=str(exe))
+    from windows import icon_file
+    icon = filename.with_suffix(".ico")
+    icon.write_bytes(icon_file())
+    add(product, "Icon", Id="Vena.ico", SourceFile=str(icon))
     add(product, "Property", Id="ARPPRODUCTICON", Value="Vena.ico")
     add(product, "Property", Id="ARPURLINFOABOUT", Value="https://github.com/Mohatje/vena")
     root = add(product, "Directory", Id="TARGETDIR", Name="SourceDir")
@@ -118,7 +121,7 @@ def package_windows(temp):
     wix = Path(os.environ["WIX"])/"bin"
     run(wix/"candle.exe", "-nologo", "-arch", "x64", "-out", obj, definition)
     run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
-    run(sys.executable, ROOT/"tests/icons_win.py", exe)
+    run(sys.executable, ROOT/"tests/icons_win.py", exe, msi)
     print(f"Windows package {msi.stat().st_size:,} bytes for {exe.stat().st_size:,} executable bytes")
     # This branch runs only on a fresh GitHub-hosted VM.
     if hosted_runner():
