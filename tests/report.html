@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vena · Benchmark explorer</title>
+<style>
+:root{
+ color-scheme:light dark; --bg:#f8f8f7; --paper:#fff; --text:#1e1e22; --muted:#63636b; --border:#dcdce0;
+ --quiet:#f1f1f1; --hover:#f1f5fa; --active:#e4e6eb; --red:#bf382c; --old:#979ba6; --new:#526ca3;
+ --good:#086c52; --bad:#bc402b; --mono:'Cascadia Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;
+ font:14px/1.45 'Segoe UI Variable',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+ --bg:#141415; --paper:#1a1a1c; --text:#f0f0f2; --muted:#acacb3; --border:#363639;
+ --quiet:#222225; --hover:#282c32; --active:#34343b; --red:#ff786e; --old:#82848e; --new:#8faeec;
+ --good:#71d7b6; --bad:#ff8c7f
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-variant-numeric:tabular-nums}
+main{width:min(100%,1180px);padding:24px clamp(12px,3%,34px) 28px;margin:auto}
+header{display:flex;align-items:center;gap:12px;padding:0 0 16px}
+.logo{background:#161618;padding:7px;line-height:0;border-radius:8px;box-shadow:inset 0 0 0 1px #ffffff18}
+h1{font-size:22px;letter-spacing:-.7px;line-height:1.2;font-weight:650;margin:0}
+small,.secondary,.hint,details,footer{font-size:12px;color:var(--muted)}
+mark{font:12px var(--mono);color:var(--muted);background:none;display:inline-block;margin-left:4px;vertical-align:1px}
+.sample{margin-left:auto;text-align:right;font-size:12px;color:var(--muted)}
+.sample b{color:var(--text);font-size:14px;font-weight:600;display:block}
+nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+input,select,button{font:inherit;font-size:13px;border:1px solid var(--border);color:var(--text);background:var(--paper);border-radius:5px;height:33px;padding:4px 9px;min-width:0}
+button,select{cursor:pointer}
+input{flex:1 1 190px}
+button:hover,select:hover{background:var(--hover)}
+.switch{display:inline-flex}
+.switch button{border-radius:0 5px 5px 0}
+.switch button:first-child{border-radius:5px 0 0 5px;border-right:none}
+[aria-pressed=true]{background:var(--active);font-weight:600}
+:focus-visible{outline:2px solid var(--new);outline-offset:1px}
+.hint{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin:6px 0 12px}
+.tally{color:var(--text)}
+.frame{background:var(--paper);border:1px solid var(--border);border-radius:7px}
+table{width:100%;border-spacing:0;border-collapse:separate;table-layout:fixed;text-align:right;font-size:13px}
+th,td{padding:7px 12px;vertical-align:middle;border-top:1px solid var(--border);font-weight:400}
+thead th{font-weight:600;background:var(--quiet);color:var(--muted);border-top:0;font-size:12px;position:sticky;top:0;box-shadow:0 1px 0 var(--border);z-index:1}
+thead th:first-child{border-radius:7px 0 0}
+thead th:last-child{border-radius:0 7px 0 0}
+th:first-child{text-align:left}
+tbody th{font-weight:500;overflow-wrap:anywhere}
+td{font:13px var(--mono);letter-spacing:-.2px;white-space:nowrap}
+tr:hover td,tr:hover th{background:var(--hover)}
+tr.section th{background:var(--quiet);font-size:12px;font-weight:600;padding:6px 12px;text-align:left;color:var(--muted)}
+tr.section:first-child th{border-top:none}
+.old{background:var(--old)}
+.new{background:var(--new)}
+i{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;vertical-align:1px}
+.bar{height:5px;border-radius:1px;margin-block:3px}
+.good{color:var(--good)}
+.bad{color:var(--bad)}
+.ratio{font-weight:600}
+.muted{color:var(--muted)}
+.n{width:6%;font-size:11px;color:var(--muted)}
+.val{width:14%}.bars{width:20%;text-align:left}.delta{width:13%}
+.data{display:block;color:var(--muted);font:11px/1.5 var(--mono);overflow-wrap:anywhere}
+p{margin:7px 0 0}
+details{margin-top:16px;max-width:950px}
+summary{cursor:pointer;color:var(--text);font-weight:600;font-size:13px}
+code{font:12px var(--mono)}
+footer{margin-top:18px;border-top:1px solid var(--border);padding-top:10px}
+footer b{font-weight:600;color:var(--text)}
+#empty{text-align:center;padding:35px 10px;color:var(--muted)}
+#empty button{margin-left:8px}
+@media(max-width:850px){
+ main{padding:16px 13px}th,td{padding:7px 8px}td{font-size:12px}.bars{width:16%}.val,.delta{width:15%}
+ nav{gap:6px}input{flex-basis:160px}select,button{padding-inline:6px}
+}
+@media(max-width:640px){
+ .sample,thead th.bars,.bars,.n{display:none}
+ td{white-space:normal;overflow-wrap:anywhere;letter-spacing:-.3px}
+ .ratio{white-space:nowrap}
+ .secondary{font-size:11px}h1{font-size:19px}header{gap:8px}
+ main{padding:12px 8px}.val{width:21%}.delta{width:19%}
+ .hint{font-size:11px}th,td,tr.section th{padding:7px 5px}th,thead th{font-size:11px}
+ td,.data{font-size:10px}i{width:6px;height:6px;margin-right:3px}
+ mark{font-size:11px;margin:0}nav select{flex:auto}input{order:4;flex-basis:100%}
+}
+.trace td,.trace:hover td{white-space:normal;padding:11px 15px 14px;text-align:left;background:var(--quiet);font:12px/1.45 'Segoe UI Variable',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;letter-spacing:normal}
+.trigger{display:block;width:100%;height:auto;color:inherit;border:none;border-radius:0;text-align:left;background:none;padding:0;line-height:inherit;font:inherit;overflow-wrap:anywhere}
+.trigger::before{content:'›';display:inline-block;width:12px;color:var(--muted);font:15px/1 var(--mono);vertical-align:-1px}
+.trigger[aria-expanded=true]::before{content:'⌄';color:var(--new)}
+tr:has(.trigger){cursor:pointer}
+tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{background:var(--hover)}
+.trigger+.data{padding-left:12px}
+.caption{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 14px;margin-bottom:8px}
+.caption code{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
+.plot{display:flex;align-items:stretch;border-bottom:1px solid var(--border);height:93px;background:linear-gradient(to bottom,var(--border) 1px,transparent 1px);background-size:100% 50%}
+.pair{position:relative;display:flex;flex:1;align-items:flex-end;justify-content:center;gap:2%;max-width:100%;height:auto;padding:0;border:0;background:none;color:var(--muted);cursor:crosshair}
+.pair span{width:37%;max-width:30px;border-radius:2px 2px 0 0}
+.pair:hover,.pair:focus-visible{background:var(--active)}
+.pair b{white-space:nowrap;position:absolute;top:97px;font:10px var(--mono)}
+.axis{margin-top:20px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font:11px/1.55 var(--mono)}
+.readout{color:var(--text);font-variant-numeric:tabular-nums}
+@media (max-width:540px){.pair:nth-child(even) b{display:none}.trace td{padding:10px 6px}.caption{font-size:11px}.pair b{font-size:9px}}
+@media print{body{background:white;color:black}nav,button{display:none}header{padding-top:0}thead th{position:static}main{padding:0}tr{break-inside:avoid}*{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path fill="#ff645c" d="M2.5 4h5.3L12 14l4.2-10h5.3l-7.3 16H9.8z"/></svg></div>
+ <div><h1>Vena <mark>0.1.1 → 0.2.0</mark></h1><div class="secondary">Performance on Windows x64 · <span id="date"></span></div></div>
+ <div class="sample"><b id="totals"></b>Fresh processes · alternating order</div>
+</header>
+<nav aria-label="Filter results">
+ <select aria-label="Workloads" id="suite"><option value="highlights">Highlights</option><option value="all">All workloads</option></select>
+ <select aria-label="Type of measurement" id="type"><option value="all">All metrics</option><option value="time">Time</option><option value="memory">Memory</option><option value="rate">Rate &amp; coverage</option><option value="counter">Other counters</option></select>
+ <input id="query" type="search" spellcheck="false" aria-label="Search every metric" placeholder="Search any workload or metric">
+ <div class="switch" aria-label="Statistic" role="group"><button id="median" aria-pressed="true">Median</button><button id="tail" aria-pressed="false" title="95th percentile across runs">p95</button></div>
+ <button id="reset">Reset</button>
+</nav>
+<div class="hint"><span id="tally" class="tally" role="status"></span><span id="note">Shorter times are better. Each pair has its own scale. Select a row to inspect trials.</span></div>
+<div class="frame">
+<table aria-label="Results for both releases">
+<thead><tr><th scope="col">Workload</th><th scope="col" class="n" title="Measured runs per build">n</th><th scope="col" class="val"><i class="old"></i>0.1.1</th><th scope="col" class="val"><i class="new"></i>0.2.0</th><th scope="col" class="bars">Relative values</th><th scope="col" class="delta">Change</th></tr></thead>
+<tbody id="results"></tbody>
+</table>
+<div id="empty" hidden>No matches in this selection. <button id="clear">Show highlights</button></div>
+</div>
+<details>
+ <summary>How to read these measurements</summary>
+ <p>Each row compares the two builds on one machine. <b>n</b> counts runs per build, excluding warm-ups. Median is the middle value. p95 is the nearest-rank 95th percentile across runs, which can be the highest sample when n is small. A row for a frame p95 summarizes each run’s frame p95. The OS may keep files cached. Fresh processes do not simulate cold boots.</p>
+ <p>For elapsed time, <b>2×</b> means 0.2.0 took half the time. For throughput the ratio is inverted. Change for coverage is in percentage points (pp). Memory is shown in MiB with percent change. Other counters have no preferred direction. A dash means a value was unavailable or a ratio would be undefined. Hover over numbers to see the observed range. Select a row for individual trials, then point to or focus a pair of bars to see both results and which build ran first.</p>
+ <p>Desktop, idle and thumbnail timings use the packaged applications. Model, action, file operation, time-to-fill and motion tests use separate builds with probes. Rendered frames include readback. Motion records the fraction of visible tiles painted at successive inputs. The 16 ms interval is a minimum. The full library tests wait for every visible cell on each page.</p>
+ <p>See <code>README.md</code> in the archive for workload definitions, <code>metadata.json</code> for binary hashes, <code>summary.csv</code> for raw units and <code>raw/</code> for the individual runs. The report works offline.</p>
+</details>
+<footer id="machine"></footer>
+</main>
+<script>
+"use strict";
+const DATA = /* DATA */;
+const $ = id => document.getElementById(id);
+const {rows,meta} = DATA;
+const suites = {
+ desktop:"Desktop",idle:"Idle & resources",media:"Thumbnail grid",sizes:"Folder size",
+ pages:"Page by page",library:"Full libraries",ultra:"Large UHD library",fill:"Time to fill",motion0:"Motion · unpaced",motion16:"Motion · 16 ms minimum",
+ actions:"Rendered actions",models:"Models & search",operations:"File operations"
+};
+const cases = {
+ start1:"Launch · 1k entries",start100:"Launch · 100k entries",open1:"Open · 1k entries",open100:"Open · 100k entries",
+ scan1:"Scan · 1k entries",scan100:"Scan · 100k entries",scroll1:"List scroll · 1k",scroll100:"List scroll · 100k",
+ scroll4k:"List scroll · 100k at 4K",start_warp:"Launch · 100k · WARP",open_warp:"Open · 100k · WARP",
+ scroll_warp:"List scroll · 100k · WARP",idle1:"Idle · 1k entries",idle100:"Idle · 100k entries",idle_warp:"Idle · 100k · WARP",
+ mixed:"50k mixed files",launch:"Launch · 50k mixed files",grid4k:"50k mixed files at 4K",camera:"128 camera JPEGs",screens:"64 UHD PNGs",
+ films:"1,000 UHD videos",films4k:"1,000 UHD videos · 4K window",
+ uhd:"64 UHD videos",space:"55 NASA library photos",clips:"20k HD videos",videos:"500 clips",warp:"50k mixed files · WARP",
+ subset100:"100 mixed files",subset1000:"1k mixed files",subset10000:"10k mixed files",model1:"1k entries",model100:"100k entries",
+ model_media:"50k mixed files",tree:"32,768 files in 273 folders",listing:"100k names",keys:"100k entries",operations:"Local operations"
+};
+const highlights = [
+ ["Desktop",[
+ ["desktop.start1.full_us","Launch to full list · 1k"],
+ ["desktop.start100.full_us","Launch to full list · 100k"],
+ ["desktop.open100.first_us","Open to first rows · 100k"],
+ ["desktop.open100.full_us","Open to full list · 100k"],
+ ["desktop.scroll100.mean_scroll_us","List scroll · mean per input"],
+ ["idle.idle100.rss_bytes","Idle working set · 100k"],
+ ["idle.idle100.cpu_one_core_pct","Idle CPU · one logical core"]
+ ]],
+ ["Keyboard & filesystem",[
+ ["actions.keys.all_67_ns","67 inputs to rendered frames"],
+ ["actions.keys.reverse_ns","Reverse name order · 100k"],
+ ["actions.keys.split_ns","Split the pane · 100k"],
+ ["actions.keys.forward_ns","Return to a watched folder · 100k"],
+ ["actions.keys.back_ns","Back to the small parent folder"],
+ ["actions.keys.complete_ns","Path completion · 100k"],
+ ["actions.keys.refresh_ns","Force a fresh read · 100k"],
+ ["models.model_media.sort_size_ns","Sort by size · 50k files"],
+ ["models.tree.specific_ns","Search a tree · 32,768 files"],
+ ["operations.operations.copy_files_96_ns","Copy 96 small files"],
+ ["operations.operations.move_files_96_ns","Move 96 small files"]
+ ]],
+ ["Thumbnails",[
+ ["media.mixed.first_picture_us","First picture · 50k mixed files"],
+ ["fill.fill_mixed.fill50_us","Half the grid · instrumented"],
+ ["fill.fill_mixed.fill90_us","90% of the grid · instrumented"],
+ ["media.mixed.viewport_us","First 48 tiles · 50k mixed files"],
+ ["media.grid4k.viewport_us","First 675 tiles · 4K window"],
+ ["ultra.films4k.viewport_us","675 UHD video thumbnails · 4K window"],
+ ["media.screens.viewport_us","First 48 tiles · UHD PNGs"],
+ ["media.space.viewport_us","First 48 tiles · NASA photos"],
+ ["media.clips.viewport_us","First 48 tiles · 20k HD videos"],
+ ["library.walk_mixed.elapsed_us","All 50k mixed files"],
+ ["library.walk_clips.elapsed_us","All 20k HD videos"],
+ ["ultra.walk_films.elapsed_us","All 1,000 UHD videos"],
+ ["ultra.films4k.peak_rss","Peak working set · 675 UHD videos"],
+ ["library.walk_mixed.peak_rss","Peak working set · 50k files"],
+ ["library.walk_mixed.cached_bytes","Tile pixels retained at the end"]
+ ]],
+ ["Rapid scrolling through mixed media",[
+ ["media.mixed.scroll_p95_us","Frame p95 · 120 rapid inputs"],
+ ["media.mixed.settle_us","Time to fill after the final input"],
+ ["motion0.mixed.at_input_pct","Tiles visible at input · unpaced"],
+ ["motion16.mixed.at_input_pct","Tiles visible at input · 16 ms minimum"],
+ ["motion0.grid4k.at_input_pct","Tiles visible at input · unpaced 4K"],
+ ["motion0.grid4k.settle_us","Time to fill after final input · 4K"]
+ ]]
+];
+const key = row => row.slice(0,3).join(".");
+const title = row => cases[row[1].replace(/^(walk|fill)_/,"")] || row[1];
+const byKey = new Map(rows.map(r => [key(r),r]));
+const names = new Map(highlights.flatMap(([,a]) => a));
+const type = k => /_(ns|us|ms)$/.test(k) ? "time"
+ : /_bytes$|^peak_(rss|private)$/.test(k) ? "memory"
+ : k.endsWith("_pct") || k==="cells_per_sec" ? "rate" : "counter";
+function scale(k,a,b) {
+ const ms = k.endsWith("_ns") ? 1e6 : k.endsWith("_us") ? 1000 : 1;
+ const max=Math.max(a||0,b||0);
+ if(type(k)==="time") {
+   if(max/ms>=1000) return [ms*1000," s"];
+   if(max && max/ms<.1) return [ms/1000," µs"];
+   return [ms," ms"];
+ }
+ if(type(k)==="memory") return max && max<1048576 ? [1024," KiB"] : [1048576," MiB"];
+ if(k.endsWith("_pct")) return [1,"%"];
+ return k==="cells_per_sec" ? [1,"/s"] : [1,""];
+}
+function digits(n,places=2) {
+ return n.toLocaleString("en-US",{maximumFractionDigits:places});
+}
+function format(n,[unit,suffix]) {
+ if(n==null) return "—";
+ const v = n/unit;
+ if(v>0 && v<.001) return "<0.001"+suffix;
+ return digits(v,v>=100 ? 1 : v<1 ? 3 : 2)+suffix;
+}
+function change(k,a,b) {
+ if(a==null || b==null) return ["—","muted"];
+ if(k.endsWith("_pct")) {
+   const d=b-a;
+   return [(d>0?"+":"")+digits(d,1)+" pp",["before_next_pct","at_input_pct"].includes(k) && Math.abs(d)>=1 ? d>0?"good":"bad":"muted"];
+ }
+ if(type(k)==="memory" && a>0) return [(b>a?"+":"")+digits((b/a-1)*100,1)+"%","muted"];
+ if(type(k)==="time" || k==="cells_per_sec") {
+   if(a<=0||b<=0) return ["—","muted"];
+   const v=k==="cells_per_sec" ? b/a : a/b;
+   const shade=["work_us","video_us","cpu_ms","idle_us","mean_interval_us"].includes(k) ? "muted" : v>=1.05?"good":v<.95?"bad":"muted";
+   return [(v<.01?"<0.01":digits(v))+"×",shade];
+ }
+ const d=b-a;
+ return [d===0?"=":(d>0?"+":"")+digits(d),"muted"];
+}
+const compact=window.matchMedia("(max-width:640px)");
+compact.addEventListener("change",()=>{
+ for(const cell of document.querySelectorAll(".section th,.trace td")) cell.colSpan=compact.matches?4:6;
+});
+let p95=false;
+function tag(parent,type,text,cls="") {
+ const el=document.createElement(type);
+ if(text!=null) el.textContent=text;
+ el.className=cls;
+ parent.appendChild(el);
+ return el;
+}
+const charts=new Map(rows.map((row,i)=>[key(row),DATA.charts[i]]));
+let openKey="";
+function expand(row,button,tr){
+ const previous=document.querySelector(".trace");
+ if(previous) previous.remove();
+ const active=document.querySelector(".trigger[aria-expanded=true]");
+ if(active) active.setAttribute("aria-expanded","false");
+ if(openKey===key(row)){openKey=""; return}
+ openKey=key(row);
+ button.setAttribute("aria-expanded","true");
+ const [offset,pairs]=charts.get(openKey);
+ const metric=row[2],unit=scale(metric,row[7],row[12]);
+ const max=Math.max(0,...pairs.flat().filter(x=>x!=null));
+ const valid=pairs.filter(p=>p.every(x=>x!=null));
+ const elapsed=type(metric)==="time";
+ const more=["before_next_pct","at_input_pct","cells_per_sec"].includes(metric);
+ const relation=elapsed?"Less time":more?"Higher":"Lower";
+ const better=valid.filter(([a,b])=>more?b>a:b<a).length;
+ const ties=valid.filter(([a,b])=>a===b).length;
+ const extra=document.createElement("tr");
+ extra.className="trace";
+ const cell=tag(extra,"td");
+ cell.colSpan=compact.matches?4:6;
+ const headline=tag(cell,"div",null,"caption");
+ tag(headline,"strong",valid.length?"0.2.0 · "+relation+" in "+better+" of "+valid.length+" pairs"+(ties?" · "+ties+" tied":""):"No complete pairs");
+ tag(headline,"code",openKey);
+ const plot=tag(cell,"div",null,"plot");
+ const axis=tag(cell,"div",null,"axis");
+ tag(axis,"span","Range 0 – "+format(max,unit));
+ const cursor=tag(axis,"span",null,"readout");
+ pairs.forEach(([a,b],index)=>{
+   const pair=tag(plot,"button",null,"pair");
+   const msg="Trial "+(index+1)+" · "+format(a,unit)+" → "+format(b,unit)+" · "+((index+offset)%2?"0.2.0":"0.1.1")+" first";
+   pair.setAttribute("aria-label",msg);
+   pair.title=msg;
+   const move=()=>{cursor.textContent=msg};
+   pair.onmouseenter=pair.onfocus=pair.onclick=move;
+   if(!index) move();
+   for(const [x,shade] of [[a,"old"],[b,"new"]]){
+      const bar=tag(pair,"span",null,shade);
+      bar.style.height=(max ? 100*(x||0)/max : 0)+"%";
+      bar.style.minHeight=x>0?"1px":"0";
+   }
+   tag(pair,"b",index+1);
+ });
+ tr.after(extra);
+}
+function draw() {
+ openKey="";
+ const query=$("query").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ const selected=$("suite").value;
+ const mode=$("type").value;
+ const showPicks=selected==="highlights" && !query.length && mode==="all";
+ const view=showPicks ? highlights.map(([name,items])=>[name,items.map(([id])=>byKey.get(id)).filter(Boolean)])
+   : Object.entries(suites).filter(([id])=>selected==="highlights"||selected==="all"||id===selected)
+     .map(([id,name])=>[name,rows.filter(r=>{
+       if(r[0]!==id || mode!=="all" && type(r[2])!==mode) return false;
+       const s=[name,key(r),title(r),names.get(key(r))||"",r[2].replaceAll("_"," ")].join(" ").toLowerCase();
+       return query.every(q=>s.includes(q));
+     })]);
+ const frag=document.createDocumentFragment();
+ let count=0;
+ for(const [name,items] of view) {
+   if(!items.length) continue;
+   const h=tag(tag(frag,"tr",null,"section"),"th",name);
+   h.colSpan=compact.matches?4:6;
+   for(const r of items) {
+     count++;
+     const tr=tag(frag,"tr");
+     const k=r[2],a=r[p95?5:4],b=r[p95?10:9],unit=scale(k,a,b);
+     const label=tag(tr,"th");
+     const button=tag(label,"button",showPicks?names.get(key(r)):title(r),"trigger");
+     button.setAttribute("aria-expanded","false");
+     tr.onclick=()=>expand(r,button,tr);
+     label.scope="row";
+     label.title=key(r);
+     if(!showPicks) tag(label,"span",k,"data");
+     tag(tr,"td",r[3]===r[8]?r[3]:r[3]+"/"+r[8],"n");
+     for(const i of [3,8]) {
+       const td=tag(tr,"td",format(r[i+(p95?2:1)],unit));
+       td.title=r[i]?r[i]+" runs · "+format(r[i+3],unit)+" to "+format(r[i+4],unit):"Unavailable";
+     }
+     const bars=tag(tr,"td",null,"bars");
+     bars.setAttribute("aria-hidden","true");
+     const max=Math.max(a||0,b||0);
+     for(const [x,shade] of [[a,"old"],[b,"new"]]) {
+       const el=tag(bars,"div",null,"bar "+shade);
+       el.style.width=(max ? 100*(x||0)/max : 0)+"%";
+       el.style.minWidth=x>0?"1px":"0";
+     }
+     const [text,cls]=change(k,a,b);
+     tag(tr,"td",text,"ratio "+cls);
+   }
+ }
+ $("results").replaceChildren(frag);
+ $("empty").hidden=count>0;
+ $("median").setAttribute("aria-pressed",String(!p95));
+ $("tail").setAttribute("aria-pressed",String(p95));
+ $("tally").textContent=(p95?"p95":"Median")+" · "+digits(count)+" of "+digits(rows.length)+" metrics"+(!showPicks && selected==="highlights"?" · all workloads":"");
+ $("note").textContent=p95?"Across runs. With fewer than 20 samples, p95 is the highest value.":"Shorter times are better. Each pair of bars has its own scale.";
+}
+function reset(){
+ $("query").value="";
+ $("type").value="all";
+ $("suite").value="highlights";
+ p95=false;
+ draw();
+}
+for(const [id,title] of Object.entries(suites)) {
+ if(rows.some(r=>r[0]===id)) $("suite").add(new Option(title,id));
+}
+$("date").textContent=meta.tested_utc;
+$("totals").textContent=(meta.partial?"Partial · ":"")+digits(meta.workloads)+" workloads · "+digits(meta.measured_processes)+" measured runs";
+$("machine").textContent=[meta.platform,meta.cpu,meta.memory,meta.gpu,meta.disk].filter(Boolean).join("  /  ");
+for(const id of ["suite","type"]) $(id).addEventListener("change",draw);
+$("query").addEventListener("input",draw);
+$("median").onclick=()=>{p95=false; draw()};
+$("tail").onclick=()=>{p95=true; draw()};
+$("reset").onclick=reset;
+$("clear").onclick=reset;
+reset();
+</script>
+</body>
+</html>

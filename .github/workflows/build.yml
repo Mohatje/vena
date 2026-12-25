@@ -46,6 +46,9 @@ jobs:
           python-version: '3.12'
       - name: Verify the release version
         run: python scripts/package_release.py check
+      - name: Recompute published performance data from raw samples
+        if: runner.os == 'Linux'
+        run: python tests/check_report.py
       - name: Linux toolchain and desktop runtime
         if: runner.os == 'Linux'
         run: |

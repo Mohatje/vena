@@ -25,13 +25,15 @@ FIXTURES = ROOT / ".local/fixtures"
 CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MIXED = "media-50000/Library"
 LIBRARIES = {
+    "space": ("space-55/Library",55),
+    "films": ("uhd-1000/Library",1000),
     "mixed": (MIXED, 50000), "camera": ("camera-128/Library", 128),
     "screens": ("screens-64/Library", 64), "uhd": ("uhd-64/Library", 64),
     "clips": ("clips-20000/Library", 20000), "videos": ("subsets/videos/Library", 500),
     **{f"subset{i}": (f"subsets/{i}/Library", i) for i in (100, 1000, 10000)},
 }
 MEDIA = {**LIBRARIES, "launch": LIBRARIES["mixed"], "warp": LIBRARIES["mixed"],
-         "grid4k": LIBRARIES["mixed"],
+         "grid4k": LIBRARIES["mixed"], "films4k": LIBRARIES["films"],
          **{"walk_"+k:v for k,v in LIBRARIES.items()}}
 CASES = {
     "scan1": ("--bench", 1000), "scan100": ("--bench", 100000),
@@ -41,6 +43,7 @@ CASES = {
 }
 EXTRA = ("scroll1","scroll100","scroll4k","scroll_warp","idle1","idle100","idle_warp")
 DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "listing":"-listing", "keys":"-keys", "operations":"-ops"}
+DIAGNOSTIC.update({"fill_"+name:"-fill" for name in ("mixed","grid4k","camera","screens","uhd","space","clips","films4k")})
 DEFAULT = [*CASES,"scroll100","mixed"]
 
 
@@ -103,10 +106,22 @@ def record(exe, case):
         values = perf.trial(exe,*CASES[case], software=case.endswith("_warp"))
         values.pop("case")
         return values,[]
+    if case.startswith("fill_"):
+        target=case.removeprefix("fill_")
+        folder,n=MEDIA[target]
+        width,height=(3840,2160) if target in ("grid4k","films4k") else (1200,750)
+        data,_=run(exe,["--width",str(width),"--height",str(height),"--bench-media",FIXTURES/folder])
+        values={k:int(v) for k,v in re.findall(r"(\w+)=(\d+)",data)
+                if k.startswith("fill") or k in ("entries","cell_counts","assembled")}
+        expected=675 if target in ("grid4k","films4k") else 48
+        assert values["entries"]==n and values["cell_counts"]==values["assembled"]==expected,data
+        times=[values["fill"+label+"_us"] for label in ("_first","25","50","75","90","100")]
+        assert times[0]>0 and times==sorted(times),data
+        return values,[]
     if case in MEDIA:
         folder,n = MEDIA[case]
         walk=case.startswith("walk_")
-        hd=case=="grid4k"
+        hd=case in ("grid4k","films4k")
         raw,frames = measure_media.profile(exe,FIXTURES/folder,walk,case=="warp",None,
                                           case=="launch",(3840,2160) if hd else (1200,750))
         assert raw["entries"]==n and raw["visible"]==min(n,675 if hd else 48),raw

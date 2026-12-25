@@ -39,12 +39,15 @@ def build(source, probe, output, interval_ms=16):
             boundary = "    if stats.idle {"
             assert code.count(boundary)==1
             timing.write_text(code.split(boundary)[0] + "    action_frame(mut stats,mut s,sh,mut scene)\n}\n", encoding="utf-8")
+        elif probe == "fill":
+            from pace import instrument_fill
+            instrument_fill(path)
         elif probe == "motion":
             from pace import instrument
             instrument(path, interval_ms)
         else:
             path.write_text(content.split("pub fn main() -> u8 {")[0], encoding="utf-8")
-        if probe != "motion":
+        if probe not in ("motion","fill"):
             shutil.copyfile(ROOT/"tests"/(probe+"_probe.blood"), folder/"src/bench_probe.blood")
         if probe == "operations" and not (folder/"src/copy_batch.blood").exists():
             entry = folder/"src/bench_probe.blood"
@@ -57,7 +60,7 @@ def build(source, probe, output, interval_ms=16):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("probe", choices=["explorer","listing","interactive","preview","decoder","operations","motion"])
+    parser.add_argument("probe", choices=["explorer","listing","interactive","preview","decoder","operations","motion","fill"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--interval-ms",type=int,choices=range(0,51),default=16)
