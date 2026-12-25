@@ -1,4 +1,4 @@
-"""Check compact Windows row counts and spacing in actual rendered PNGs."""
+"""Check compact row counts and spacing in actual rendered PNGs."""
 import argparse
 from pathlib import Path
 from statistics import median

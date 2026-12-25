@@ -11,7 +11,7 @@ def capture(exe, gallery):
     gallery.mkdir(exist_ok=True, parents=True)
     (ROOT/"out").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"out", prefix="frames-") as directory:
-        repo = Path(directory)/"Projects"/"Vena"
+        repo = Path(directory)/"Studio"/"Development"/"Projects"/"Vena"
         for name in ("src","native","tests","scripts"):
             shutil.copytree(ROOT/name, repo/name,ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("package.blood","package.lock","README.md","DESIGN.md"):
@@ -31,6 +31,7 @@ def capture(exe, gallery):
             ("path","path","dark",960,550,"src"),
             ("tabs","tabs","light",780,490,"src"),
             ("marks","marks","dark",1040,680,"src"),
+            ("overview","marks","dark",1200,750,"src"),
         ):
             png = gallery/(label+".png")
             run(exe,"--headless-daemon","--shot",png,"--"+theme,"--scene",scene,

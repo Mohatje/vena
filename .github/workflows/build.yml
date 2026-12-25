@@ -24,10 +24,13 @@ jobs:
         include:
           - os: windows-2025
             target: windows-x64
+            app: dist/Vena.exe
           - os: ubuntu-24.04
             target: linux-x64
+            app: dist/vena
           - os: macos-15
             target: macos-arm64
+            app: dist/Vena.app/Contents/MacOS/Vena
     env:
       GIT_TERMINAL_PROMPT: 0
       BLOOD_THREADS: 8
@@ -52,9 +55,8 @@ jobs:
           echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
       - name: Download and verify toolchains
         run: python scripts/ci_tools.py
-      - name: Install pixel-test dependency
-        if: runner.os != 'macOS'
-        run: python -m pip install --disable-pip-version-check Pillow==12.3.0
+      - name: Install pixel-test dependencies
+        run: python -m pip install --disable-pip-version-check Pillow==12.3.0 ${{ runner.os != 'Windows' && 'imageio-ffmpeg==0.6.0' || '' }}
       - name: Test Windows
         if: runner.os == 'Windows'
         env:
@@ -63,14 +65,12 @@ jobs:
         run: |
           clang --version
           ./scripts/test.ps1 -Release
-      - name: Build Windows and check density
+      - name: Build Windows
         if: runner.os == 'Windows'
         env:
           BLOOD_UI_FORCE_WARP: 1
         shell: pwsh
-        run: |
-          ./scripts/build.ps1
-          python tests/density.py dist/Vena.exe
+        run: ./scripts/build.ps1
       - name: Test and build Linux
         if: runner.os == 'Linux'
         run: |
@@ -83,16 +83,26 @@ jobs:
           clang --version
           sh scripts/build.sh
           codesign --verify --deep --strict --verbose=2 dist/Vena.app
-      - name: Run rendered grid tests
-        if: runner.os != 'macOS'
+      - name: Check density, wide grids, orientation and damaged images
         env:
           BLOOD_UI_FORCE_WARP: 1
         run: |
-          python tests/media_render.py dist/${{ runner.os == 'Windows' && 'Vena.exe' || 'vena' }}
+          python tests/density.py ${{ matrix.app }}
+          python tests/media_render.py ${{ matrix.app }} --full ${{ runner.os != 'Windows' && '--videos' || '' }}
+      - name: Capture the native layouts in a disposable project tree
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        run: python tests/gallery.py ${{ matrix.app }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frames-${{ matrix.target }}
+          path: out/gallery/*.png
+          retention-days: 3
+          if-no-files-found: error
       - name: Exercise timing and coverage on the packaged executable
         env:
           BLOOD_UI_FORCE_WARP: 1
-        run: python tests/ci_perf.py dist/${{ runner.os == 'Windows' && 'Vena.exe' || runner.os == 'macOS' && 'Vena.app/Contents/MacOS/Vena' || 'vena' }}
+        run: python tests/ci_perf.py ${{ matrix.app }}
       - name: Package native app and verify installed files
         env:
           BLOOD_UI_FORCE_WARP: 1
