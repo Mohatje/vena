@@ -11,6 +11,8 @@ struct Work {
     early: bool = false
     completion: bool = false
     prefix: str = ""
+    // Populated only for an in-memory sort of an existing listing.
+    snapshot:Vec<Entry> = []
 }
 struct Reply {
     id: u64
@@ -47,8 +49,9 @@ fn wake(host:u64) needs {Native} {
 }
 fn send_early(job:Work,files:Vec<Entry>,output:std.sync.Channel<Reply>,host:u64) needs {Native} {
     let partial=files.clone()
-    arrange(mut partial,job.order)
-    let reply=Reply {id:job.id,listing:Listing {files:partial},early:true,order:job.order}
+    arrange(mut partial,Sort {})
+    let index=order_index(partial,job.order.by)
+    let reply=Reply {id:job.id,listing:Listing {files:partial,index},early:true,order:job.order}
     if output.try_send(move reply) is .Ok(_) { wake(host) }
 }
 fn matches_query(terms:Vec<str>,key:str) -> bool {
@@ -60,8 +63,14 @@ fn matches_query(terms:Vec<str>,key:str) -> bool {
     true
 }
 
-fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Channel<Reply>,host:u64) -> Reply needs {Native} {
+fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native} {
     let reply=Reply {id:job.id,listing:Listing {},order:job.order}
+    if !job.snapshot.is_empty() {
+        if slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
+            reply.listing.index=order_index(job.snapshot,job.order.by)
+        }
+        return reply
+    }
     let recursive=job.search!=""
     let terms=std.text.split_whitespace(lower(job.search))
     let queue:Vec<str>=[""]
@@ -83,7 +92,8 @@ fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Cha
             if m.error!=0 && dir_index==1 {
                 if !recursive && !job.completion && Native.is_file(job.path)!=0 {
                     reply.target=leaf(job.path)
-                    reply.listing=read_folder(parent(job.path),job.order)
+                    reply.listing=read_folder(parent(job.path),Sort {})
+                    reply.listing.index=order_index(reply.listing.files,job.order.by)
                     // FindFirstFile returns the on-disk spelling. A typed
                     // path may have different casing on Windows.
                     let folded=lower(reply.target)
@@ -128,7 +138,7 @@ fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Cha
                 break
             }
             if early && reply.listing.files.len()==first {
-                send_early(job,reply.listing.files,output,host)
+                send_early(job,reply.listing.files,output,host.load(.Acquire))
                 early=false
             }
             if recursive && reply.listing.files.len()>=25000 {capped=true;break}
@@ -149,11 +159,12 @@ fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Cha
         reply.note.push("$invalid names skipped (invalid UTF-8)")
     }
     if slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
-        arrange(mut reply.listing.files,job.order)
+        arrange(mut reply.listing.files,Sort {})
+        reply.listing.index=order_index(reply.listing.files,job.order.by)
     }
     reply
 }
-fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:u64,slot:std.sync.Atomic<u64>,scanners:Scanners) needs {Native} {
+fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>,slot:std.sync.Atomic<u64>,scanners:Scanners) needs {Native} {
     loop {
         let job=try {input.recv()?} catch {std.sync.ChannelClosed {}=>break}
         if scanners.stop.load(.Acquire) {break}
@@ -161,7 +172,7 @@ fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:u64,s
         let reply=scan(job,slot,scanners,output,host)
         if slot.swap(0,.AcqRel)!=job.id {continue}
         if output.send(move reply) is .Err(_) {break}
-        wake(host)
+        wake(host.load(.Acquire))
     }
 }
 fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
@@ -173,6 +184,7 @@ fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
             if req.id==0 || req.sent {continue}
             let work=Work {id:req.id,path:req.to.path.clone(),order:s.tabs[t].panes[i].order,
                 search:req.to.search.clone(),hidden:s.hidden,early:req.how is .Open && req.to.focus==""}
+            if req.sort_only {work.snapshot=s.tabs[t].panes[i].files.clone()}
             if jobs.try_send(move work) is .Ok(_) { s.tabs[t].panes[i].pending.sent=true }
         }
     }
@@ -191,7 +203,16 @@ fn accept(mut s:State,move reply:Reply) -> bool {
                 s.tabs[t].panes[i].pending.to.focus=reply.target.clone()
                 s.tabs[t].panes[i].pending.to.revealed=reply.target.clone()
             }
-            if s.tabs[t].panes[i].order!=reply.order { arrange(mut reply.listing.files,s.tabs[t].panes[i].order) }
+            if s.tabs[t].panes[i].pending.sort_only {
+                s.tabs[t].panes[i].pending=Request {}
+                s.tabs[t].panes[i].apply_order(move reply.listing.index,s.hidden)
+                if s.tab==t && s.side()==i {s.last_click=0}
+                reveal(mut s,t,i)
+                return true
+            }
+            if s.tabs[t].panes[i].order.by!=reply.order.by {
+                reply.listing.index=order_index(reply.listing.files,s.tabs[t].panes[i].order.by)
+            }
             let quiet=s.tabs[t].panes[i].pending.quiet
             let changed=s.tabs[t].panes[i].finish(reply.id,move reply.listing,s.hidden,if reply.early {.Partial}else{.Complete})
             if s.tabs[t].panes[i].fault!="" { s.say(s.tabs[t].panes[i].fault.clone(),true) }

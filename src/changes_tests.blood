@@ -93,3 +93,65 @@ test "a trash confirmation or rename skips items changed since the prompt opened
         assert std.sys.Fs.read_text(dest)?=="new version"
     }
 }
+
+test "small file copies preserve names, identity checks, progress and undo order" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-copy")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let from=join(root,"Source")
+        let dest=join(root,"Out")
+        assert Native.create(from,1)==0 && Native.create(dest,1)==0
+        for i in 0..28u64 {std.sys.write_text(join(from,"$i.txt"),"item $i")?}
+        std.sys.write_text(join(dest,"1.txt"),"keep me")?
+        let p=Pane {path:from.clone(),files:read_folder(from,Sort {}).files}
+        p.rescan(false)
+        p.select_all()
+        let job=p.file_job(.Copy,dest.clone())
+        assert small_copies(job)
+        assert !small_copies(p.file_job(.Move,dest.clone()))
+        std.sys.write_text(join(from,"11.txt"),"edited since selection")?
+        Native.start()
+        Native.cancel()
+        let cancelled=execute_batch(job.clone())
+        assert cancelled.cancelled && cancelled.completed==0 && read_folder(dest,Sort {}).files.len()==1
+        Native.start()
+        let result=execute_batch(move job)
+        assert !result.cancelled && result.completed==27 && result.skipped==1 && result.kept==1
+        assert result.issue.contains("changed") && result.undo.items.len()==27
+        assert Native.progress(0)==28 && Native.progress(1)==0 && Native.progress(2)==0
+        assert std.sys.Fs.read_text(join(dest,"1.txt"))?=="keep me"
+        assert std.sys.Fs.read_text(join(dest,"1 (2).txt"))?=="item 1"
+        assert Native.is_file(join(dest,"11.txt"))==0
+        for i in 0..27u64 {
+            let item=result.undo.items[i]
+            let n=if i<11 {i}else{i+1}
+            assert item.original==join(from,"$n.txt")
+            assert std.sys.Fs.read_text(item.current)?=="item $n"
+            assert item.contents.len()==1 && item.identity.unchanged(status_of(item.current))
+        }
+    }
+}
+
+test "collision lookup still checks aliases and chooses the first unoccupied slot" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-names")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let original=join(root,"Test.txt")
+        std.sys.write_text(original,"new data")?
+        let dest=join(root,"Copies")
+        assert Native.create(dest,1)==0
+        for i in 1..=64u64 {
+            if i==42 {continue}
+            let name=sibling("Test.txt",false,i)
+            assert Native.create(join(dest,name),0)==0
+        }
+        Native.start()
+        let result=execute(Job {kind:.Copy,paths:[original],dest:dest.clone()})
+        assert result.completed==1 && result.kept==1 && result.file==join(dest,"Test (42).txt")
+        assert std.sys.Fs.read_text(result.file)?=="new data"
+        assert std.sys.Fs.read_text(join(dest,"Test (41).txt"))?==""
+        assert std.sys.Fs.read_text(join(dest,"Test (43).txt"))?==""
+    }
+}

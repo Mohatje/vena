@@ -1,0 +1,361 @@
+namespace vena
+
+fn scaled_pane(count:u64,dirs:u64) -> Pane {
+    let source=Listing {}
+    for i in 0..count {
+        let name="record-$i.md"
+        source.files.push(Entry {name:name.clone(),key:name,bytes:i+1,flags:if i<dirs {1u32}else{0u32}})
+    }
+    let p=Pane {}
+    p.begin(1,Spot {path:"temp"},.Open)
+    let _=p.finish(1,move source,false)
+    p
+}
+
+fn verify_rows(p:Pane) {
+    for i in 1..p.rows.len() {
+        assert !(compare_entries(p.row(i-1),p.row(i),p.order) is .Greater)
+    }
+}
+
+test "direction changes reverse groups in place with cursor and marked names intact" {
+    let s=State {}
+    s.tabs[0].panes[0]=scaled_pane(33000,100)
+    s.tabs[0].panes[0].point(109)
+    for i in [3u64,5u64,102u64,109u64] {s.tabs[0].panes[0].mark(i)}
+    let normal=s.active().selection()
+    do_sort(mut s,.Name)
+    assert s.active().pending.id==0 && s.active().order.desc
+    assert s.active().row(0).name=="record-99.md"
+    assert s.active().row(99).name=="record-0.md"
+    assert s.active().row(100).name=="record-32999.md"
+    assert s.active().name()=="record-109.md"
+    assert s.active().marked_bytes==213 && s.active().marked_files==2
+    let ids=s.active().ordered_marks()
+    assert ids.len()==4 && ids[0]==5 && ids[1]==3 && ids[2]==109 && ids[3]==102
+    assert s.active().file_job(.Copy).paths==s.active().selection()
+    verify_rows(s.active())
+    do_sort(mut s,.Name)
+    assert s.active().pending.id==0 && !s.active().order.desc && s.active().selection()==normal
+    assert s.active().cursor==109
+    verify_rows(s.active())
+}
+
+test "narrow, broaden and replace a filter match a fresh scan in both orders" {
+    for flip in [false,true] {
+        let p=scaled_pane(173,12)
+        p.files[55].flags=2
+        p.files[56].flags=2
+        p.revealed=p.files[55].name.clone()
+        p.rescan(false)
+        if flip {p.reorder(.Name,false)}
+        let refpane=p.clone()
+        for value in ["r"," REc ","record-","record-5","record-55","55","55.md","miss","missing","  ",".MD"] {
+            p.refilter(value.clone(),false,"record-55.md")
+            refpane.filter=value.clone()
+            refpane.rescan(false,"record-55.md")
+            assert p.rows==refpane.rows && p.cursor==refpane.cursor
+            assert p.marked.len()==0 && p.top==0
+            verify_rows(p)
+            p.mark(0)
+        }
+        let name=p.name()
+        p.reorder(.Size,false)
+        assert p.applied.by is .Size && p.name()==name
+        verify_rows(p)
+    }
+}
+
+test "range extension shrinks and crosses its anchor and can resume after direct marks" {
+    let p=scaled_pane(140,12)
+    p.point(40)
+    for at in [120u64,119u64,118u64,60u64,39u64,3u64,43u64,40u64,0u64,139u64,139u64,1u64] {
+        p.point(at,.Extend)
+        let lo=std.num.min(at,40u64)
+        let hi=std.num.max(at,40u64)
+        let total=0u64
+        let n=0u64
+        for i in 0..140u64 {
+            let yes=i>=lo && i<=hi
+            assert p.marked.contains(i)==yes
+            if yes && i>=12 {total+=i+1;n+=1}
+        }
+        assert p.marked_bytes==total && p.marked_files==n && p.marked.len()==hi-lo+1
+    }
+    p.mark(13)
+    p.mark(133)
+    p.point(39,.Extend)
+    assert p.marked.len()==2 && p.marked.contains(39) && p.marked.contains(40)
+    p.select_all()
+    p.point(41,.Extend)
+    assert p.marked.len()==2 && p.marked.contains(41)
+    p.point(80,.Keep)
+    p.point(81,.Extend)
+    assert p.marked.len()==2 && p.marked.contains(80)
+}
+
+test "empty, hidden and folder-only results retain sort direction through reload" {
+    for count in [0u64,1u64,11u64] {
+        let p=scaled_pane(count,count)
+        p.reorder(.Name,false)
+        verify_rows(p)
+        p.refilter("!absent!",false,"")
+        p.reorder(.Name,false)
+        p.refilter("",false,"")
+        verify_rows(p)
+        p.reorder(.Name,false)
+        let source=scaled_pane(25,1)
+        let spot=p.spot()
+        p.begin(2,move spot,.Reload)
+        assert p.finish(2,Listing {files:move source.files},false)
+        assert p.applied.desc && p.order.desc && p.row(1).name=="record-24.md"
+        verify_rows(p)
+    }
+}
+
+test "key prefix sorts like natural comparison with ties, padding and extreme digit runs" {
+    let source:Vec<Entry>=[]
+    let zeros=""
+    let nines=""
+    for _i in 0..270u64 {zeros.push("0");nines.push("9")}
+    for label in ["a0","a00","a000","a0!","a01","a10","a:","a/","a00000000000000000001",
+                  "a0b","a.4","Alpha.txt","alpha.txt","ALPHA.txt","0000000000000012.mov",
+                  "2024-12-01 09-01-03","😀.txt","Å.Σ","α.σ","İ","a$nines","a${zeros}1","a$zeros"] {
+        source.push(Entry {name:label.clone(),key:lower(label)})
+    }
+    for i in 0..8200u64 {
+        let j=(i*3847)%8209
+        let ext=match j%7 {
+            0=>"tar.gz"
+            1=>"JPG"
+            2=>"zz😊"
+            3=>"項目"
+            4=>"abc123456789xyz"
+            5=>"abc123456789xy0"
+            _=>""
+        }
+        let stub=if j%3==0 {"prefix-longer-than-16-"} else if j%5==1 {"X"} else {"x"}
+        let name="$stub${j%12}-$j.$ext"
+        let flags=(if j%9==0 {1u32}else{0u32}) | (if j%13==0 {2u32}else{0u32})
+        // Mixed directories, duplicate keys and high bytes exercise every radix pass.
+        let bytes=if j%17==0 {0u64}else{(j%37)<<((i%8)*8)}
+        let stamp=if j%4==0 {18446744073709551615u64}else{(j%97)*9859969}
+        source.push(Entry {name:name.clone(),key:lower(name),bytes,stamp,flags})
+    }
+    let want=source.clone()
+    want.sort_unstable_by {a,b=>compare_entries(a,b,Sort {})}
+    arrange(mut source,Sort {})
+    let p=Pane {files:source,path:"temp"}
+    p.rescan(true)
+    for i in 0..want.len() {assert p.row(i).name==want[i].name}
+    for by in [Column.Size,Column.Modified,Column.Kind,Column.Name] {
+        for _pass in 0..2u64 {
+            p.reorder(by,true)
+            want.sort_unstable_by {a,b=>compare_entries(a,b,p.order)}
+            assert p.rows.len()==want.len()
+            for i in 0..want.len() {assert p.row(i).name==want[i].name}
+        }
+        p.refilter("prefix-longer",false,"")
+        verify_rows(p)
+        for id in p.rows {assert !p.files[id].hidden() && p.files[id].key.contains("prefix-longer")}
+        p.refilter("",true,"")
+        verify_rows(p)
+    }
+}
+
+test "a pending metadata sort can be replaced without corrupting the visible order" {
+    provide { Native } {
+        let s=State {seq:1}
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        s.tabs[0].panes[0]=scaled_pane(33000,100)
+        s.tabs[0].panes[0].point(30000)
+        s.tabs[0].panes[0].mark(30000)
+        s.tabs[0].panes[0].mark(199)
+        let focused=s.active().name()
+        do_sort(mut s,.Modified)
+        assert s.active().pending.sort_only && s.active().applied.by is .Name
+        let stale=s.active().pending.id
+        submit(mut s,q.jobs,q.scans)
+        do_sort(mut s,.Size)
+        submit(mut s,q.jobs,q.scans)
+        assert !accept(mut s,Reply {id:stale,listing:Listing {}})
+        q.service(s)
+        if q.results.try_recv() is .Ok(reply) {assert accept(mut s,move reply)}
+        else {assert false}
+        assert s.active().name()==focused && s.active().applied.by is .Size
+        assert s.active().order.desc && s.active().ordered_marks()[0]==30000
+        assert s.active().marked_files==2 && s.active().marked_bytes==30201
+        verify_rows(s.active())
+        do_sort(mut s,.Kind)
+        do_sort(mut s,.Name)
+        assert s.active().pending.id==0 && s.active().name()==focused
+        assert s.active().selection().len()==2 && s.active().ordered_marks()[0]==199
+        do_sort(mut s,.Kind)
+        s.visit("new-target")
+        assert s.active().applied==s.active().order && !s.active().pending.sort_only
+        verify_rows(s.active())
+    }
+}
+
+test "duplicates require a clean watch and keep navigation, filters and marks independent" {
+    let s=State {seq:2}
+    s.tabs[0].panes[0]=scaled_pane(120,5)
+    assert !s.can_duplicate()
+    s.watches[0]=Watch {handle:1,path:"temp"}
+    s.tabs[0].panes[0].reorder(.Size,false)
+    s.tabs[0].panes[0].refilter("record-1",false,"record-113.md")
+    s.tabs[0].panes[0].mark(4)
+    assert s.can_duplicate()
+    s.toggle_split()
+    assert s.active().pending.id==0 && s.active().name()=="record-113.md"
+    assert s.active().marked.len()==0 && s.active().filter=="record-1"
+    assert s.active().rows==s.tabs[0].panes[0].rows
+    s.tabs[0].panes[1].reorder(.Name,false)
+    s.tabs[0].panes[1].point(0)
+    s.tabs[0].side=0
+    assert s.active().name()=="record-113.md" && s.active().marked.len()==1
+    s.toggle_split()
+    s.add_tab("temp")
+    assert s.active().rows.len()==120 && s.active().marked.len()==0
+    assert s.active().filter=="" && s.active().cursor==0 && s.active().order.by is .Size
+    s.watches[0].dirty=true
+    s.add_tab("temp")
+    assert s.active().pending.id!=0
+}
+
+test "sibling fast path preserves order, deduplication and parent coverage" {
+    let dir=join("outer","folder")
+    let a=join(dir,"one")
+    let b=join(dir,"two")
+    let c=join(b,"child")
+    assert direct_siblings([a.clone(),b.clone(),a.clone()])
+    assert !direct_siblings([a.clone(),b.clone(),c.clone()])
+    assert selected_roots([a.clone(),b.clone(),a.clone()])==[a.clone(),b.clone()]
+    assert selected_roots([c.clone(),a.clone(),b.clone(),b.clone()])==[a.clone(),b.clone()]
+    assert selected_roots([b.clone(),a.clone(),c.clone()])==[b.clone(),a.clone()]
+    let p=scaled_pane(80,0)
+    p.mark(3)
+    p.mark(4)
+    assert p.file_job(.Copy).local_siblings
+    p.search="one"
+    assert !p.file_job(.Copy).local_siblings
+}
+
+test "Tab completes against a clean listing and reads new names after a notification" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=sys_path(9,temp.path())
+        defer temp.close_quiet()
+        assert Native.create(join(dir,"Book 10.md"),0)==0
+        assert Native.create(join(dir,"Book 2.md"),0)==0
+        assert Native.create(join(dir,".note"),0)==0
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let s=State {seq:1}
+        defer close_watches(mut s)
+        s.tabs[0].panes[0].begin(1,Spot {path:dir.clone()},.Open)
+        let listing=read_folder(dir,Sort {})
+        assert s.tabs[0].panes[0].finish(1,move listing,false)
+        let _=watch_visible(mut s)
+        let live=s.can_duplicate()
+        s.tabs[0].panes[0].reorder(.Name,false)
+        s.tabs[0].panes[0].refilter("10",false,"")
+        s.mode=.Path
+        s.edit.set("boo")
+        complete_path(mut s,false)
+        submit_completion(mut s,q.jobs)
+        if live {assert s.completion.id==0}
+        q.service(s)
+        while q.results.try_recv() is .Ok(r) {let _=accept(mut s,move r)}
+        assert s.completion.choices.len()==2 && s.edit.value==join(dir,"Book 2.md")
+        s.completion=Completion {}
+        s.edit.set(".n")
+        complete_path(mut s,false)
+        submit_completion(mut s,q.jobs)
+        q.service(s)
+        while q.results.try_recv() is .Ok(r) {let _=accept(mut s,move r)}
+        assert s.edit.value==join(dir,".note")
+        if live {
+            s.mode=.Browse
+            s.toggle_split()
+            assert s.active().pending.id==0
+            assert Native.create(join(dir,"Book 1.md"),0)==0
+            let now=std.perf.now_ns()
+            while !s.active().refresh && std.perf.now_ns()-now<500000000 {
+                poll_watch(mut s,0)
+            }
+            assert s.active().refresh && s.tabs[0].panes[0].refresh && !s.can_duplicate()
+            s.mode=.Path
+            s.completion=Completion {}
+            s.edit.set("boo")
+            complete_path(mut s,false)
+            submit_completion(mut s,q.jobs)
+            assert s.completion.sent
+            q.service(s)
+            while q.results.try_recv() is .Ok(r) {let _=accept(mut s,move r)}
+            assert s.completion.choices.len()==3 && s.edit.value==join(dir,"Book 1.md")
+        }
+    }
+}
+
+test "quick history reuses only a live, unchanged listing and expires on the clock" {
+    if std.os.macos() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-history")?
+        defer temp.close_quiet()
+        let dir=sys_path(9,temp.path())
+        let child=join(dir,"sub")
+        assert Native.create(child,1)==0
+        for change in 0..4u64 {
+            let s=State {now_ms:1000,seq:1}
+            defer close_watches(mut s)
+            let p=scaled_pane(2500,0)
+            p.path=dir.clone()
+            p.point(1500)
+            s.tabs[0].panes[0]=move p
+            let _=watch_visible(mut s)
+            if s.watches[0].handle==0 {return}
+            s.visit(child.clone())
+            assert !watch_visible(mut s)
+            assert s.recent.handle!=0
+            let id=s.active().pending.id
+            assert accept(mut s,Reply {id,listing:Listing {}})
+            let _=watch_visible(mut s)
+            if change==1 {assert Native.create(join(dir,"added.txt"),0)==0}
+            if change==2 {s.now_ms+=21000}
+            if change==3 {s.on_focus=true}
+            s.history(true)
+            let restored=watch_visible(mut s)
+            assert s.recent.handle==0
+            if change==0 {
+                assert restored && s.active().pending.id==0
+                assert s.active().path==dir && s.active().name()=="record-1500.md"
+                assert s.active().forward.len()==1 && s.watches[0].path==dir
+                assert s.watches[0].handle!=0 && s.active().files.len()==2500
+            } else {
+                assert !restored && s.active().pending.id!=0
+                assert s.active().pending.to.path==dir && s.active().path==child
+            }
+        }
+    }
+}
+
+test "startup can use a partial listing without losing a queued final reply" {
+    let q=Pipeline.new(false,1)
+    defer q.release()
+    defer q.close()
+    let partial=mock_pictures(384)
+    let ready=std.sync.Atomic.new<bool>(false)
+    assert q.results.try_send(Reply {id:1,listing:partial,early:true}) is .Ok(_)
+    assert q.results.try_send(Reply {id:1,listing:mock_pictures(500)}) is .Ok(_)
+    let preview=startup_prefetch(q.results,q.thumbs,ready,"photos",false,600)
+    assert preview.keys.len()==TILE_BOOT
+    assert preview.reply is .Some(r) && r.early
+    ready.store(true,.Release)
+    let none=startup_prefetch(q.results,q.thumbs,ready,"photos",false,40)
+    assert none.keys.is_empty() && none.reply is .None
+    assert q.results.try_recv() is .Ok(last) && !last.early && last.listing.files.len()==500
+}

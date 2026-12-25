@@ -13,10 +13,17 @@ enum Media { Other, Picture, SystemImage, Video }
 @derive(Copy,Eq)
 enum JpegDecoder { Auto, System, Portable }
 fn media_type(name:str) -> Media {media_extension(extension(name))}
+fn media_type_key(key:str) -> Media {media_extension(suffix(key))}
 fn media_extension(ext:str) -> Media {
-    if among(ext,["jpg","jpeg","jpe","jfif","png","gif","bmp","webp","qoi","ppm"]) {return .Picture}
-    if among(ext,["tif","tiff","heic","heif","avif","dng","nef","arw","cr2","cr3","raf","rw2","orf"]) {return .SystemImage}
-    if among(ext,["mp4","mov","m4v","mkv","avi","webm","wmv"]) {return .Video}
+    let n = ext.len()
+    if n < 3 || n > 4 { return .Other }
+    if ext == "jpg" || ext == "png" || ext == "webp" || ext == "jpeg" || ext == "gif" ||
+       ext == "bmp" || ext == "jpe" || ext == "jfif" || ext == "qoi" || ext == "ppm" { return .Picture }
+    if ext == "mp4" || ext == "mov" || ext == "m4v" || ext == "mkv" ||
+       ext == "avi" || ext == "webm" || ext == "wmv" { return .Video }
+    if ext == "tif" || ext == "tiff" || ext == "heic" || ext == "heif" || ext == "avif" ||
+       ext == "dng" || ext == "nef" || ext == "arw" || ext == "cr2" || ext == "cr3" ||
+       ext == "raf" || ext == "rw2" || ext == "orf" { return .SystemImage }
     .Other
 }
 struct Raster {
@@ -115,7 +122,7 @@ fn decode_raster(data:[u8],bx:u64,by:u64,codec:JpegDecoder=.Auto) -> Raster need
     decode_checked(data,head,bx,by,codec)?
 }
 
-fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.Auto) -> Raster needs {Native} fails {image.Error} {
+fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.Auto,reduced_only:bool=false) -> Raster needs {Native} fails {image.Error} {
     let jpeg=head.format is .Jpeg
     let caps=image.Caps {max_pixels:if jpeg {JPEG_PIXELS}else{STILL_PIXELS},max_chunks:4096}
     let width=head.w.to_u64()
@@ -124,19 +131,19 @@ fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.A
     let code=if jpeg {orientation(data)}else{1u64}
     let (w,h)=if code>=5 {fit(width,height,by,bx)}else{fit(width,height,bx,by)}
     let r=Raster {w,h,sw:if code>=5 {height}else{width},sh:if code>=5 {width}else{height}}
-    // The portable scaled IDCT wins on small files. At camera resolutions
-    // the Windows JPEG codec usually reaches a reduced frame sooner.
-    let cutoff=if bx<=TILE_W_PX {2100000u64}else{1200000u64}
-    let native=codec is .System || (codec is .Auto && width*height>cutoff)
-    if jpeg && native && std.os.windows() {
+    // With a cached WIC factory, Windows JPEG and PNG codecs stream-scale directly
+    // to the thumbnail box faster and with much lower peak memory than full RGBA decode.
+    let wic_ok = (jpeg && !(codec is .Portable)) || (head.format is .Png && codec is .Auto)
+    if wic_ok && std.os.windows() {
         let n=w*h*4
         let rgba=Vec.filled<u8>(n,0)
-        if Native.jpeg(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0 {
+        if Native.reduce_image(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0 {
             r.pixels=move rgba
-            orient_small(mut r,code)
+            if jpeg { orient_small(mut r,code) }
             return r
         }
     }
+    if reduced_only {return Raster {}}
     if jpeg {
         let scale=if w*8<=width && h*8<=height {1u32}
             else if w*4<=width && h*4<=height {2u32}

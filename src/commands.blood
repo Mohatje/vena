@@ -115,9 +115,7 @@ fn set_mode(mut s:State, mode:Mode, value:str="") {
 fn update_filter(mut s:State,move value:str, focus:str="") {
     let t=s.tab
     let i=s.side()
-    s.tabs[t].panes[i].filter = move value
-    s.tabs[t].panes[i].top = 0
-    s.tabs[t].panes[i].rescan(s.hidden,focus)
+    s.tabs[t].panes[i].refilter(move value,s.hidden,focus)
     reveal(mut s,t,i)
 }
 fn cancel_mode(mut s:State) {
@@ -167,13 +165,17 @@ fn switch_tab(mut s:State,t:u64) {
 fn do_sort(mut s:State,col:Column) {
     let t = s.tab
     let side = s.side()
-    if s.active().files.len()>32768 && !s.active().leaving() {
-        // Sorting the entire folder can exceed the frame budget. Keep the
-        // visible list and cursor interactive until the worker responds.
+    if !(col is .Name) && col!=s.active().applied.by && s.active().files.len()>32768 && !s.active().leaving() {
+        // Use the scanner pool for large sorts. A fresh read is only needed
+        // when replacing an unfinished scan, never for a complete listing.
+        let local=s.active().pending.id==0 || s.active().pending.sort_only
         let spot=s.active().spot()
         s.tabs[t].panes[side].sort_by(col)
+        let requested=s.active().order
         s.go(move spot,.Reload)
+        s.tabs[t].panes[side].order=requested
         s.tabs[t].panes[side].pending.quiet=true
+        s.tabs[t].panes[side].pending.sort_only=local
         return
     }
     s.tabs[t].panes[side].reorder(col,s.hidden)

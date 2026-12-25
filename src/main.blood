@@ -149,7 +149,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
             let _=sh.set_theme(if s.dark {.Dark}else{.Light})
             scene.invalidate()
         }
-        if !shot {watch_visible(mut s)}
+        if !shot && watch_visible(mut s) {scene.invalidate()}
         let early=!q.serial && !s.active().pending.sent && s.active().pending.id!=0 && !s.active().pending.quiet
         submit_completion(mut s,q.jobs)
         submit(mut s,q.jobs,q.scans)
@@ -226,62 +226,89 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     configure(mut s,o)
     if o.profile {std.sys.Stdio.eprintln("config_us=${(std.perf.now_ns()-o.start)/1000}")}
     if o.bench { return measure(s.launch) }
-    let mode = if o.shot != "" || (o.profile && !std.os.windows()) { ui.SurfaceMode.Headless {scale:.Scale1x} } else {
-        ui.SurfaceMode.Standard {start_hidden:o.profile,tabbed:true, min_w_pt:590.0, min_h_pt:360.0}
-    }
-    if o.software {Native.software(1)}
-    let sh = ui.Window.open(s.width,s.height,"Vena",if s.dark { .Dark } else { .Light },mode)
-    if o.software {Native.software(0)}
-    if !sh.is_open() { std.sys.Stdio.eprintln("Could not open a Blood desktop window"); return 2 }
-    if o.profile {std.sys.Stdio.eprintln("window_us=${(std.perf.now_ns()-o.start)/1000}")}
-    defer sh.close()
-    let host = if o.shot != "" || (o.profile && !std.os.windows()) { 0u64 } else { sh.host_handle() }
-    if host!=0 {
-        let attach=Native.attach(host)
-        if attach!=0 {s.pointer.local_only=true;s.now_ms=std.perf.now_ns()/1000000;s.say("Desktop integration · ${os_error(attach)}",true)}
-    }
-    defer Native.detach()
-    defer Native.close_media()
     let serial=std.tasks.Tasks.width()<2 || std.tasks.Tasks.carrier_limit()<5
     let limit=std.tasks.Tasks.carrier_limit()
     let width=std.tasks.Tasks.width()
-    let budget=std.num.clamp(width/2,1u64,8u64)
+    let budget=std.num.clamp(if width>=12 {width-4} else {width/2},1u64,12u64)
     let readers=if serial || limit<=5 {0u64}else{std.num.min(budget,limit-5)}
     if o.media {std.sys.Stdio.eprintln("readers=$readers width=$width carriers=$limit")}
     let q=Pipeline.new(serial,readers)
-    let status=run_workers(mut s,mut sh,o,host,q,q.jobs,q.results,q.looks,q.looked,q.writes,q.done,q.scans,q.thumbs,q.pictures,q.generation,q.heavy)
+    q.generation.store(1,.Release)
+    // Start the scanner before opening the native window. A late reply
+    // wakes the window using the handle installed after GPU initialization.
+    if !serial {submit(mut s,q.jobs,q.scans)}
+    let status=run_workers(mut s,o,q,q.jobs,q.results,q.looks,q.looked,q.writes,q.done,q.scans,q.thumbs,q.pictures,q.generation,q.host,q.heavy)
     q.release()
     status
 }
 
-fn run_workers(mut s:State,mut sh:ui.Window,o:Options,host:u64,q:Pipeline,
+fn run_workers(mut s:State,o:Options,q:Pipeline,
     jobs:std.sync.Channel<Work>,results:std.sync.Channel<Reply>,
     looks:std.sync.Channel<Look>,looked:std.sync.Channel<Looked>,
     writes:std.sync.Channel<Job>,done:std.sync.Channel<Outcome>,scans:Scanners,
     thumbs:std.sync.Channel<Thumbnail>,pictures:std.sync.Channel<Produced>,generation:std.sync.Atomic<u64>,
-    heavy:std.sync.Channel<u64>) -> u8
+    host_atom:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> u8
     needs {Native,ui.WindowHost,std.tasks.Tasks,std.sys.Stdio,std.sys.Fs} {
     let serial=q.serial
     let readers=q.readers
-    scope(max_concurrency=14) {
-        let one=fork {if !serial {worker(jobs,results,host,scans.left,scans)}}
-        let two=fork {if !serial {worker(jobs,results,host,scans.right,scans)}}
-        let viewer=fork {if !serial {look_worker(looks,looked,host)}}
-        let writer=fork {if !serial {change_worker(writes,done,host)}}
-        let a=fork {if readers>=1 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let b=fork {if readers>=2 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let c=fork {if readers>=3 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let d=fork {if readers>=4 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let e=fork {if readers>=5 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let f=fork {if readers>=6 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let g=fork {if readers>=7 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let h=fork {if readers>=8 {thumbnail_worker(thumbs,pictures,generation,heavy,host)}}
-        let code=run_window(mut s,mut sh,o,q)
+    let mode = if o.shot != "" || (o.profile && !std.os.windows()) { ui.SurfaceMode.Headless {scale:.Scale1x} } else {
+        ui.SurfaceMode.Standard {start_hidden:o.profile,tabbed:true, min_w_pt:590.0, min_h_pt:360.0}
+    }
+    let do_pre=!serial && s.active().grid && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
+    let pre_path=if do_pre {s.active().pending.to.path.clone()}else{""}
+    let pre_hidden=s.hidden
+    let pre_m=layout(s,true)
+    let pre_vis=pre_m.lines*pre_m.cols
+    let window_ready=std.sync.Atomic.new<bool>(false)
+    scope(max_concurrency=19) {
+        let one=fork {if !serial {worker(jobs,results,host_atom,scans.left,scans)}}
+        let two=fork {if !serial {worker(jobs,results,host_atom,scans.right,scans)}}
+        let viewer=fork {if !serial {look_worker(looks,looked,host_atom)}}
+        let writer=fork {if !serial {change_worker(writes,done,host_atom)}}
+        let a=fork {if readers>=1 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let b=fork {if readers>=2 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let c=fork {if readers>=3 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let d=fork {if readers>=4 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let e=fork {if readers>=5 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let f=fork {if readers>=6 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let g=fork {if readers>=7 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let h=fork {if readers>=8 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let i=fork {if readers>=9 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let j=fork {if readers>=10 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let k=fork {if readers>=11 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let l=fork {if readers>=12 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let pre=fork {
+            if do_pre {startup_prefetch(results,thumbs,window_ready,pre_path,pre_hidden,pre_vis)}
+            else {Preload {}}
+        }
+        if o.software {Native.software(1)}
+        let sh = ui.Window.open(s.width,s.height,"Vena",if s.dark { .Dark } else { .Light },mode)
+        if o.software {Native.software(0)}
+        window_ready.store(true,.Release)
+        let preload=match pre.join() { .Ok(v) => v, .Err(_) => Preload {} }
+        let opened=sh.is_open()
+        let code=if !opened {
+            std.sys.Stdio.eprintln("Could not open a Blood desktop window")
+            2u8
+        } else {
+            if o.profile {std.sys.Stdio.eprintln("window_us=${(std.perf.now_ns()-o.start)/1000}")}
+            let host = if o.shot != "" || (o.profile && !std.os.windows()) { 0u64 } else { sh.host_handle() }
+            if host!=0 {
+                let attach=Native.attach(host)
+                if attach!=0 {s.pointer.local_only=true;s.now_ms=std.perf.now_ns()/1000000;s.say("Desktop integration · ${os_error(attach)}",true)}
+            }
+            if !serial {host_atom.store(host,.Release)}
+            for key in move preload.keys { let _=s.gallery.inflight.insert(move key) }
+            if move preload.reply is .Some(reply) {let _=accept(mut s,move reply)}
+            let rc=run_window(mut s,mut sh,o,q)
+            close_watches(mut s)
+            let _=persist(mut s,true)
+            if !s.inspect.texture.is_none() {sh.release_image(s.inspect.texture)}
+            free_strips(s.gallery,mut sh)
+            rc
+        }
+        host_atom.store(0,.Release)
         q.close()
-        close_watches(mut s)
-        let _=persist(mut s,true)
-        if !s.inspect.texture.is_none() {sh.release_image(s.inspect.texture)}
-        free_strips(s.gallery,mut sh)
         let _=a.join()
         let _=b.join()
         let _=c.join()
@@ -290,10 +317,19 @@ fn run_workers(mut s:State,mut sh:ui.Window,o:Options,host:u64,q:Pipeline,
         let _=f.join()
         let _=g.join()
         let _=h.join()
+        let _=i.join()
+        let _=j.join()
+        let _=k.join()
+        let _=l.join()
         let _=one.join()
         let _=two.join()
         let _=viewer.join()
         let _=writer.join()
+        if opened {
+            Native.detach()
+            sh.close()
+        }
+        Native.close_media()
         code
     }
 }

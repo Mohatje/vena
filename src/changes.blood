@@ -71,6 +71,9 @@ struct Job {
     kind:Change = .Copy
     paths:Vec<str> = []
     listed:Map<str,Listed> = Map.new()
+    // Set only by file_job for a regular directory. Clipboard and drop
+    // payloads, even our own round trips, must still be deduplicated.
+    local_siblings:bool = false
     dest:str = ""
     undo:Batch = Batch {}
     sequence:u64 = 0
@@ -221,6 +224,26 @@ fn undo_one(item:Record) -> str needs {Native} {
     ""
 }
 
+// After repeated collisions, one bounded enumeration saves thousands of
+// per-name handle opens. Missing or unmatched names still go through the
+// native lookup (including case aliases), then an exclusive create or move.
+fn occupied_names(dir:str) -> Set<str> needs {Native} {
+    let names:Set<str>=Set.new()
+    let m=Meta {}
+    let h=Native.dir_open(dir,mut m)
+    if h==0 {return names}
+    defer Native.dir_close(h)
+    let bytes=std.buf.filled<u8>(4096,0)
+    for i in 0..16384u64 {
+        if i%128==0 && Native.stopped()!=0 {break}
+        let n=Native.dir_next(h,mut m,mut std.buf.slice_u8_mut(mut bytes,0,4096))
+        if n==0 {break}
+        let value=std.text.from_utf8_slice(std.buf.slice_u8(bytes,0,n)) ?? ""
+        if value!="" {let _=names.insert(move value)}
+    }
+    names
+}
+
 fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native} {
     let kind=job.kind
     let dest=job.dest
@@ -258,11 +281,18 @@ fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native} {
     let to=if kind is .Rename {dest.clone()} else {join(dest,name)}
     if (kind is .Rename | .Move) && to==source {return "Already in this folder"}
     if !(kind is .Rename) {
+        let taken:Set<str>=Set.new()
         while status_of(to).error==0 {
-            if Native.stopped()!=0 {return "Cancelled"}
-            index+=1
-            if index>10000 {return "Too many files with the same name"}
-            to=join(dest,sibling(name,before.directory(),index))
+            if index==12 {taken=occupied_names(dest)}
+            loop {
+                if Native.stopped()!=0 {return "Cancelled"}
+                index+=1
+                if index>10000 {return "Too many files with the same name"}
+                let candidate=sibling(name,before.directory(),index)
+                if taken.contains(candidate) {continue}
+                to=join(dest,candidate)
+                break
+            }
         }
     }
     if kind is .Rename | .Move {
@@ -295,15 +325,34 @@ fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native} {
     ""
 }
 
+// A regular pane contains direct siblings. A single shared prefix check
+// avoids allocating every ancestor of every file in a large selection.
+fn direct_siblings(paths:Vec<str>) -> bool {
+    if paths.is_empty() {return true}
+    let prefix=join(parent(paths[0]),"")
+    let skip=prefix.len()
+    let slash=sep()
+    for path in paths {
+        if path.len()<=skip || !path.starts_with(prefix) || path[skip..path.len()].contains(slash) {return false}
+    }
+    true
+}
+
 // Explicitly selected parents cover all their descendants in recursive results.
 fn selected_roots(paths:Vec<str>) -> Vec<str> {
     let all:Set<str>=Set.new()
     let roots:Vec<str>=[]
     let seen:Set<str>=Set.new()
+    roots.reserve(paths.len())
+    if direct_siblings(paths) {
+        for path in paths {
+            if seen.insert(path.clone()) {roots.push(path.clone())}
+        }
+        return roots
+    }
     for path in paths {let _=all.insert(path.clone())}
     for path in paths {
-        if seen.contains(path) { continue }
-        let _=seen.insert(path.clone())
+        if !seen.insert(path.clone()) {continue}
         let dir=parent(path)
         let covered=false
         while dir!="" {
@@ -340,7 +389,8 @@ fn execute(move job:Job) -> Outcome needs {Native} {
         let why=apply_one(job,"",mut r)
         if why=="" {r.completed=1} else {r.problem(job.dest,why)}
     } else {
-        let paths=if job.paths.len()>1 {selected_roots(job.paths)} else {std.mem.replace(mut job.paths,[])}
+        let siblings=job.paths.len()<=1 || (job.local_siblings && job.listed.len()==job.paths.len())
+        let paths=if siblings {std.mem.replace(mut job.paths,[])} else {selected_roots(job.paths)}
         for path in paths {
             if Native.stopped()!=0 {r.cancelled=true;break}
             let issue=apply_one(job,path,mut r)
@@ -352,11 +402,11 @@ fn execute(move job:Job) -> Outcome needs {Native} {
     if Native.stopped()!=0 {r.cancelled=true}
     r
 }
-fn change_worker(jobs:std.sync.Channel<Job>,done:std.sync.Channel<Outcome>,host:u64) needs {Native} {
+fn change_worker(jobs:std.sync.Channel<Job>,done:std.sync.Channel<Outcome>,host:std.sync.Atomic<u64>) needs {Native,std.tasks.Tasks} {
     loop {
         let job=try {jobs.recv()?} catch {std.sync.ChannelClosed {}=>break}
-        let result=execute(move job)
+        let result=execute_batch(move job)
         if done.send(move result) is .Err(_) {break}
-        wake(host)
+        wake(host.load(.Acquire))
     }
 }

@@ -1,0 +1,92 @@
+namespace vena
+
+// Files stay in ascending natural name order for the lifetime of a listing.
+// Sort only IDs and keep ties stable. A direction change can then reverse the
+// visible rows within each group without losing the cursor or the selection.
+fn order_index(files:Vec<Entry>,by:Column) -> Vec<u64> {
+    let ids:Vec<u64>=[]
+    if by is .Name || files.len()<2 {return ids}
+    let dirs=0u64
+    while dirs<files.len() && files[dirs].folder() {dirs+=1}
+    if by is .Kind && dirs==files.len() {return ids}
+    if by is .Size | .Modified {
+        let i=1u64
+        while i<files.len() {
+            if i!=dirs && (if by is .Size {files[i-1].bytes>files[i].bytes}
+                           else {files[i-1].stamp>files[i].stamp}) {break}
+            i+=1
+        }
+        if i==files.len() {return ids}
+    }
+    ids.reserve(files.len())
+    for i in 0..files.len() {ids.push(i)}
+    if files.len()<2048 {
+        ids.sort_by {a,b=>compare_entries(files[a],files[b],Sort {by})}
+        return ids
+    }
+    let keys:Vec<u64>=[]
+    keys.reserve(files.len())
+    if by is .Kind {extension_ranks(files,mut keys)}
+    else if by is .Size {for e in files {keys.push(e.bytes)}}
+    else {for e in files {keys.push(e.stamp)}}
+    radix_order(mut ids,keys,dirs)
+    ids
+}
+
+// A large collection usually has many occurrences of a few file types.
+// Rank only the distinct (already folded) suffixes. The empty key sorts first.
+fn extension_ranks(files:Vec<Entry>,mut keys:Vec<u64>) {
+    let known:Map<str,u64>=Map.new()
+    let names:Vec<str>=[]
+    for e in files {
+        if e.folder() {keys.push(0);continue}
+        let ext=suffix(e.key)
+        let id=known.get(ext) ?? names.len()
+        if id==names.len() {
+            let _=known.insert(ext[0..ext.len()].clone(),id)
+            names.push(ext[0..ext.len()].clone())
+        }
+        keys.push(id)
+    }
+    let order:Vec<u64>=[]
+    for i in 0..names.len() {order.push(i)}
+    order.sort_unstable_by {a,b=>std.text.cmp(names[a],names[b])}
+    let rank=std.buf.filled<u64>(names.len(),0)
+    for i in 0..names.len() {rank[order[i]]=i}
+    for key in mut keys {key=rank[key]}
+}
+
+// Stable least-significant-byte sort. Ignore byte positions shared by all
+// keys, e.g. high timestamp bits and all but one byte of common type ranks.
+fn radix_order(mut ids:Vec<u64>,keys:Vec<u64>,dirs:u64) {
+    let varying=0u64
+    for key in keys {varying= varying | (key ^ keys[0])}
+    if varying==0 {return}
+    let scratch=ids.clone()
+    for pos in 0..8u64 {
+        let shift=pos*8
+        if ((varying>>shift)&255)==0 {continue}
+        let offsets=std.buf.filled<u64>(256,0)
+        for key in keys {offsets[(key>>shift)&255]+=1}
+        let base=0u64
+        for i in 0..256u64 {
+            let count=offsets[i]
+            offsets[i]=base
+            base+=count
+        }
+        for id in ids {
+            let bucket=(keys[id]>>shift)&255
+            scratch[offsets[bucket]]=id
+            offsets[bucket]+=1
+        }
+        std.mem.swap(mut ids,mut scratch)
+    }
+    if dirs==0 || dirs==ids.len() {return}
+    let folder=0u64
+    let file=dirs
+    for id in ids {
+        if id<dirs {scratch[folder]=id;folder+=1}
+        else {scratch[file]=id;file+=1}
+    }
+    std.mem.swap(mut ids,mut scratch)
+}

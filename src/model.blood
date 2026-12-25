@@ -19,6 +19,8 @@ struct Request {
     to: Spot = Spot {}
     quiet: bool = false
     streaming: bool = false
+    sort_only: bool = false
+    checked: bool = false
     how: Travel = .Open
 }
 
@@ -31,6 +33,12 @@ struct Pane {
     search: str = ""
     order: Sort = Sort {}
     grid: bool = false
+    // "order" may be requested while a worker computes a new index.
+    // "applied" always describes the current rows, including during cancel.
+    applied:Sort = Sort {}
+    index:Vec<u64> = []
+    range_lo:u64 = 0
+    range_end:u64 = 0
     files: Vec<Entry> = []
     rows: Vec<u64> = []
     marked: Set<u64> = Set.new()
@@ -70,6 +78,7 @@ struct State {
     dark: bool = true
     theme: str = "system"
     refresh_theme:bool = false
+    recent:Recent = Recent {}
     watches:[Watch;2] = [Watch {},Watch {}]
     on_focus:bool = false
     next_watch:u64 = 0
@@ -148,14 +157,47 @@ fn Pane.title(p: Pane) -> str {
     leaf(p.pending.to.path)
 }
 
+fn reverse_grouped(mut ids:Vec<u64>,files:Vec<Entry>) -> u64 {
+    let n=ids.len()
+    let dirs=0u64
+    while dirs<n && files[ids[dirs]].folder() {dirs+=1}
+    if dirs==0 || dirs==n {ids.reverse();return dirs}
+    for i in 0..(dirs/2) {ids.swap(i,dirs-i-1)}
+    for i in 0..((n-dirs)/2) {ids.swap(dirs+i,n-i-1)}
+    dirs
+}
+
+fn mirrored(row:u64,dirs:u64,n:u64) -> u64 {
+    if row>=n {return 0}
+    if row<dirs {dirs-row-1} else {dirs+n-row-1}
+}
+
+// Iterating every visible row to copy three paths becomes costly in a
+// large directory. Sort only those IDs unless most of the list is marked.
+fn Pane.ordered_marks(p:Pane) -> Vec<u64> {
+    let ids:Vec<u64>=[]
+    ids.reserve(p.marked.len())
+    if p.marked.len()*16<p.rows.len() {
+        for id in p.marked.items_view() {ids.push(id)}
+        if p.applied.by is .Name {
+            ids.sort()
+            if p.applied.desc {let _=reverse_grouped(mut ids,p.files)}
+        } else {
+            ids.sort_unstable_by {a,b=>compare_entries(p.files[a],p.files[b],p.applied)}
+        }
+    } else {
+        for id in p.rows {if p.marked.contains(id) {ids.push(id)}}
+    }
+    ids
+}
+
 fn Pane.selection(p: Pane) -> Vec<str> {
     let paths: Vec<str> = []
     if p.marked.len() == 0 {
         if p.cursor < p.rows.len() { paths.push(p.target()) }
     } else {
-        for id in p.rows {
-            if p.marked.contains(id) { paths.push(join(p.path, p.files[id].name)) }
-        }
+        paths.reserve(p.marked.len())
+        for id in p.ordered_marks() {paths.push(join(p.path,p.files[id].name))}
     }
     paths
 }
@@ -166,49 +208,97 @@ fn Job.add_row(mut job:Job,base:str,e:Entry) {
     job.paths.push(move path)
 }
 fn Pane.file_job(p:Pane,kind:Change,move dest:str="") -> Job {
-    let job=Job {kind,dest}
+    let job=Job {kind,dest,local_siblings:p.search==""}
     if p.marked.len()==0 || kind is .Rename {
         if p.cursor<p.rows.len() {job.add_row(p.path,p.row(p.cursor))}
     } else {
-        for id in p.rows {
-            if p.marked.contains(id) {job.add_row(p.path,p.files[id])}
-        }
+        job.paths.reserve(p.marked.len())
+        for id in p.ordered_marks() {job.add_row(p.path,p.files[id])}
     }
     job
 }
 
-fn Pane.rescan(mut p: Pane, hidden: bool, focus: str = "") {
+fn Pane.rescan(mut p:Pane,hidden:bool,focus:str="") {
+    p.rebuild(hidden,focus,false)
+}
+priv fn Pane.rebuild(mut p:Pane,hidden:bool,focus:str,keep_marks:bool) {
     let q = lower(p.filter.trim())
     p.rows.clear()
-    p.unmark_all()
+    if !keep_marks {p.unmark_all()} else {p.range_end=0}
     p.cursor = 0
     p.chosen = false
-    for i in 0..p.files.len() {
+    let found=false
+    p.rows.reserve(p.files.len())
+    for pos in 0..p.files.len() {
+        let i=if p.index.is_empty() {pos}else{p.index[pos]}
         if !hidden && p.files[i].hidden() && p.files[i].name!=p.revealed { continue }
         if q != "" && !p.files[i].key.contains(q) { continue }
-        if p.files[i].name == focus { p.cursor = p.rows.len() }
+        if focus!="" && p.files[i].name==focus {p.cursor=p.rows.len();found=true}
         p.rows.push(i)
+    }
+    if p.applied.desc {
+        let dirs=reverse_grouped(mut p.rows,p.files)
+        if found {p.cursor=mirrored(p.cursor,dirs,p.rows.len())}
     }
     p.anchor = p.cursor
     p.top = std.num.min(p.cursor, p.top)
     p.revision += 1
 }
 
+// A narrower substring can only remove current matches. Preserve their
+// existing order. Edits that can reintroduce a row require a full scan.
+fn Pane.refilter(mut p:Pane,move value:str,hidden:bool,focus:str) {
+    let old=lower(p.filter.trim())
+    let q=lower(value.trim())
+    p.filter=move value
+    p.top=0
+    if old=="" || !q.contains(old) {
+        p.rescan(hidden,focus)
+        return
+    }
+    p.unmark_all()
+    p.cursor=0
+    p.chosen=false
+    let n=0u64
+    for i in 0..p.rows.len() {
+        let id=p.rows[i]
+        if !p.files[id].key.contains(q) {continue}
+        if focus!="" && p.files[id].name==focus {p.cursor=n}
+        p.rows[n]=id
+        n+=1
+    }
+    p.rows.truncate(n)
+    p.anchor=p.cursor
+    p.revision+=1
+}
+
 fn Pane.sort_by(mut p:Pane, col:Column) {
     p.order.desc = if p.order.by == col { !p.order.desc } else { col is .Modified | .Size }
     p.order.by = col
 }
+fn Pane.apply_order(mut p:Pane,move index:Vec<u64>,hidden:bool) {
+    let focus=p.name()
+    p.applied=p.order
+    p.index=move index
+    p.rebuild(hidden,focus,true)
+}
 fn Pane.reorder(mut p: Pane, col: Column, hidden: bool) {
-    let focus = p.name()
-    let keep: Set<str> = Set.new()
-    for id in p.marked.items_view() { let _ = keep.insert(p.files[id].name.clone()) }
     p.sort_by(col)
-    arrange(mut p.files, p.order)
-    p.rescan(hidden, focus)
-    for i in 0..p.rows.len() {
-        let id=p.rows[i]
-        if keep.contains(p.files[id].name) {p.include(id)}
+    if p.pending.sort_only {p.pending=Request {}}
+    if p.order==p.applied {return}
+    if col==p.applied.by {
+        let dirs=reverse_grouped(mut p.rows,p.files)
+        p.applied=p.order
+        p.cursor=mirrored(p.cursor,dirs,p.rows.len())
+        p.anchor=p.cursor
+        p.top=std.num.min(p.cursor,p.top)
+        p.range_end=0
+        p.chosen=false
+        p.revision+=1
+        return
     }
+    let index=order_index(p.files,col)
+    p.apply_order(move index,hidden)
 }
 
 fn remember(mut stack: Vec<Spot>, move spot: Spot) {
@@ -218,6 +308,7 @@ fn remember(mut stack: Vec<Spot>, move spot: Spot) {
 }
 
 fn Pane.begin(mut p: Pane, id: u64, move to: Spot, how: Travel) {
+    if p.pending.sort_only {p.order=p.applied}
     p.pending = Request { id, to, how }
     p.fault = ""
 }
@@ -263,6 +354,8 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
     p.top = req.to.top
     p.snapshot=id
     p.files = move listed.files
+    p.applied=p.order
+    p.index=move listed.index
     p.fault = ""
     let chosen=req.how is .Reload && p.chosen
     p.rescan(hidden, req.to.focus)
@@ -338,8 +431,43 @@ fn State.open_selected(mut s: State) {
     else { s.open_target = move target }
 }
 
+// Reuse a complete, watched local listing when opening the same folder.
+// The copy owns its own row order, filter and selection. Unwatched shares,
+// searches, pending scans and very large snapshots still use the worker.
+fn State.can_duplicate(s:State) -> bool {
+    let p=s.active()
+    let w=s.watches[s.side()]
+    p.path!="" && p.search=="" && p.pending.id==0 && !p.refresh && p.fault==""
+        && p.snapshot!=0 && p.files.len()<=200000 && !s.on_focus && !s.transfer.active
+        && w.handle!=0 && w.path==p.path && !w.dirty
+}
+
+priv fn Pane.duplicate(p:Pane,id:u64,hidden:bool,split:bool) -> Pane {
+    let copy=Pane {path:p.path.clone(),order:p.order,applied:p.applied,grid:p.grid,
+        files:p.files.clone(),index:p.index.clone(),snapshot:id}
+    if split {
+        copy.filter=p.filter.clone()
+        copy.revealed=p.revealed.clone()
+        copy.top=p.top
+        copy.cursor=p.cursor
+        copy.anchor=p.cursor
+    }
+    if split || (p.filter=="" && p.revealed=="") {copy.rows=p.rows.clone()}
+    else {copy.rescan(hidden)}
+    copy
+}
 fn State.add_tab(mut s: State, move target: str) {
     let tab = Tab {}
+    if target==s.active().path && s.can_duplicate() {
+        let id=s.next_id()
+        s.next_watch=0
+        tab.panes[0]=s.active().duplicate(id,s.hidden,false)
+        s.tabs.push(move tab)
+        s.tab=s.tabs.len()-1
+        s.last_click=0
+        s.notice=""
+        return
+    }
     tab.panes[0].order = s.active().order
     tab.panes[0].grid = s.active().grid
     s.tabs.push(move tab)
@@ -364,6 +492,17 @@ fn State.toggle_split(mut s: State) {
     } else {
         let dest = s.active().spot()
         if dest.path == "" { return }
+        if s.can_duplicate() {
+            let id=s.next_id()
+            s.next_watch=0
+            let other=s.active().duplicate(id,s.hidden,true)
+            s.tabs[t].panes[1]=move other
+            s.tabs[t].split=true
+            s.tabs[t].side=1
+            s.last_click=0
+            s.notice=""
+            return
+        }
         s.tabs[t].panes[1].order=s.active().order
         s.tabs[t].panes[1].grid=s.active().grid
         s.tabs[t].split = true
@@ -373,6 +512,7 @@ fn State.toggle_split(mut s: State) {
 }
 
 fn Pane.unmark_all(mut p:Pane) {
+    p.range_end=0
     p.marked.clear()
     p.marked_bytes=0
     p.marked_files=0
@@ -385,6 +525,7 @@ priv fn Pane.include(mut p:Pane,id:u64) {
 }
 fn Pane.mark(mut p: Pane, at: u64) {
     if at >= p.rows.len() { return }
+    p.range_end=0
     let id = p.rows[at]
     if !p.marked.remove(id) { p.include(id) }
     else if !p.files[id].folder() {
@@ -403,9 +544,25 @@ fn Pane.point(mut p: Pane, at: u64, selection: Selection = .Replace) {
     p.chosen=true
     p.cursor = index
     if selection is .Extend {
-        p.unmark_all()
-        for i in std.num.min(index,p.anchor)..=std.num.max(index,p.anchor) { let id=p.rows[i];p.include(id) }
+        let lo=std.num.min(index,p.anchor)
+        let end=std.num.max(index,p.anchor)+1
+        // Consecutive Shift moves share an anchor. Touch only the edges
+        // that changed, including when crossing the anchor.
+        let old_lo=p.range_lo
+        let old_end=p.range_end
+        if old_end==0 || p.marked_bytes==18446744073709551615u64 {
+            p.unmark_all()
+            for i in lo..end {let id=p.rows[i];p.include(id)}
+        } else {
+            for i in old_lo..lo {p.mark(i)}
+            for i in end..old_end {p.mark(i)}
+            for i in lo..old_lo {let id=p.rows[i];p.include(id)}
+            for i in old_end..end {let id=p.rows[i];p.include(id)}
+        }
+        p.range_lo=lo
+        p.range_end=end
     } else {
+        p.range_end=0
         p.anchor = index
         if selection is .Toggle { p.mark(index) } else if selection is .Replace { p.unmark_all() }
     }

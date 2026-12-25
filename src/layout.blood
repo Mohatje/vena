@@ -55,11 +55,15 @@ fn prepare_dates(mut s: State) needs { Native } {
     let t = s.tab
     for side in 0..(if s.split() {2u64} else {1u64}) {
         let p = s.tabs[t].panes[side]
-        let m = layout(s,p.grid)
-        let end = std.num.min(p.rows.len(),p.top + m.lines*m.cols)
-        for i in p.top..end {
-            let at = p.row(i).stamp
-            if !s.dates.contains(at) { let _ = s.dates.insert(at,format_date(Native.local(at))) }
+        if !p.grid {
+            let m = layout(s,false)
+            if m.time {
+                let end = std.num.min(p.rows.len(),p.top + m.lines)
+                for i in p.top..end {
+                    let at = p.row(i).stamp
+                    if !s.dates.contains(at) { let _ = s.dates.insert(at,format_date(Native.local(at))) }
+                }
+            }
         }
         if p.cursor < p.rows.len() {
             let at = p.row(p.cursor).stamp

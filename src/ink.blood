@@ -189,10 +189,11 @@ fn among(s:str,items:[str]) -> bool {
 }
 fn kind(e:Entry) -> str {
     if e.folder() { return "folder" }
-    let ext = extension(e.name)
+    let ext = suffix(e.key)
     let media=media_extension(ext)
     if media is .Picture | .SystemImage || ext=="svg" {return "picture"}
     if media is .Video {return "video"}
+    if ext.is_empty() || ext.len()>5 { return "file" }
     if among(ext,["wav","mp3","flac","m4a","ogg","aiff"]) { return "music" }
     if among(ext,["blood","js","ts","tsx","jsx","json","py","c","cpp","h","rs","go","sh","ps1","css","html","java","rb","toml","yml","yaml","lua","sql"]) { return "code" }
     if among(ext,["zip","tar","rar","7z","gz","xz","bz2","zst"]) { return "zip" }

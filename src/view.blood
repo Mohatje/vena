@@ -233,7 +233,7 @@ fn row_style(p:Pane,i:u64,active:bool,k:Ink) -> ui.Style {
     ui.Style {bg:.Some(bg),hover_bg:.Some(if selected||here { bg } else {k.hover}),pressed_bg:.Some(k.cursor),
         radius:0.0,clip_children:true}
 }
-fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout,nw:f32) {
     let e=p.row(i)
     let st=row_style(p,i,s.side()==side,k)
     if s.pointer.drop!="" && e.folder() && join(p.path,e.name)==s.pointer.drop {st.bg=.Some(k.selected)}
@@ -241,7 +241,7 @@ fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     v.row_ix(i,ui.Box{h:.Fixed(m.row),gap:8.0,align:.Center,pad:ui.Insets.xy(5.0,0.0),style:v.style(st)}) { mut v =>
         v.on_click(.Pick(side,i))
         if m.pane>400.0 {
-            line_text(mut v,"index","${i+1}",.Fixed(number_width(p)),if p.cursor==i && s.side()==side { k.accent } else { k.quiet },11.0,ui.FACE_MONO,.Right)
+            line_text(mut v,"index","${i+1}",.Fixed(nw),if p.cursor==i && s.side()==side { k.accent } else { k.quiet },11.0,ui.FACE_MONO,.Right)
         }
         if p.marked.contains(p.rows[i]) { icon(mut v,"check","check",k.accent,15.0) }
         else { entry_icon(mut v,e,k) }
@@ -259,8 +259,6 @@ fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     }
 }
 
-// Camera roll names often differ only at the end. Preserve the sequence
-// number and extension by shortening the middle at UTF-8 boundaries.
 fn tile_label(mut v:ui.View<Msg>,name:str,room:f32) -> str {
     let font=ui.Font.sized(12.0,ui.FACE_REGULAR)
     if name.len()<7 || v.measure_text(name,font)<=room {return name.clone()}
@@ -281,6 +279,8 @@ fn tile_label(mut v:ui.View<Msg>,name:str,room:f32) -> str {
 fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     let have=line<s.gallery.rows[side].len()
     let width=m.pane-14.0
+    let col_w=width/m.cols.to_f32()
+    let searching=p.search!=""
     v.stack_ix(line,ui.Box{h:.Fixed(m.row)}) { mut v =>
         v.row("tiles",ui.Box{h:.Fill}) { mut v =>
             for col in 0..m.cols {
@@ -293,18 +293,18 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                 if have && col<s.gallery.rows[side][line].painted.len() {
                     loaded=s.gallery.rows[side][line].painted[col]
                 }
-                v.col_ix(col,ui.Box{w:.Fixed(width/m.cols.to_f32()),h:.Fill,align:.Center,gap:0.0,
+                v.col_ix(col,ui.Box{w:.Fixed(col_w),h:.Fill,align:.Center,gap:0.0,
                     pad:ui.Insets.xy(1.0,3.0),style:v.style(st)}) { mut v =>
                     v.on_click(.Pick(side,i))
                     v.row("icon",ui.Box{h:.Fixed(56.0),align:.Center,justify:if loaded {.Start}else{.Center}}) {mut v =>
                         if !loaded {entry_icon(mut v,e,k,33.0)}
                         else if marked {icon(mut v,"check","check",k.accent,11.0)}
-                        else if media_type(e.name) is .Video {icon(mut v,"video","video",k.accent,11.0)}
+                        else if media_type_key(e.key) is .Video {icon(mut v,"video","video",k.accent,11.0)}
                     }
                     v.row("caption",ui.Box{h:.Fixed(18.0),pad:ui.Insets.xy(3.0,0.0),gap:3.0,align:.Center,justify:.Center}) {mut v =>
                         if marked && !loaded {icon(mut v,"check","check",k.accent,13.0)}
-                        let room=width/m.cols.to_f32()-9.0-(if marked && !loaded {16.0}else{0.0})
-                        let label=tile_label(mut v,leaf(e.name),room)
+                        let room=col_w-9.0-(if marked && !loaded {16.0}else{0.0})
+                        let label=if searching {tile_label(mut v,leaf(e.name),room)}else{tile_label(mut v,e.name,room)}
                         line_text(mut v,"name",label,.Fill,if marked {k.accent}else{k.normal},12.0,ui.FACE_REGULAR,.Center)
                     }
                 }
@@ -344,8 +344,9 @@ fn pane_view(s:State,side:u64,mut v:ui.View<Msg>,k:Ink) {
                         tiles(s,p,side,line,mut v,k,m)
                     }
                 } else {
+                    let nw=number_width(p)
                     let end=std.num.min(p.rows.len(),p.top+m.lines)
-                    for i in p.top..end { detail(s,p,side,i,mut v,k,m) }
+                    for i in p.top..end { detail(s,p,side,i,mut v,k,m,nw) }
                 }
             }
             scrollbar(p,side,mut v,k,m)

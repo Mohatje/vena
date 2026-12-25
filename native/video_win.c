@@ -34,7 +34,7 @@ static BOOL CALLBACK initialize(PINIT_ONCE state,void *arg,void **result) {
 }
 
 // Called after the inspector and all thumbnail workers have joined.
-void vena_close_media(void) {
+void video_close(void) {
     if (available) shutdown_mf();
     if (rw) FreeLibrary(rw);
     if (plat) FreeLibrary(plat);
@@ -143,6 +143,32 @@ static int try_later(IMFSourceReader *reader,const uint8_t *rgba,VenaFileInfo *m
 
 // Open a checked local file as raw bytes. Do not feed user paths to a URL
 // resolver. The quick path handles H.264 in ISO-BMFF files only.
+// A 4K decoder retains several full-resolution reference frames. Reserve
+// twice the budget of a 1080p stream, limiting playback buffers to four
+// large or eight standard streams. No handles survive the last worker.
+static SRWLOCK decoder_lock=SRWLOCK_INIT;
+static CONDITION_VARIABLE decoder_ready=CONDITION_VARIABLE_INIT;
+static unsigned decoder_slots=8;
+
+static int acquire_decoder(unsigned need) {
+    AcquireSRWLockExclusive(&decoder_lock);
+    while (decoder_slots<need) {
+        if (!SleepConditionVariableSRW(&decoder_ready,&decoder_lock,INFINITE,0)) {
+            ReleaseSRWLockExclusive(&decoder_lock);
+            return 0;
+        }
+    }
+    decoder_slots-=need;
+    ReleaseSRWLockExclusive(&decoder_lock);
+    return 1;
+}
+static void release_decoder(unsigned slots) {
+    AcquireSRWLockExclusive(&decoder_lock);
+    decoder_slots+=slots;
+    ReleaseSRWLockExclusive(&decoder_lock);
+    WakeAllConditionVariable(&decoder_ready);
+}
+
 int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
     const wchar_t *suffix=wcsrchr(path,L'.');
     if (!suffix || (_wcsicmp(suffix,L".mp4") && _wcsicmp(suffix,L".m4v") && _wcsicmp(suffix,L".mov"))) return 0;
@@ -159,6 +185,7 @@ int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta)
     DWORD size=0;
     GUID codec;
     int ok=0;
+    unsigned slots=0;
     const DWORD id=MF_SOURCE_READER_FIRST_VIDEO_STREAM;
 #define REQUEST(expr) do {if (FAILED(expr)) goto done;} while(0)
     REQUEST(open_file(MF_ACCESSMODE_READ,MF_OPENMODE_FAIL_IF_NOT_EXIST,MF_FILEFLAGS_NONE,path,&bytes));
@@ -178,6 +205,9 @@ int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta)
     REQUEST(IMFMediaType_GetUINT64(source,&MF_MT_FRAME_SIZE,&dims));
     UINT32 width=dims>>32,height=(UINT32)dims;
     if (!width || !height || width>4096 || height>4096 || width*height>4096*2304) goto done;
+    unsigned need=width*height>2100000?2:1;
+    if (!acquire_decoder(need)) goto done;
+    slots=need;
     IMFMediaType_GetUINT32(source,&MF_MT_VIDEO_ROTATION,&rot);
     REQUEST(new_type(&type));
     REQUEST(IMFMediaType_SetGUID(type,&MF_MT_MAJOR_TYPE,&MFMediaType_Video));
@@ -213,5 +243,6 @@ done:
     if (reader) IMFSourceReader_Release(reader);
     if (attr) IMFAttributes_Release(attr);
     if (bytes) IMFByteStream_Release(bytes);
+    if (slots) release_decoder(slots);
     return ok;
 }

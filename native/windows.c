@@ -81,17 +81,50 @@ uint64_t vena_local(uint64_t stamp) {
     if (!FileTimeToSystemTime(&ft,&utc) || !SystemTimeToTzSpecificLocalTime(NULL,&utc,&local)) return 0;
     return ((((uint64_t)local.wYear*100+local.wMonth)*100+local.wDay)*100+local.wHour)*100+local.wMinute;
 }
-typedef struct { HANDLE h; WIN32_FIND_DATAW data; int first; } DirCursor;
+// FileFullDirectoryInfo omits short names and IDs, and supplies many
+// entries per kernel call. Some network and virtual filesystems don't
+// implement this information class, so retain FindFirstFileEx as fallback.
+enum { BLOCK_BYTES = 64*1024 };
+typedef struct {
+    HANDLE h;
+    WIN32_FIND_DATAW data;
+    int first;
+    uint8_t *block;
+    DWORD offset;
+} DirCursor;
+
+static size_t counted_utf8(const wchar_t *s, DWORD count, uint8_t *out, size_t cap) {
+    if (!count || count > cap || cap > INT_MAX) return 0;
+    for (DWORD i=0; i<count; ++i) {
+        if (s[i] > 127)
+            return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s, (int)count,
+                                       (LPSTR)out, (int)cap, NULL, NULL);
+        out[i]=(uint8_t)s[i];
+    }
+    return count;
+}
 uint64_t vena_dir_open(const uint8_t *s, size_t n, VenaFileInfo *meta) {
     wchar_t *w=extended(s,n,3);
     if (!w) { meta->error=ERROR_INVALID_NAME;return 0; }
     // Wildcards and device paths must not be interpreted as directory names.
     if (wcspbrk(w+4,L"*?")) { free(w);meta->error=ERROR_INVALID_NAME;return 0; }
+    DirCursor *it=calloc(1,sizeof(*it));
+    if (!it) { free(w);meta->error=ERROR_OUTOFMEMORY;return 0; }
+    it->h=CreateFileW(w,FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                      NULL,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,NULL);
+    if (it->h!=INVALID_HANDLE_VALUE) {
+        it->block=malloc(BLOCK_BYTES);
+        if (it->block && GetFileInformationByHandleEx(it->h,FileFullDirectoryInfo,it->block,BLOCK_BYTES)) {
+            free(w);
+            return (uintptr_t)it;
+        }
+        CloseHandle(it->h);
+        free(it->block);
+        it->block=NULL;
+    }
     size_t avail=wcslen(w)+3;
     if (w[wcslen(w)-1]!=L'\\') wcscat_s(w,avail,L"\\");
     wcscat_s(w,avail,L"*");
-    DirCursor *it=calloc(1,sizeof(*it));
-    if (!it) { free(w);meta->error=ERROR_OUTOFMEMORY;return 0; }
     it->h=FindFirstFileExW(w,FindExInfoBasic,&it->data,FindExSearchNameMatch,NULL,FIND_FIRST_EX_LARGE_FETCH);
     DWORD code=GetLastError();
     free(w);
@@ -107,28 +140,60 @@ uint64_t vena_dir_next(uint64_t ref, VenaFileInfo *meta, uint8_t *out, size_t ca
     DirCursor *it=(DirCursor *)(uintptr_t)ref;
     if (!it) return 0;
     for (;;) {
-        if (!it->first && !FindNextFileW(it->h,&it->data)) {
-            DWORD err=GetLastError();
-            meta->error=err==ERROR_NO_MORE_FILES?0:err; return 0;
+        DWORD a, chars;
+        const wchar_t *name;
+        if (it->block) {
+            if (it->offset==BLOCK_BYTES) {
+                if (!GetFileInformationByHandleEx(it->h,FileFullDirectoryInfo,it->block,BLOCK_BYTES)) {
+                    DWORD err=GetLastError();
+                    meta->error=err==ERROR_NO_MORE_FILES?0:err; return 0;
+                }
+                it->offset=0;
+            }
+            const FILE_FULL_DIR_INFO *d=(const FILE_FULL_DIR_INFO *)(it->block+it->offset);
+            const size_t head=offsetof(FILE_FULL_DIR_INFO,FileName);
+            DWORD left=BLOCK_BYTES-it->offset;
+            DWORD next=d->NextEntryOffset;
+            if ((next && (next>left-head || next<head || (next&7))) ||
+                (d->FileNameLength&1) || d->FileNameLength>(next?next:left)-head) {
+                meta->error=ERROR_INVALID_DATA;
+                return 0;
+            }
+            name=d->FileName;
+            chars=d->FileNameLength/sizeof(*name);
+            it->offset=next?it->offset+next:BLOCK_BYTES;
+            a=d->FileAttributes;
+            meta->bytes=d->EndOfFile.QuadPart;
+            meta->stamp=d->LastWriteTime.QuadPart;
+        } else {
+            if (!it->first && !FindNextFileW(it->h,&it->data)) {
+                DWORD err=GetLastError();
+                meta->error=err==ERROR_NO_MORE_FILES?0:err; return 0;
+            }
+            it->first=0;
+            const WIN32_FIND_DATAW *d=&it->data;
+            name=d->cFileName;
+            chars=(DWORD)wcslen(name);
+            a=d->dwFileAttributes;
+            meta->bytes=((uint64_t)d->nFileSizeHigh<<32)|d->nFileSizeLow;
+            meta->stamp=((uint64_t)d->ftLastWriteTime.dwHighDateTime<<32)|d->ftLastWriteTime.dwLowDateTime;
         }
-        it->first=0;
-        const WIN32_FIND_DATAW *d=&it->data;
-        if (!wcscmp(d->cFileName,L".") || !wcscmp(d->cFileName,L"..")) continue;
-        size_t used=utf8(d->cFileName,out,cap);
+        if ((chars==1 || (chars==2 && name[1]==L'.')) && name[0]==L'.') continue;
+        size_t used=counted_utf8(name,chars,out,cap);
         if (!used) { meta->error=ERROR_NO_UNICODE_TRANSLATION; return 0; }
-        DWORD a=d->dwFileAttributes;
         meta->flags=((a&FILE_ATTRIBUTE_DIRECTORY)?VF_DIR:0)
-            |((a&(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM))||d->cFileName[0]==L'.'?VF_HIDDEN:0)
+            |((a&(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM))||name[0]==L'.'?VF_HIDDEN:0)
             |((a&FILE_ATTRIBUTE_REPARSE_POINT)?VF_LINK:0)
             |((a&(FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|FILE_ATTRIBUTE_RECALL_ON_OPEN))?VF_OFFLINE:0);
-        meta->bytes=((uint64_t)d->nFileSizeHigh<<32)|d->nFileSizeLow;
-        meta->stamp=((uint64_t)d->ftLastWriteTime.dwHighDateTime<<32)|d->ftLastWriteTime.dwLowDateTime;
         return used;
     }
 }
 void vena_dir_close(uint64_t ref) {
     DirCursor *it=(DirCursor *)(uintptr_t)ref;
-    if (it) { FindClose(it->h); free(it); }
+    if (!it) return;
+    if (it->block) { CloseHandle(it->h); free(it->block); }
+    else FindClose(it->h);
+    free(it);
 }
 
 uint32_t vena_is_file(const uint8_t *s, size_t n) {

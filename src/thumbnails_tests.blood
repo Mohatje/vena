@@ -282,16 +282,16 @@ fn close_media_queue(q:Pipeline,jobs:std.sync.Channel<Thumbnail>,replies:std.syn
         needs {Native,std.tasks.Tasks} {
     generation.store(1,.Release)
     for _i in 0..TILE_HEAVY {assert heavy.try_send(1) is .Ok(_)}
-    for i in 0..TILE_QUEUE {
-        assert jobs.try_send(Thumbnail {key:"key-$i",path:"",bytes:1,stamp:1,kind:.Video,epoch:1}) is .Ok(_)
+    for i in 0..TILE_BOOT {
+        assert jobs.try_send(Thumbnail {key:"key-$i",path:"",bytes:1,stamp:1,kind:.SystemImage,epoch:1}) is .Ok(_)
         assert replies.try_send(Produced {key:"busy-$i"}) is .Ok(_)
     }
     scope(max_concurrency=4) {
-        let a=fork {thumbnail_worker(jobs,replies,generation,heavy,0)}
-        let b=fork {thumbnail_worker(jobs,replies,generation,heavy,0)}
+        let a=fork {thumbnail_worker(jobs,replies,generation,heavy,std.sync.Atomic.new<u64>(0))}
+        let b=fork {thumbnail_worker(jobs,replies,generation,heavy,std.sync.Atomic.new<u64>(0))}
         let begin=std.perf.now_ns()
         while std.perf.now_ns()-begin<5000000 {
-            if jobs.try_send(Thumbnail {key:"last",path:"",bytes:1,stamp:1,kind:.Video,epoch:1}) is .Ok(_) {break}
+            if jobs.try_send(Thumbnail {key:"last",path:"",bytes:1,stamp:1,kind:.SystemImage,epoch:1}) is .Ok(_) {break}
         }
         q.close()
         let _=a.join()

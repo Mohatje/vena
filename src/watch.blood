@@ -6,48 +6,119 @@ struct Watch {
     dirty:bool = false
 }
 fn close_watches(mut s:State) needs {Native} {
+    s.recent.close()
     for slot in mut s.watches {
         if slot.handle!=0 {Native.unwatch(slot.handle)}
         slot=Watch {}
     }
 }
-fn watch_visible(mut s:State) needs {Native} {
+// One notification invalidates all copies of that directory, including
+// background tabs and the second pane if it just acquired its own watch.
+fn poll_watch(mut s:State,side:u64) needs {Native} {
+    let h=s.watches[side].handle
+    if h==0 {return}
+    let code=Native.changed(h)
+    if code==0 {return}
+    if code==2 {Native.unwatch(h);s.watches[side].handle=0}
+    let path=s.watches[side].path
+    for tab in mut s.tabs {
+        for p in mut tab.panes {
+            if p.path==path && p.search=="" {p.refresh=true}
+        }
+    }
+}
+
+
+// Keep just the last large directory for quick Back/Forward. The watch
+// stays live until reuse or expiry. No entries are persisted or indexed.
+struct Recent {
+    handle:u64 = 0
+    path:str = ""
+    deadline:u64 = 0
+    order:Sort = Sort {}
+    listing:Listing = Listing {}
+    identity:FileStatus = FileStatus {}
+}
+fn Recent.close(mut recent:Recent) needs {Native} {
+    if recent.handle!=0 {Native.unwatch(recent.handle)}
+    recent=Recent {}
+}
+
+priv fn remember_listing(mut s:State) needs {Native} {
+    let p=s.active()
+    let w=s.watches[s.side()]
+    if p.search!="" || p.refresh || p.files.len()<2048 || p.files.len()>125000 ||
+       w.handle==0 || w.dirty || w.path!=p.path || std.os.macos() {return}
+    let identity=status_of(p.path)
+    if identity.error!=0 || identity.serial==0 || (identity.flags&13)!=1 {return}
+    // Transfer the existing watch, so the listing has no gap in coverage.
+    let side=s.side()
+    poll_watch(mut s,side)
+    if s.active().refresh || s.watches[side].handle==0 {return}
+    let slot=std.mem.replace(mut s.watches[side],Watch {})
+    let current=s.active()
+    s.recent=Recent {path:slot.path,handle:slot.handle,order:current.applied,
+        identity,deadline:s.now_ms+20000,
+        listing:Listing {files:current.files.clone(),index:current.index.clone()}}
+}
+
+priv fn use_history(mut s:State) -> bool needs {Native} {
+    if s.transfer.active || s.on_focus || s.now_ms>=s.recent.deadline {
+        if s.recent.handle!=0 {s.recent.close()}
+        if s.transfer.active || s.on_focus {return false}
+    }
+    let req=s.active().pending
+    if req.id==0 || req.sent || req.how is .Reload || req.checked || s.active().path=="" {return false}
+    let id=req.id
+    let restored=req.how is .Back | .Forward && req.to.search=="" &&
+        s.recent.handle!=0 && req.to.path==s.recent.path && s.recent.order.by==s.active().order.by &&
+        Native.changed(s.recent.handle)==0 && s.recent.identity.unchanged(status_of(req.to.path))
+    let t=s.tab
+    let side=s.side()
+    s.tabs[t].panes[side].pending.checked=true
+    let old=std.mem.replace(mut s.recent,Recent {})
+    remember_listing(mut s)
+    if !restored {old.close();return false}
+    let ok=accept(mut s,Reply {id,listing:move old.listing,order:old.order})
+    if !ok {Native.unwatch(old.handle);return false}
+    if s.watches[side].handle!=0 {Native.unwatch(s.watches[side].handle)}
+    s.watches[side]=Watch {handle:old.handle,path:move old.path}
+    true
+}
+fn watch_visible(mut s:State) -> bool needs {Native} {
+    let restored=use_history(mut s)
     let t=s.tab
     let poll=s.now_ms>=s.next_watch
     if poll {s.next_watch=s.now_ms+180}
+    // Check an outgoing watch before replacing it, in case the new tab
+    // inherited a snapshot from this very pane since the last poll.
     for side in 0..2u64 {
         let p=s.tabs[t].panes[side]
         let wanted=(side==0 || s.split()) && p.path!="" && p.search==""
-        if !wanted || s.watches[side].path!=p.path {
+        let replace= !wanted || s.watches[side].path!=p.path
+        if poll || replace {poll_watch(mut s,side)}
+        if replace {
+            let path=s.tabs[t].panes[side].path
             if s.watches[side].handle!=0 {Native.unwatch(s.watches[side].handle)}
             if wanted {
-                let handle=Native.watch(p.path)
-                s.watches[side]=Watch {path:p.path.clone(),handle}
+                let handle=Native.watch(path)
+                s.watches[side]=Watch {path:path.clone(),handle}
             } else {s.watches[side]=Watch {}}
         }
-        if p.refresh && p.pending.id==0 && p.path!="" && s.mode is .Browse && !s.transfer.active {
+        if wanted && s.on_focus {s.watches[side].dirty=true}
+    }
+    s.on_focus=false
+    if !(s.mode is .Browse) || s.transfer.active {return restored}
+    for side in 0..(if s.split() {2u64}else{1u64}) {
+        let p=s.tabs[t].panes[side]
+        if (p.refresh || s.watches[side].dirty) && p.pending.id==0 && p.path!="" {
             let dest=p.spot()
             let id=s.next_id()
             s.tabs[t].panes[side].refresh=false
             s.tabs[t].panes[side].begin(id,move dest,.Reload)
             s.tabs[t].panes[side].pending.quiet=true
             s.watches[side].dirty=false
-            continue
-        }
-        if !wanted {continue}
-        if poll && s.watches[side].handle!=0 {
-            let code=Native.changed(s.watches[side].handle)
-            if code!=0 {s.watches[side].dirty=true}
-            if code==2 {Native.unwatch(s.watches[side].handle);s.watches[side].handle=0}
-        }
-        if s.on_focus {s.watches[side].dirty=true}
-        if s.watches[side].dirty && p.pending.id==0 && s.mode is .Browse && !s.transfer.active {
-            let dest=p.spot()
-            let id=s.next_id()
-            s.tabs[t].panes[side].begin(id,move dest,.Reload)
-            s.tabs[t].panes[side].pending.quiet=true
-            s.watches[side].dirty=false
         }
     }
-    s.on_focus=false
+    restored
 }

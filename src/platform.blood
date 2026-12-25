@@ -20,7 +20,7 @@ shareable extern service Native {
     fn dir_close(handle: u64) = "vena_dir_close"
     fn read(path:[u8], mut out:[u8], mut m:Meta) -> u64 = "vena_read"
     fn close_media() = "vena_close_media"
-    fn jpeg(data:[u8],sw:u32,sh:u32,w:u32,h:u32,mut out:[u8]) -> u32 = "vena_jpeg"
+    fn reduce_image(data:[u8],sw:u32,sh:u32,w:u32,h:u32,mut out:[u8]) -> u32 = "vena_reduce"
     fn poster(path:[u8],edge:u32,still:u32,mut out:[u8],mut m:Meta) -> u32 = "vena_poster"
     fn launch(path:[u8]) -> u32 = "vena_launch"
     fn identify(path:[u8], mut st:FileStatus) = "vena_identify"
@@ -33,6 +33,7 @@ shareable extern service Native {
     fn start() = "vena_start"
     fn cancel() = "vena_cancel"
     fn stopped() -> u32 = "vena_stopped"
+    fn file_progress(files_only:u32) = "vena_file_progress"
     fn checkpoint(items:u64) = "vena_checkpoint"
     fn progress(key:u32) -> u64 = "vena_progress"
     fn watch(path:[u8]) -> u64 = "vena_watch"
@@ -66,6 +67,7 @@ fn os_error(code: u32) -> str needs { Native } {
 
 struct Listing {
     files: Vec<Entry> = []
+    index: Vec<u64> = []
     error: str = ""
 }
 

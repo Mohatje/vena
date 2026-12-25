@@ -2,7 +2,7 @@ namespace vena
 
 fn description(e:Entry) -> str {
     if e.folder() { return if e.link() {"Folder link"} else {"Folder"} }
-    let ext=extension(e.name)
+    let ext=suffix(e.key)
     if ext.is_empty() || ext.len()>15 { return "File" }
     "${std.text.upper(ext)} file"
 }

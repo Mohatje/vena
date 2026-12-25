@@ -3,7 +3,8 @@ namespace vena
 // A plan covers only the visible rows and a short lookahead. Neither the
 // worker queue nor the decoded cache scales with the number of files on disk.
 const TILE_CACHE:u64 = 512
-const TILE_QUEUE:u64 = 12
+const TILE_QUEUE:u64 = 20
+const TILE_BOOT:u64 = 64
 const TILE_HEAVY:u64 = 4
 
 struct Thumbnail {
@@ -53,6 +54,15 @@ struct Gallery {
     drawn:u64 = 0
     failed:u64 = 0
     dirty:bool = false
+    // Keep consecutive wheel events responsive. A burst can replace more
+    // than one viewport between display refreshes.
+    previous_plan:u64 = 0
+    burst_until:u64 = 0
+    submitted:u64 = 0
+    last_snapshot:u64 = 0
+    last_top:u64 = 0
+    last_revision:u64 = 0
+    direction:i32 = 0
     // Counters for the repeatable, in-process workload. No path logging.
     decoded:u64 = 0
     misses:u64 = 0
@@ -75,6 +85,11 @@ fn leave_heavy(heavy:std.sync.Channel<u64>) {
 }
 
 fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Raster needs {Native} {
+    if std.os.windows() && task.kind is .Video {
+        // Media Foundation limits live decoders by the stream resolution.
+        if generation.load(.Acquire)!=task.epoch {return Raster {}}
+        return poster(task.path,TILE_W_PX,TILE_H_PX,false)
+    }
     if task.kind is .Video | .SystemImage {
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
@@ -91,10 +106,17 @@ fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.syn
     let pixels=head.w.to_u64()*head.h.to_u64()
     let large=if head.format is .Jpeg {n>5242880 || pixels>24000000}else{pixels>4000000}
     if large {
+        // The streaming PNG decoder only materializes the reduced raster.
+        // On failure the full portable decode still needs a heavy slot.
+        let streaming=std.os.windows() && head.format is .Png
+        if streaming {
+            let frame=decode_checked(data,head,TILE_W_PX,TILE_H_PX,.Auto,true) ?? Raster {}
+            if !frame.pixels.is_empty() {return frame}
+        }
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
-        return decode_checked(data,head,TILE_W_PX,TILE_H_PX) ?? Raster {}
+        return decode_checked(data,head,TILE_W_PX,TILE_H_PX,if streaming {.Portable}else{.Auto}) ?? Raster {}
     }
     decode_checked(data,head,TILE_W_PX,TILE_H_PX) ?? Raster {}
 }
@@ -108,14 +130,14 @@ fn produce(move task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Ch
     Produced {key:move task.key,kind:task.kind,frame,elapsed:(std.perf.now_ns()-start)/1000}
 }
 fn thumbnail_worker(input:std.sync.Channel<Thumbnail>,output:std.sync.Channel<Produced>,
-                    generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,host:u64) needs {Native} {
+                    generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,host:std.sync.Atomic<u64>) needs {Native} {
     loop {
         let task=try {input.recv()?} catch {std.sync.ChannelClosed {}=>break}
         let current=generation.load(.Acquire)
         if current==0 {break}
         let reply=produce(move task,generation,heavy)
         if output.send(move reply) is .Err(_) {break}
-        wake(host)
+        wake(host.load(.Acquire))
     }
 }
 
@@ -154,11 +176,13 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
 
 fn Gallery.enqueue(mut g:Gallery,p:Pane,i:u64,visible:bool) -> str {
     if i>=p.rows.len() {return ""}
-    let e=p.row(i)
+    g.enqueue_file(p.path,p.row(i),visible)
+}
+fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool) -> str {
     if e.folder() || e.offline() || e.link() || e.bytes==0 {return ""}
-    let kind=media_type(e.name)
+    let kind=media_type_key(e.key)
     if kind is .Other || (kind is .Picture && e.bytes>IMAGE_BYTES) {return ""}
-    let path=join(p.path,e.name)
+    let path=join(dir,e.name)
     let key="$path\0${e.bytes}\0${e.stamp}\0${g.refresh}"
     if visible {g.visible+=1}
     if g.wanted.insert(key.clone()) {
@@ -170,7 +194,33 @@ fn Gallery.enqueue(mut g:Gallery,p:Pane,i:u64,visible:bool) -> str {
     }
     key
 }
+fn Gallery.prioritize(mut g:Gallery) {
+    // Start the first visible clip alongside the first photo. Windows can
+    // initialize the video decoder while the remaining pictures are loading.
+    let fixed=1u64
+    for i in 0..g.foreground {
+        if g.order[i].kind is .Video {
+            if i>1 {g.order.swap(1,i)}
+            if i>=1 {fixed=2}
+            break
+        }
+    }
+    // Start larger visible items early to overlap them with cheaper decodes.
+    for i in fixed..g.foreground {
+        if g.order[i].bytes>=524288 {
+            if i>fixed {g.order.swap(fixed,i)}
+            fixed+=1
+        }
+    }
+}
+
 fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
+    let now=std.perf.now_ns()
+    if g.signature!="" && signature!="" && now-g.previous_plan<7000000 {
+        g.burst_until=now+5000000
+    } else {g.burst_until=0}
+    let recent=now-g.previous_plan<350000000 && g.ready()
+    g.previous_plan=now
     g.signature=move signature
     g.epoch+=1
     g.wanted.clear()
@@ -185,6 +235,8 @@ fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
     // their extra GPU memory after a short grace period in details.
     g.parked_until=0
     if g.signature=="" {
+        g.last_snapshot=0
+        g.direction=0
         let bytes=0u64
         for sheet in g.rows {
             for band in sheet {bytes+=band.keys.len()*band.cell*TILE_H_PX*4}
@@ -212,7 +264,8 @@ fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
                 }
                 // A one-row scroll reuses every strip that stayed visible.
                 for old in mut previous {
-                    if !old.texture.is_none() && old.cell==cell && old.keys==band.keys {
+                    if !old.texture.is_none() && old.cell==cell && old.keys.len()==band.keys.len() &&
+                        (old.keys.is_empty() || old.keys[0]==band.keys[0]) && old.keys==band.keys {
                         band.texture=old.texture
                         band.drawn=old.drawn
                         band.painted=std.mem.replace(mut old.painted,[])
@@ -229,26 +282,29 @@ fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
         }
     }
     g.foreground=g.order.len()
-    // Start the first visible clip alongside the first photo. Windows can
-    // initialize the video decoder while the remaining pictures are loading.
-    for i in 0..g.foreground {
-        if g.order[i].kind is .Video {
-            if i>1 {
-                let first=g.order[1].clone()
-                g.order[1]=g.order[i].clone()
-                g.order[i]=move first
-            }
-            break
-        }
-    }
+    g.prioritize()
     for side in 0..(if s.split() {2u64}else{1u64}) {
         let p=s.tabs[s.tab].panes[side]
         if !p.grid {continue}
         let m=layout(s,true)
-        for i in 0..m.cols {
-            let _=g.enqueue(p,p.top+m.lines*m.cols+i,false)
-            if p.top>=m.cols {let _=g.enqueue(p,p.top-m.cols+i,false)}
-        }
+        let page=m.cols*m.lines
+        let direction:i32=if recent && p.snapshot==g.last_snapshot && g.last_revision==p.revision &&
+            page<=256 && !s.split() && s.watches[side].handle!=0 {
+            if p.top>=g.last_top+page/2 {1} else if g.last_top>=p.top+page/2 {-1} else {0}
+        } else {0}
+        // Two consecutive page moves on a watched local folder justify
+        // prefetching up to half a page, strictly behind all visible work.
+        let margin=if direction!=0 && direction==g.direction {
+            std.num.clamp(page/2,m.cols,36u64)
+        } else {m.cols}
+        let before=if direction<0 {margin}else{m.cols}
+        let after=if direction>0 {margin}else{m.cols}
+        for i in 0..after {let _=g.enqueue(p,p.top+page+i,false)}
+        for i in 0..std.num.min(p.top,before) {let _=g.enqueue(p,p.top-1-i,false)}
+        g.direction=direction
+        g.last_top=p.top
+        g.last_snapshot=p.snapshot
+        g.last_revision=p.revision
     }
     // When a large external display is disconnected, release the expanded
     // working set immediately. Preserve tiles still used by either pane.
@@ -307,6 +363,7 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
     g.failed=0
     let changed=false
     let start=std.perf.now_ns()
+    let burst=start<g.burst_until && g.hits<g.visible
     for side in 0..2u64 {
         for line in 0..g.rows[side].len() {
             let band=g.rows[side][line]
@@ -319,6 +376,13 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
                 } else {missing=true}
             }
             if count!=band.drawn {
+                // Coalesce partial uploads during a burst, while a complete
+                // strip or an already cached screen can still appear at once.
+                if burst && missing && start-g.submitted<6000000 {
+                    g.drawn+=band.drawn
+                    g.dirty=true
+                    continue
+                }
                 // Show the first picture immediately. Give the rest of each
                 // row 6 ms to arrive together, then draw whatever is ready.
                 if missing && (g.drawn>0 || band.drawn>0 || changed) &&
@@ -327,7 +391,7 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
                     g.dirty=true
                     continue
                 }
-                if changed && std.perf.now_ns()-start>3000000 {g.dirty=true;continue}
+                if changed && missing && std.perf.now_ns()-start>3000000 {g.dirty=true;continue}
                 let width=band.cell*band.keys.len()
                 let old=band.texture
                 let pixels=strip_pixels(g,band)
@@ -349,6 +413,7 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
                 g.rows[side][line].texture=id
                 g.rows[side][line].drawn=count
                 g.uploads+=1
+                g.submitted=start
                 changed=true
             }
             g.drawn+=count
@@ -375,7 +440,7 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         s.gallery.parked_until=0
     }
     if !s.gallery.busy() {return changed}
-    for _i in 0..TILE_QUEUE {
+    for _i in 0..TILE_BOOT {
         if q.pictures.try_recv() is .Ok(reply) {s.gallery.receive(move reply)}
         else {break}
     }

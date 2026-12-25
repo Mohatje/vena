@@ -155,7 +155,16 @@ fn compare_entries(a: Entry, b: Entry, order: Sort) -> Ordering {
 }
 
 fn arrange(mut files: Vec<Entry>, order: Sort) {
-    files.sort_unstable_by { a, b => compare_entries(a, b, order) }
+    if files.len()<2 {return}
+    // NTFS commonly returns numbered photo sequences in display order.
+    // Avoid allocating an index plane for an already ordered directory.
+    for i in 1..files.len() {
+        if compare_entries(files[i-1],files[i],order) is .Greater {
+            if files.len()>=256 && order.by is .Name && !order.desc {arrange_names(mut files)}
+            else {files.sort_by {a,b=>compare_entries(a,b,order)}}
+            return
+        }
+    }
 }
 
 fn valid_name(name: str) -> bool {

@@ -1,0 +1,38 @@
+namespace vena
+
+// Only the first viewport may use the larger queue, while the platform
+// initializes graphics. Returning the first reply directly preserves FIFO
+// order even if the scanner sends its final listing during window creation.
+struct Preload {
+    keys:Vec<str> = []
+    reply:Option<Reply> = .None
+}
+
+fn startup_prefetch(results:std.sync.Channel<Reply>,thumbs:std.sync.Channel<Thumbnail>,
+                    ready:std.sync.Atomic<bool>,path:str,hidden:bool,visible:u64) -> Preload {
+    let preload=Preload {}
+    while !ready.load(.Acquire) {
+        if results.recv_timeout(1000000) is .Ok(reply) {
+            if reply.target=="" && reply.listing.error=="" {
+                let plan=Gallery {epoch:1}
+                let rows=0u64
+                for e in reply.listing.files {
+                    if rows>=visible || plan.order.len()>=TILE_BOOT || ready.load(.Acquire) {break}
+                    if !hidden && e.hidden() {continue}
+                    rows+=1
+                    let _=plan.enqueue_file(path,e,true)
+                }
+                plan.foreground=plan.order.len()
+                plan.prioritize()
+                for task in move plan.order {
+                    let key=task.key.clone()
+                    if thumbs.try_send(move task) is .Err(_) {break}
+                    preload.keys.push(move key)
+                }
+            }
+            preload.reply=.Some(move reply)
+            break
+        }
+    }
+    preload
+}

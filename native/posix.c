@@ -343,7 +343,7 @@ void vena_unwatch(uint64_t ref) {
 void vena_software(uint32_t enable) {(void)enable;}
 
 // The portable scaled decoder lives in Blood. A zero result selects it.
-uint32_t vena_jpeg(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
+uint32_t vena_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
                    uint32_t w,uint32_t h,uint8_t *out,size_t cap) {
     (void)data;(void)len;(void)sw;(void)sh;(void)w;(void)h;(void)out;(void)cap;
     return 0;

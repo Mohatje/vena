@@ -106,12 +106,12 @@ fn read_preview(job:Look) -> Looked needs {Native} {
     result
 }
 
-fn look_worker(input:std.sync.Channel<Look>,output:std.sync.Channel<Looked>,host:u64) needs { Native } {
+fn look_worker(input:std.sync.Channel<Look>,output:std.sync.Channel<Looked>,host:std.sync.Atomic<u64>) needs { Native } {
     loop {
         let job=try { input.recv()? } catch { std.sync.ChannelClosed {} => break }
         let reply=read_preview(job)
         if output.send(move reply) is .Err(_) { break }
-        if host!=0 { let _=Native.wake(host,201,0,0,0) }
+        wake(host.load(.Acquire))
     }
 }
 

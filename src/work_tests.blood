@@ -38,12 +38,12 @@ test "working directory notifications and recursive searches track real files" {
         scans.left.store(1,.Release)
         let replies=std.sync.Channel.new<Reply>(5)
         let job=Work {id:1,path:dir.clone(),order:Sort {},search:"needle *.txt"}
-        let result=scan(job,scans.left,scans,replies,0)
+        let result=scan(job,scans.left,scans,replies,std.sync.Atomic.new<u64>(0))
         assert result.listing.files.len()==1 && result.listing.files[0].name==join("sub","Needle.txt")
         job.hidden=true
-        assert scan(job,scans.left,scans,replies,0).listing.files.len()==2
+        assert scan(job,scans.left,scans,replies,std.sync.Atomic.new<u64>(0)).listing.files.len()==2
         scans.left.store(0,.Release)
-        assert scan(job,scans.left,scans,replies,0).listing.files.is_empty()
+        assert scan(job,scans.left,scans,replies,std.sync.Atomic.new<u64>(0)).listing.files.is_empty()
         replies.close()
         replies.release()
     }
@@ -85,7 +85,7 @@ test "direct paths reveal just the requested hidden file and preserve its spelli
         scans.left.store(1,.Release)
         let replies=std.sync.Channel.new<Reply>(1)
         let job=Work {id:1,path:file.clone(),order:Sort {}}
-        let result=scan(job,scans.left,scans,replies,0)
+        let result=scan(job,scans.left,scans,replies,std.sync.Atomic.new<u64>(0))
         replies.close()
         replies.release()
         assert accept(mut s,move result)

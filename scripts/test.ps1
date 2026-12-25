@@ -20,7 +20,7 @@ try {
     $Flags = @('-std=c23','-D_WIN32_WINNT=0x0A00','-DUNICODE','-D_UNICODE','-DCOBJMACROS','-Wall','-Wextra','-Werror')
     $Libs = @('-lshell32','-lole32','-luuid','-ladvapi32','-luser32','-lcomctl32')
     if ($Sanitize) { $Flags += @('-fsanitize=address','-fuse-ld=lld') }
-    foreach ($Case in @('shell','clipboard','guard','recycle','launch')) {
+    foreach ($Case in @('shell','clipboard','guard','enum','recycle','launch')) {
         $Sources = @('native/windows.c',"tests/$($Case)_win.c")
         if ($Case -in @('guard','recycle')) { $Sources += 'native/progress.c' }
         if ($Case -eq 'recycle') { $Sources += @('native/changes_win.c','native/trash_win.c') }

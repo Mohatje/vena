@@ -1,0 +1,76 @@
+namespace vena
+
+// Only direct, regular small files with captured metadata are candidates.
+// A tree, a move, an external drop or an overlapping selection follows the
+// ordinary serial path. Limit concurrency even on machines with many cores.
+fn small_copies(job:Job) -> bool {
+    if !(job.kind is .Copy) || job.paths.len()<8 || job.listed.len()!=job.paths.len() {return false}
+    if !job.local_siblings && !direct_siblings(job.paths) {return false}
+    for path in job.paths {
+        let item=job.listed.get(path) ?? return false
+        if (item.flags&13)!=0 || item.bytes>4194304 {return false}
+    }
+    true
+}
+
+fn copy_part(job:Job) -> Outcome needs {Native} {
+    let r=Outcome {kind:.Copy}
+    if Native.stopped()!=0 {return r}
+    let path=job.paths[0]
+    let issue=apply_one(job,path,mut r)
+    if issue=="" {r.completed=1}
+    else if Native.stopped()==0 {r.problem(path,issue)}
+    r
+}
+
+fn execute_batch(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
+    let width=std.tasks.Tasks.width()
+    if width<4 || std.tasks.Tasks.carrier_limit()<24 || !small_copies(job) {return execute(move job)}
+    if !job.local_siblings {
+        // A clipboard payload can contain duplicates even when its sequence
+        // belongs to Vena. Always deduplicate it before issuing any writes.
+        job.paths=selected_roots(job.paths)
+    }
+    let count=std.num.min(6u64,width/2)
+    let r=Outcome {kind:.Copy,sequence:job.sequence}
+    Native.file_progress(1)
+    defer Native.file_progress(0)
+    let start=0u64
+    while start<job.paths.len() && Native.stopped()==0 {
+        let end=std.num.min(start+count,job.paths.len())
+        let tasks:Vec<Job>=[]
+        for i in start..end {
+            let from=job.paths[i]
+            // Numbered destinations can depend on previous siblings. Handle
+            // this group in the original order when any name already exists.
+            if !missing(status_of(join(job.dest,leaf(from))).error) {break}
+            let entry=job.listed.get(from) ?? break
+            let part=Job {kind:.Copy,paths:[from.clone()],dest:job.dest.clone()}
+            let _=part.listed.insert(from.clone(),entry)
+            tasks.push(move part)
+        }
+        if tasks.len()!=end-start {
+            for i in start..end {
+                if Native.stopped()!=0 {break}
+                let issue=apply_one(job,job.paths[i],mut r)
+                if issue=="" {r.completed+=1}
+                else if Native.stopped()==0 {r.problem(job.paths[i],issue)}
+            }
+        } else {
+            // par_map preserves input order for undo records and error messages.
+            let parts=std.tasks.par_map(tasks,copy_part)
+            for part in move parts {
+                r.completed+=part.completed
+                r.skipped+=part.skipped
+                r.kept+=part.kept
+                if r.issue=="" && part.issue!="" {r.issue=move part.issue}
+                if part.file!="" {r.file=move part.file}
+                for item in move part.undo.items {r.record(move item)}
+            }
+        }
+        Native.checkpoint(r.completed+r.skipped)
+        start=end
+    }
+    r.cancelled=Native.stopped()!=0
+    r
+}

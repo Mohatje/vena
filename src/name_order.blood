@@ -1,0 +1,72 @@
+namespace vena
+
+// The first byte partitions directories from files. The next 15 encode a
+// prefix of the natural order. A truncated key is never decisive on a tie.
+@derive(Copy)
+struct NameKey {hi:u64,lo:u64,id:u64}
+
+fn name_key(e:Entry,id:u64) -> NameKey {
+    let parts=[0u64,0u64]
+    if !e.folder() {parts[0]=1u64<<56}
+    let pos=1u64
+    let i=0u64
+    let name=e.key
+    while i<name.len() && pos<16 {
+        let c=name.byte(i)
+        if !digit(c) {
+            parts[pos/8]|=c.to_u64()<<((7-pos%8)*8)
+            i+=1
+            pos+=1
+            continue
+        }
+        let start=i
+        while i<name.len() && name.byte(i)=='0' {i+=1}
+        let zeros=i-start
+        let first=i
+        while i<name.len() && digit(name.byte(i)) {i+=1}
+        let count=i-first
+        // All digit runs sort between '/' and ':'. Encode lengths from
+        // zero through eight in the digit itself, then use an extra byte.
+        parts[pos/8]|=(48+std.num.min(count,9u64))<<((7-pos%8)*8)
+        pos+=1
+        if pos==16 {break}
+        if count>=9 {
+            parts[pos/8]|=std.num.min(count,255u64)<<((7-pos%8)*8)
+            pos+=1
+            if count>=255 {break}
+        }
+        let j=first
+        while j<i && pos<16 {
+            parts[pos/8]|=name.byte(j).to_u64()<<((7-pos%8)*8)
+            pos+=1
+            j+=1
+        }
+        if pos==16 {break}
+        parts[pos/8]|=std.num.min(zeros,255u64)<<((7-pos%8)*8)
+        if zeros>=255 {break}
+        pos+=1
+    }
+    NameKey {hi:parts[0],lo:parts[1],id}
+}
+
+fn arrange_names(mut files:Vec<Entry>) {
+    let keys:Vec<NameKey>=[]
+    keys.reserve(files.len())
+    for i in 0..files.len() {keys.push(name_key(files[i],i))}
+    keys.sort_unstable_by {a,b=>
+        if a.hi!=b.hi {compare_num(a.hi,b.hi)}
+        else if a.lo!=b.lo {compare_num(a.lo,b.lo)}
+        else {compare_entries(files[a.id],files[b.id],Sort {})}
+    }
+    // Each swap places at least one entry in its final position.
+    let rank=std.buf.filled<u64>(files.len(),0)
+    for i in 0..files.len() {rank[keys[i].id]=i}
+    for i in 0..files.len() {
+        while rank[i]!=i {
+            let at=rank[i]
+            files.swap(i,at)
+            rank[i]=rank[at]
+            rank[at]=at
+        }
+    }
+}

@@ -46,8 +46,27 @@ fn submit_completion(mut s:State,jobs:std.sync.Channel<Work>) needs {Native} {
         s.prompt_error="Could not resolve the parent folder"
         return
     }
+    let hidden=s.hidden || s.completion.partial.starts_with(".")
+    if path==s.active().path && s.can_duplicate() {
+        let side=s.side()
+        poll_watch(mut s,side)
+        if s.can_duplicate() {
+            // Complete against all entries in name order. The current row
+            // filter, reverse direction and selected column do not apply.
+            let reply=Reply {id:s.completion.id,listing:Listing {}}
+            for e in s.active().files {
+                if !hidden && e.hidden() {continue}
+                if !e.key.starts_with(s.completion.partial) {continue}
+                reply.listing.files.push(e.clone())
+                if reply.listing.files.len()==256 {reply.note="More names available";break}
+            }
+            s.completion.dir=move path
+            accept_completion(mut s,move reply)
+            return
+        }
+    }
     let work=Work {id:s.completion.id,path:path.clone(),order:Sort {},completion:true,
-        prefix:s.completion.partial.clone(),hidden:s.hidden || s.completion.partial.starts_with(".")}
+        prefix:s.completion.partial.clone(),hidden}
     if jobs.try_send(move work) is .Ok(_) {
         s.completion.dir=move path
         s.completion.sent=true
