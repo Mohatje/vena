@@ -51,7 +51,11 @@ def main():
     temp = Path(os.environ["RUNNER_TEMP"]) / "vena-sdk"
     suffix, digest = ASSETS[sys.platform]
     fetch("anomalyco/blood", BLOOD, f"blood-{BLOOD}-{suffix}", digest, temp/"blood")
-    exe, = (temp/"blood").glob("**/bin/blood.exe" if sys.platform == "win32" else "**/bin/blood")
+    if sys.platform == "win32":
+        exe, = (temp/"blood").glob("**/bin/blood.exe")
+    else:
+        exe = temp/"blood/blood"
+        exe.chmod(0o755)
     append("GITHUB_PATH", exe.parent)
     if sys.platform == "linux":
         fetch("gfx-rs/wgpu-native", WGPU, "wgpu-linux-x86_64-release.zip", GPU_SHA, temp/"wgpu")

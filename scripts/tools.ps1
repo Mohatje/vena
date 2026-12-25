@@ -14,6 +14,7 @@ if (-not $env:BLOOD_CC) {
 }
 function Invoke-VenaBuildStep {
     param([string] $Command, [string[]] $Arguments)
+    Write-Output "Running $([System.IO.Path]::GetFileName($Command)) $Arguments"
     & $Command @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "$Command exited with $LASTEXITCODE"

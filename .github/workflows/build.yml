@@ -29,7 +29,8 @@ jobs:
           - os: macos-15
             target: macos-arm64
     env:
-      BLOOD_THREADS: 4
+      GIT_TERMINAL_PROMPT: 0
+      BLOOD_THREADS: 8
       BLOOD_NO_VERDICT_CACHE: 1
       PYTHONUTF8: 1
       VENA_TEST: 1
@@ -54,7 +55,7 @@ jobs:
       - name: Install pixel-test dependency
         if: runner.os != 'macOS'
         run: python -m pip install --disable-pip-version-check Pillow==12.3.0
-      - name: Test and build Windows
+      - name: Test Windows
         if: runner.os == 'Windows'
         env:
           BLOOD_UI_FORCE_WARP: 1
@@ -62,6 +63,12 @@ jobs:
         run: |
           clang --version
           ./scripts/test.ps1 -Release
+      - name: Build Windows and check density
+        if: runner.os == 'Windows'
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        shell: pwsh
+        run: |
           ./scripts/build.ps1
           python tests/density.py dist/Vena.exe
       - name: Test and build Linux
