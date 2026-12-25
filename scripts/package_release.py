@@ -234,11 +234,15 @@ def exercise_msi(temp, exe, msi):
         if state(code)!=5 or not marker.is_file() or not link.is_file():
             raise RuntimeError("The previous-version fixture did not install")
         shortcut_entry, check_upgrade = shortcut_lifecycle(installed, temp)
-        # A first launch can write the window dimensions on a small VM.
-        if settings.exists():
-            settings.replace(temp/"first-launch.json")
-        with settings.open("xb") as user_data:
-            user_data.write(sentinel)
+        # A first launch can save the window size on a small VM. Use those
+        # exact preferences to verify the upgrade and uninstall in place.
+        if settings.is_file():
+            sentinel = settings.read_bytes()
+            if not sentinel:
+                raise RuntimeError("The first launch created empty preferences")
+        else:
+            with settings.open("xb") as user_data:
+                user_data.write(sentinel)
         run("msiexec.exe", "/i", msi, "/qn", "/norestart")
         try:
             if state(code)!=-1 or marker.exists() or settings.read_bytes()!=sentinel:
