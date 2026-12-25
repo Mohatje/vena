@@ -15,6 +15,7 @@ struct Thumbnail {
     kind:Media
     epoch:u64
     scale:u64 = 2
+    costly:bool = false
 }
 struct Produced {
     key:str
@@ -206,7 +207,8 @@ fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool) -> str {
             g.slots[index].touch=g.epoch
             if visible && !g.slots[index].frame.pixels.is_empty() {g.hits+=1}
         }
-        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch,scale:g.scale})
+        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch,scale:g.scale,
+            costly:!visible && (kind is .Video | .SystemImage || e.bytes>=384*1024 || suffix(e.key)=="webp")})
     }
     key
 }
@@ -230,12 +232,28 @@ fn Gallery.prioritize(mut g:Gallery) {
     }
 }
 
+// Start the expensive lookahead requests early, while the other workers
+// decode smaller files. Leave the entire foreground queue ahead of them.
+fn Gallery.prioritize_ahead(mut g:Gallery,first:u64,last:u64) {
+    let at=first
+    for i in first..last {
+        if g.order[i].costly {
+            if i!=at {g.order.swap(i,at)}
+            at+=1
+        }
+    }
+}
+
 fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
-    let now=std.perf.now_ns()
+    g.prepare_at(s,move signature,std.perf.now_ns())
+}
+
+fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     if g.signature!="" && signature!="" && now-g.previous_plan<7000000 {
         g.burst_until=now+5000000
     } else {g.burst_until=0}
-    let recent=now-g.previous_plan<350000000 && g.ready()
+    let elapsed=now-g.previous_plan
+    let recent=elapsed<350000000 && g.ready()
     g.previous_plan=now
     g.signature=move signature
     g.epoch+=1
@@ -307,17 +325,27 @@ fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
         let page=m.cols*m.lines
         let direction:i32=if recent && p.snapshot==g.last_snapshot && g.last_revision==p.revision &&
             page<=256 && !s.split() && s.watches[side].handle!=0 {
-            if p.top>=g.last_top+page/2 {1} else if g.last_top>=p.top+page/2 {-1} else {0}
+            if p.top>=g.last_top+page/2 && p.top<=g.last_top+page*2 {1}
+            else if g.last_top>=p.top+page/2 && g.last_top<=p.top+page*2 {-1}
+            else {0}
         } else {0}
-        // Two consecutive page moves on a watched local folder justify
-        // prefetching up to one more page, strictly behind all visible work.
+        // Extend the row margin only after two consecutive page turns
+        // through a watched folder. A fast reader can prepare two screens
+        // while the user is paging. Bound speculative work on slower media.
         let margin=if direction!=0 && direction==g.direction {
-            std.num.max(m.cols,std.num.min(page,64u64))
+            let ahead=if elapsed<100000000 {std.num.min(page*2,96u64)}else{std.num.min(page,64u64)}
+            std.num.max(m.cols,ahead)
         } else {m.cols}
         let before=if direction<0 {margin}else{m.cols}
         let after=if direction>0 {margin}else{m.cols}
         for i in 0..after {let _=g.enqueue(p,p.top+page+i,false)}
+        let boundary=g.order.len()
         for i in 0..std.num.min(p.top,before) {let _=g.enqueue(p,p.top-1-i,false)}
+        if margin>m.cols {
+            let first=if direction>0 {g.foreground}else{boundary}
+            let last=if direction>0 {boundary}else{g.order.len()}
+            g.prioritize_ahead(first,last)
+        }
         g.direction=direction
         g.last_top=p.top
         g.last_snapshot=p.snapshot

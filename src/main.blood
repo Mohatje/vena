@@ -9,6 +9,7 @@ struct Options {
     scene: str = ""
     bench: bool = false
     software:bool = false
+    no_settings:bool = false
     profile:bool = false
     navigate:bool = false
     scroll:bool = false
@@ -24,6 +25,7 @@ fn options(args: Vec<str>) -> Options {
     while i < args.len() {
         let a = args[i].clone()
         i += 1
+        if a=="--no-settings" {opts.no_settings=true;continue}
         if a=="--hardware" { opts.software=false;continue }
         if a=="--software" { opts.software=true;continue }
         if a=="--bench-scroll" || a=="--bench-idle" {
@@ -70,7 +72,7 @@ fn configure(mut s: State, o: Options) needs { Native } {
             }
         }
     } else { s.places.push(Place { name:"Filesystem", path:"/", icon:"drive" }) }
-    if o.shot=="" && !o.bench && !o.profile {
+    if !o.no_settings && o.shot=="" && !o.bench && !o.profile {
         load_settings(mut s,sys_path(7))
         if o.width!=1200.0 {s.width=o.width}
         if o.height!=750.0 {s.height=o.height}

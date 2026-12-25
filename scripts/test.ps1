@@ -20,9 +20,10 @@ try {
     $Flags = @('-std=c23','-D_WIN32_WINNT=0x0A00','-DUNICODE','-D_UNICODE','-DCOBJMACROS','-Wall','-Wextra','-Werror')
     $Libs = @('-lshell32','-lole32','-luuid','-ladvapi32','-luser32','-lcomctl32')
     if ($Sanitize) { $Flags += @('-fsanitize=address','-fuse-ld=lld') }
-    foreach ($Case in @('shell','clipboard','guard','enum','recycle','launch')) {
+    foreach ($Case in @('shell','clipboard','guard','enum','recycle','decoder','launch')) {
         $Sources = @('native/windows.c',"tests/$($Case)_win.c")
         if ($Case -in @('guard','recycle')) { $Sources += 'native/progress.c' }
+        if ($Case -eq 'decoder') { $Sources = @('tests/decoder_win.c','-lmfuuid','-lstrmiids') }
         if ($Case -eq 'recycle') { $Sources += @('native/changes_win.c','native/trash_win.c') }
         $Exe = Join-Path $Root "out\$($Case)_test.exe"
         if ($Case -eq 'launch') {

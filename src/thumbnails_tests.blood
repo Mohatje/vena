@@ -95,6 +95,50 @@ test "a large folder plans one screen plus margins, and ignores old versions and
     assert g.order[0].stamp==12001
 }
 
+test "only sequential page turns prefetch a bounded set behind visible requests" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(1024),false)
+    s.tabs[0].panes[0].files[172].bytes=934500
+    act(mut s,.Grid)
+    // An inert watch token enables the local path. No OS calls use it.
+    s.watches[0].handle=1
+    let g=Gallery {}
+    for page in 0..3u64 {
+        s.tabs[0].panes[0].top=page*48
+        g.drawn=g.visible
+        g.dirty=false
+        g.prepare_at(s,grid_signature(s),1000000000+page*50000000)
+        assert g.foreground==48
+        for i in 0..48u64 {assert g.order[i].stamp==page*48+i+1}
+        if page==0 {assert g.order.len()==54}
+        if page==1 {assert g.order.len()==60}
+    }
+    assert g.order.len()==150 && g.direction==1
+    assert g.order[48].stamp==173
+    // At a slower cadence, limit speculative decodes to one page.
+    s.tabs[0].panes[0].top=144
+    g.drawn=g.visible
+    g.dirty=false
+    g.prepare_at(s,grid_signature(s),1300000000)
+    assert g.order.len()==102 && g.direction==1
+    // A one-row reversal cancels the predictive margin.
+    s.tabs[0].panes[0].top=138
+    g.drawn=g.visible
+    g.dirty=false
+    g.prepare_at(s,grid_signature(s),1350000000)
+    assert g.order.len()==60 && g.direction==0
+    // Even two large jumps in one direction must not predict a page.
+    for top in [400u64,800u64] {
+        s.tabs[0].panes[0].top=top
+        g.drawn=g.visible
+        g.dirty=false
+        g.prepare_at(s,grid_signature(s),1350000000+top*100000)
+        assert g.order.len()==60 && g.direction==0
+    }
+    s.watches[0].handle=0
+}
+
 test "the cache evicts old screens while retaining the visible rows across two panes" {
     let folders=mock_pictures(1800)
     let s=State {}

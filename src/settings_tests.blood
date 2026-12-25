@@ -1,4 +1,18 @@
 namespace vena
+
+test "portable trial can ignore preferences without saving them" {
+    provide { Native } {
+        let o=options(["--no-settings","--dark","--width","1000","."])
+        assert o.no_settings && o.path=="."
+        let s=State {}
+        configure(mut s,o)
+        assert s.settings_file=="" && s.dark && s.width==1000.0
+        schedule_save(mut s)
+        assert s.save_at==0
+        assert !options(["."]).no_settings
+    }
+}
+
 test "settings round-trip explicit preferences and pins with no navigation history" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
         let temp=std.r#test.TempDir.with_prefix("vena")?

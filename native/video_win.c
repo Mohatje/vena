@@ -46,7 +46,7 @@ static uint8_t clamp8(int x) { return x<0 ? 0 : x>255 ? 255 : (uint8_t)x; }
 
 // Convert only the output pixels. The NV12 buffer can include padding around
 // the visible area. Validate both planes and all crop bounds before reading.
-static int reduce_nv12(const BYTE *data,DWORD size,IMFMediaType *actual,UINT64 native,
+static int reduce_nv12(const BYTE *data,DWORD size,UINT32 stride,IMFMediaType *actual,UINT64 native,
                        UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
     GUID format;
     UINT64 dims=0;
@@ -57,9 +57,9 @@ static int reduce_nv12(const BYTE *data,DWORD size,IMFMediaType *actual,UINT64 n
     UINT32 aw=dims>>32,ah=(UINT32)dims;
     if (!sw || !sh || aw<sw || ah<sh || aw>4352 || ah>4352 ||
         (aw&1) || (ah&1) || !data || size<aw*ah*3/2) return 0;
-    UINT32 pitch=aw;
-    IMFMediaType_GetUINT32(actual,&MF_MT_DEFAULT_STRIDE,&pitch);
-    if (size==aw*ah*3/2) pitch=aw;
+    UINT32 pitch=stride ? stride : aw;
+    if (stride && (stride>8192 || size!=stride*ah*3/2)) return 0;
+    if (!stride && size!=aw*ah*3/2) IMFMediaType_GetUINT32(actual,&MF_MT_DEFAULT_STRIDE,&pitch);
     if (pitch<aw || pitch>8192 || (pitch&1) || size<pitch*ah*3/2) return 0;
     UINT32 left=0,top=0;
     MFVideoArea view={0};
@@ -102,8 +102,34 @@ static int reduce_nv12(const BYTE *data,DWORD size,IMFMediaType *actual,UINT64 n
     return 1;
 }
 
-// Multiple workers run in parallel. Ask each H.264 transform for one
-// thumbnail thread instead of a playback pipeline sized for every core.
+// Ask for a read-only surface first. Lock() can copy both complete planes
+// out and back even when a thumbnail only touches a small sample of them.
+// Use the generic lock for layouts where either plane offset is ambiguous.
+static int from_buffer(IMFMediaBuffer *buffer,IMFMediaType *actual,UINT64 dims,UINT32 edge,
+                       uint8_t *out,VenaFileInfo *meta) {
+    IMF2DBuffer2 *frame=NULL;
+    BYTE *data=NULL;
+    DWORD size=0;
+    int ok=0;
+    if (SUCCEEDED(IMFMediaBuffer_QueryInterface(buffer,&IID_IMF2DBuffer2,(void**)&frame))) {
+        LONG pitch=0;
+        BYTE *start=NULL;
+        if (SUCCEEDED(IMF2DBuffer2_Lock2DSize(frame,MF2DBuffer_LockFlags_Read,&data,&pitch,&start,&size))) {
+            if (data==start && pitch>0) {
+                ok=reduce_nv12(data,size,(UINT32)pitch,actual,dims,edge,out,meta);
+            }
+            IMF2DBuffer2_Unlock2D(frame);
+        }
+        IMF2DBuffer2_Release(frame);
+    }
+    if (ok || FAILED(IMFMediaBuffer_Lock(buffer,&data,NULL,&size))) return ok;
+    ok=reduce_nv12(data,size,0,actual,dims,edge,out,meta);
+    IMFMediaBuffer_Unlock(buffer);
+    return ok;
+}
+
+// Use the H.264 transform's thumbnail mode. A worker count of 1 leaves
+// thread selection to the decoder. Limit concurrent transforms separately.
 static void thumbnail_mode(IMFSourceReader *reader, DWORD id) {
     IMFSourceReaderEx *ex=NULL;
     IMFTransform *dec=NULL;
@@ -141,34 +167,82 @@ static int try_later(IMFSourceReader *reader,const uint8_t *rgba,VenaFileInfo *m
     return SUCCEEDED(IMFSourceReader_SetCurrentPosition(reader,&GUID_NULL,&pos));
 }
 
-// Open a checked local file as raw bytes. Do not feed user paths to a URL
-// resolver. The quick path handles H.264 in ISO-BMFF files only.
-// A 4K decoder retains several full-resolution reference frames. Reserve
-// twice the budget of a 1080p stream, limiting playback buffers to four
-// large or eight standard streams. No handles survive the last worker.
+// Queue in arrival order. Otherwise a newly opened lookahead video can
+// repeatedly take the next free decoder ahead of a visible tile.
+// Waiters live on their owner's stack and are unlinked under decoder_lock.
+typedef struct DecoderWait {
+    struct DecoderWait *next;
+    unsigned required;
+    int granted;
+    CONDITION_VARIABLE ready;
+} DecoderWait;
 static SRWLOCK decoder_lock=SRWLOCK_INIT;
-static CONDITION_VARIABLE decoder_ready=CONDITION_VARIABLE_INIT;
-static unsigned decoder_slots=8;
+static DecoderWait *decoder_head, *decoder_tail;
+enum { DECODER_SLOTS=24 };
+static unsigned decoder_slots=DECODER_SLOTS;
+
+static void admit_waiters(void) {
+    while (decoder_head && decoder_slots>=decoder_head->required) {
+        DecoderWait *next=decoder_head;
+        decoder_head=next->next;
+        if (!decoder_head) decoder_tail=NULL;
+        decoder_slots-=next->required;
+        next->granted=1;
+        WakeConditionVariable(&next->ready);
+    }
+}
 
 static int acquire_decoder(unsigned need) {
+    if (!need || need>DECODER_SLOTS) return 0;
     AcquireSRWLockExclusive(&decoder_lock);
-    while (decoder_slots<need) {
-        if (!SleepConditionVariableSRW(&decoder_ready,&decoder_lock,INFINITE,0)) {
-            ReleaseSRWLockExclusive(&decoder_lock);
-            return 0;
+    if (!decoder_head && decoder_slots>=need) {
+        decoder_slots-=need;
+        ReleaseSRWLockExclusive(&decoder_lock);
+        return 1;
+    }
+    DecoderWait waiter={.required=need};
+    InitializeConditionVariable(&waiter.ready);
+    if (decoder_tail) decoder_tail->next=&waiter;
+    else decoder_head=&waiter;
+    decoder_tail=&waiter;
+    while (!waiter.granted) {
+        if (!SleepConditionVariableSRW(&waiter.ready,&decoder_lock,INFINITE,0) && !waiter.granted) {
+            // Unlink this stack object before returning, even on a wait error.
+            DecoderWait *prev=NULL;
+            for (DecoderWait *it=decoder_head; it!=&waiter; it=it->next) prev=it;
+            if (prev) prev->next=waiter.next;
+            else decoder_head=waiter.next;
+            if (decoder_tail==&waiter) decoder_tail=prev;
+            admit_waiters();
+            break;
         }
     }
-    decoder_slots-=need;
     ReleaseSRWLockExclusive(&decoder_lock);
-    return 1;
+    return waiter.granted;
 }
+
 static void release_decoder(unsigned slots) {
     AcquireSRWLockExclusive(&decoder_lock);
     decoder_slots+=slots;
+    admit_waiters();
     ReleaseSRWLockExclusive(&decoder_lock);
-    WakeAllConditionVariable(&decoder_ready);
 }
 
+// Budget 24 units across active transforms. On a roomy machine this is
+// twelve 720p streams or eight 4K streams. With less available memory,
+// fall back to six, four or two 4K streams. Each reservation keeps its
+// original cost until the decoder releases its reference frames.
+static unsigned decoder_cost(UINT32 pixels,ULONGLONG available_gib) {
+    if (available_gib<2) return pixels>2100000 ? 12 : 6;
+    if (pixels>2100000) {
+        if (available_gib<6) return 6;
+        return available_gib<12 ? 4 : 3;
+    }
+    return pixels<=1280*720 && available_gib>=6 ? 2 : 3;
+}
+
+// Open a checked local file as raw bytes. Do not feed user paths to a URL
+// resolver. The quick path handles H.264 in ISO-BMFF files only.
 int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
     const wchar_t *suffix=wcsrchr(path,L'.');
     if (!suffix || (_wcsicmp(suffix,L".mp4") && _wcsicmp(suffix,L".m4v") && _wcsicmp(suffix,L".mov"))) return 0;
@@ -181,8 +255,6 @@ int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta)
     IMFMediaBuffer *buffer=NULL;
     UINT64 dims=0;
     UINT32 rot=0;
-    BYTE *data=NULL;
-    DWORD size=0;
     GUID codec;
     int ok=0;
     unsigned slots=0;
@@ -205,7 +277,9 @@ int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta)
     REQUEST(IMFMediaType_GetUINT64(source,&MF_MT_FRAME_SIZE,&dims));
     UINT32 width=dims>>32,height=(UINT32)dims;
     if (!width || !height || width>4096 || height>4096 || width*height>4096*2304) goto done;
-    unsigned need=width*height>2100000?2:1;
+    MEMORYSTATUSEX memory={.dwLength=sizeof(memory)};
+    ULONGLONG available_gib=GlobalMemoryStatusEx(&memory) ? memory.ullAvailPhys>>30 : 2;
+    unsigned need=decoder_cost(width*height,available_gib);
     if (!acquire_decoder(need)) goto done;
     slots=need;
     IMFMediaType_GetUINT32(source,&MF_MT_VIDEO_ROTATION,&rot);
@@ -223,9 +297,7 @@ int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta)
         if (!sample) goto done;
         REQUEST(IMFSourceReader_GetCurrentMediaType(reader,id,&actual));
         REQUEST(IMFSample_ConvertToContiguousBuffer(sample,&buffer));
-        REQUEST(IMFMediaBuffer_Lock(buffer,&data,NULL,&size));
-        if (reduce_nv12(data,size,actual,dims,edge,out,meta)) ok=1;
-        IMFMediaBuffer_Unlock(buffer);
+        ok=from_buffer(buffer,actual,dims,edge,out,meta);
         if (!ok || attempt || !try_later(reader,out,meta)) break;
         IMFMediaBuffer_Release(buffer);buffer=NULL;
         IMFSample_Release(sample);sample=NULL;
