@@ -1,6 +1,6 @@
 // An integration test of the actual Windows shell on an exclusively created fixture.
 #include "../native/win.h"
-uint64_t vena_trash(const uint8_t*,size_t,uint8_t*,size_t,FileInfo*);
+uint64_t vena_trash(const uint8_t*,size_t,uint8_t*,size_t,VenaFileInfo*);
 uint32_t vena_restore(const uint8_t*,size_t,const uint8_t*,size_t);
 void vena_identify(const uint8_t*,size_t,FileStatus*);
 
@@ -9,7 +9,7 @@ int main(void) {
     if (!GetTempFileNameW(L".",L"vna",0,file)) return 1;
     uint8_t path[4096], token[65536];
     size_t n=utf8(file,path,sizeof(path));
-    FileInfo meta={0};
+    VenaFileInfo meta={0};
     FileStatus before={0},after={0};
     vena_identify(path,n,&before);
     if (!n || !before.serial || before.error) return 2;

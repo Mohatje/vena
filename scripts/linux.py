@@ -33,7 +33,14 @@ def stage(root, prefix):
         # Only Vena's tests are in scope. Upstream's test-only verify package
         # and thousands of upstream tests are absent from our dependency graph.
         shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*tests.blood"))
+        # Frozen dependencies are read-only for a normal Unix user. Only
+        # change permissions on the disposable copy owned by this build.
+        target.chmod(0o755)
+        for path in target.rglob("*"):
+            if path.is_dir():
+                path.chmod(0o755)
         manifest = target / "package.blood"
+        manifest.chmod(0o644)
         text = manifest.read_text(encoding="utf-8")
         text = text.replace('test_deps: [Dep { name: "verify" }]', "")
         text = re.sub(r', exclude: \["[^\n]+?"\]', "", text)

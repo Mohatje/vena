@@ -84,7 +84,7 @@ static int trash_paths(char *info,char *dest,const char *name) {
         snprintf(dest,PATH_MAX,"%s/files/%s",base,name)>=PATH_MAX) return ENAMETOOLONG;
     return 0;
 }
-uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,FileInfo *meta) {
+uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     char *path=posix_path(s,n),info[PATH_MAX],dest[PATH_MAX],name[96];
     if (!path || *path!='/' || !path[1]) {free(path);meta->error=EINVAL;return 0;}
     struct timespec now;clock_gettime(CLOCK_REALTIME,&now);
@@ -197,7 +197,7 @@ static void read_uri_file(FILE *file) {
         }
     }
 }
-uint64_t vena_payload(uint32_t dropped,FileInfo *meta) {
+uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
     if (dropped) return 0;
     free(clip.loaded);clip.loaded=NULL;clip.size=0;
     if (clip.local && !clip.external) {

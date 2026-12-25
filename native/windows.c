@@ -82,7 +82,7 @@ uint64_t vena_local(uint64_t stamp) {
     return ((((uint64_t)local.wYear*100+local.wMonth)*100+local.wDay)*100+local.wHour)*100+local.wMinute;
 }
 typedef struct { HANDLE h; WIN32_FIND_DATAW data; int first; } DirCursor;
-uint64_t vena_dir_open(const uint8_t *s, size_t n, FileInfo *meta) {
+uint64_t vena_dir_open(const uint8_t *s, size_t n, VenaFileInfo *meta) {
     wchar_t *w=extended(s,n,3);
     if (!w) { meta->error=ERROR_INVALID_NAME;return 0; }
     // Wildcards and device paths must not be interpreted as directory names.
@@ -103,7 +103,7 @@ uint64_t vena_dir_open(const uint8_t *s, size_t n, FileInfo *meta) {
     it->first=1;
     return (uintptr_t)it;
 }
-uint64_t vena_dir_next(uint64_t ref, FileInfo *meta, uint8_t *out, size_t cap) {
+uint64_t vena_dir_next(uint64_t ref, VenaFileInfo *meta, uint8_t *out, size_t cap) {
     DirCursor *it=(DirCursor *)(uintptr_t)ref;
     if (!it) return 0;
     for (;;) {
@@ -151,7 +151,7 @@ uint32_t vena_launch(const uint8_t *s, size_t n) {
     return code;
 }
 
-uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, FileInfo *meta) {
+uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFileInfo *meta) {
     wchar_t *path=extended(s,n,0);
     if (!path || cap>MAXDWORD) { free(path);meta->error=ERROR_INVALID_NAME;return 0; }
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,

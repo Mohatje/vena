@@ -26,9 +26,9 @@ uint32_t vena_create(const uint8_t*,size_t,uint32_t);
 uint32_t vena_move(const uint8_t*,size_t,const uint8_t*,size_t);
 uint32_t vena_copy(const uint8_t*,size_t,const uint8_t*,size_t);
 uint32_t vena_nested(const uint8_t*,size_t,const uint8_t*,size_t);
-uint64_t vena_read(const uint8_t*,size_t,uint8_t*,size_t,FileInfo*);
-uint64_t vena_dir_open(const uint8_t*,size_t,FileInfo*);
-uint64_t vena_dir_next(uint64_t,FileInfo*,uint8_t*,size_t);
+uint64_t vena_read(const uint8_t*,size_t,uint8_t*,size_t,VenaFileInfo*);
+uint64_t vena_dir_open(const uint8_t*,size_t,VenaFileInfo*);
+uint64_t vena_dir_next(uint64_t,VenaFileInfo*,uint8_t*,size_t);
 void vena_dir_close(uint64_t);
 #define BYTES(p) (const uint8_t*)(p),strlen(p)
 int main(void) {
@@ -55,7 +55,7 @@ int main(void) {
     assert(vena_move(BYTES(name),BYTES(other))!=0);
     assert(vena_copy(BYTES(name),BYTES(other))!=0);
     assert(GetFileAttributesW(copy)==INVALID_FILE_ATTRIBUTES);
-    FileInfo info={0};
+    VenaFileInfo info={0};
     uint8_t bytes[4096]={0};
     assert(vena_read(BYTES(name),bytes,sizeof(bytes),&info)==0 && info.error==ERROR_SHARING_VIOLATION);
     assert(CloseHandle(locked));
@@ -66,7 +66,7 @@ int main(void) {
     assert(!vena_copy(BYTES(name),BYTES(other)));
     assert(vena_copy(BYTES(name),BYTES(other))!=0);
     assert(vena_move(BYTES(name),BYTES(other))!=0);
-    info=(FileInfo){0};
+    info=(VenaFileInfo){0};
     uint64_t folder=vena_dir_open(BYTES(tree[4]),&info);
     assert(folder && !info.error);
     int seen=0;

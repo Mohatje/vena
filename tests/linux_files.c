@@ -9,14 +9,14 @@ uint32_t vena_create(const uint8_t*,size_t,uint32_t);
 uint32_t vena_copy(const uint8_t*,size_t,const uint8_t*,size_t);
 uint32_t vena_move(const uint8_t*,size_t,const uint8_t*,size_t);
 uint32_t vena_nested(const uint8_t*,size_t,const uint8_t*,size_t);
-uint64_t vena_trash(const uint8_t*,size_t,uint8_t*,size_t,FileInfo*);
+uint64_t vena_trash(const uint8_t*,size_t,uint8_t*,size_t,VenaFileInfo*);
 uint32_t vena_restore(const uint8_t*,size_t,const uint8_t*,size_t);
-uint64_t vena_read(const uint8_t*,size_t,uint8_t*,size_t,FileInfo*);
+uint64_t vena_read(const uint8_t*,size_t,uint8_t*,size_t,VenaFileInfo*);
 uint64_t vena_watch(const uint8_t*,size_t);
 uint32_t vena_changed(uint64_t);
 void vena_unwatch(uint64_t);
 uint64_t vena_clip_set(const uint8_t*,size_t,uint32_t);
-uint64_t vena_payload(uint32_t,FileInfo*);
+uint64_t vena_payload(uint32_t,VenaFileInfo*);
 uint64_t vena_take(uint32_t,uint8_t*,size_t);
 void vena_detach(void);
 #define P(x) (const uint8_t*)(x),strlen(x)
@@ -44,7 +44,7 @@ int main(void) {
     vena_start();
     assert(!vena_copy(P(a),P(b)));
     assert(vena_copy(P(a),P(b))==EEXIST && vena_move(P(a),P(b))==EEXIST);
-    uint8_t data[4096],token[4096];FileInfo info={0};
+    uint8_t data[4096],token[4096];VenaFileInfo info={0};
     assert(vena_read(P(b),data,sizeof(data),&info)==4 && !memcmp(data,"data",4));
     uint64_t n=vena_trash(P(a),token,sizeof(token),&info);
     assert(n && !info.error && access(a,F_OK)!=0);
@@ -69,7 +69,7 @@ int main(void) {
         assert(vena_copy(P(a),P(remote))==ENOSPC && access(a,F_OK)==0);
         assert(access(remote,F_OK)!=0);
         assert(!vena_create(P(remote),0));
-        FileInfo blocked={0};
+        VenaFileInfo blocked={0};
         assert(!vena_trash(P(remote),token,sizeof(token),&blocked) && blocked.error==EXDEV);
         assert(!access(remote,F_OK) && !unlink(remote) && !rmdir(small));
         puts("linux: full disk, cross-device move and unsupported trash keep the source OK");

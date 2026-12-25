@@ -64,7 +64,7 @@ static HRESULT create_op(IFileOperation **op,DWORD flags) {
     if (SUCCEEDED(hr)) hr=IFileOperation_SetOperationFlags(*op,flags|FOF_NOERRORUI|FOF_SILENT|FOFX_EARLYFAILURE);
     return hr;
 }
-uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,FileInfo *meta) {
+uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     wchar_t *path=absolute_path(s,n);
     if (!path || wcslen(path)<=3 || path[1]!=L':' || path[2]!=L'\\') {
         free(path);meta->error=ERROR_NOT_SUPPORTED;return 0;

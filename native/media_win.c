@@ -56,7 +56,7 @@ uint32_t vena_jpeg(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
 // Use the system's isolated media providers. WTS_EXTRACTDONOTCACHE avoids
 // persistent thumbnail writes. Do not accept file-type icons as video frames.
 uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,
-                     FileInfo *meta) {
+                     VenaFileInfo *meta) {
     if (!out || !edge || edge>768 || cap<edge*edge*4 || !meta) return 0;
     wchar_t *path=absolute_path(s,n);
     if (!path || wcslen(path)<3 || path[1]!=L':') { free(path);return 0; }

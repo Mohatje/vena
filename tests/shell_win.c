@@ -16,7 +16,7 @@ int main(void) {
     assert(SUCCEEDED(hr));
     const uint8_t sample[]="C:\\Data\\日本語.txt\0D:\\A \\🪟.txt";
     uint8_t result[8192]={0};
-    FileInfo meta={0};
+    VenaFileInfo meta={0};
     HGLOBAL blob=build_drop(sample,sizeof(sample)-1);
     assert(blob && accept_drop(blob,1));
     assert(vena_payload(1,&meta)==sizeof(sample)-1 && meta.flags==1);

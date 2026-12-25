@@ -23,7 +23,7 @@ static NSURL *url_for(const uint8_t *s,size_t n) {
 // Apple provides the video frame decoder. Bound the returned CGImage and
 // apply the display transform so portrait camera recordings remain upright.
 void vena_close_media(void) {}
-uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,FileInfo *meta) {
+uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     if (!out || !meta || !edge || edge>768 || cap<edge*edge*4) return 0;
     @autoreleasepool {
         NSURL *url=url_for(s,n);
@@ -111,7 +111,7 @@ uint32_t vena_launch(const uint8_t *s,size_t n) {
         return url && [[NSWorkspace sharedWorkspace] openURL:url]?0:EIO;
     }
 }
-uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,FileInfo *meta) {
+uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     @autoreleasepool {
         NSURL *url=url_for(s,n),*recycled=nil;
         NSError *error=nil;
@@ -138,7 +138,7 @@ uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
         return p.changeCount;
     }
 }
-uint64_t vena_payload(uint32_t dropped,FileInfo *meta) {
+uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
     @autoreleasepool {
         NSPasteboard *p=[NSPasteboard generalPasteboard];
         loaded=dropped?incoming:payload(p);

@@ -47,7 +47,7 @@ static uint8_t clamp8(int x) { return x<0 ? 0 : x>255 ? 255 : (uint8_t)x; }
 // Convert only the output pixels. The NV12 buffer can include padding around
 // the visible area. Validate both planes and all crop bounds before reading.
 static int reduce_nv12(const BYTE *data,DWORD size,IMFMediaType *actual,UINT64 native,
-                       UINT32 edge,uint8_t *out,FileInfo *meta) {
+                       UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
     GUID format;
     UINT64 dims=0;
     if (FAILED(IMFMediaType_GetGUID(actual,&MF_MT_SUBTYPE,&format)) ||
@@ -123,7 +123,7 @@ static void thumbnail_mode(IMFSourceReader *reader, DWORD id) {
 
 // Some phone clips and exports open on a black frame. Try one bounded
 // seek in that case, keeping the original if the source cannot seek.
-static int try_later(IMFSourceReader *reader,const uint8_t *rgba,FileInfo *meta) {
+static int try_later(IMFSourceReader *reader,const uint8_t *rgba,VenaFileInfo *meta) {
     unsigned area=(unsigned)(meta->bytes*meta->stamp);
     if (!area) return 0;
     for (unsigned i=0;i<area;i+=1+area/100) {
@@ -143,7 +143,7 @@ static int try_later(IMFSourceReader *reader,const uint8_t *rgba,FileInfo *meta)
 
 // Open a checked local file as raw bytes. Do not feed user paths to a URL
 // resolver. The quick path handles H.264 in ISO-BMFF files only.
-int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,FileInfo *meta) {
+int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
     const wchar_t *suffix=wcsrchr(path,L'.');
     if (!suffix || (_wcsicmp(suffix,L".mp4") && _wcsicmp(suffix,L".m4v") && _wcsicmp(suffix,L".mov"))) return 0;
     if (!edge || edge>768 || !InitOnceExecuteOnce(&once,initialize,NULL,NULL) || !available) return 0;

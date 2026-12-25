@@ -77,7 +77,7 @@ uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
     if (effect) GlobalFree(effect);
     return seq;
 }
-uint64_t vena_payload(uint32_t dropped,FileInfo *meta) {
+uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
     Payload *data=&waiting[dropped?1:0];
     if (!dropped) {
         clear(data);

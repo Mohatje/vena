@@ -118,7 +118,7 @@ static uint32_t rotation(const AVCodecParameters *par) {
     return 1;
 }
 
-static int render_frame(AVFormatContext *ctx,int stream,unsigned edge,uint8_t *out,FileInfo *meta) {
+static int render_frame(AVFormatContext *ctx,int stream,unsigned edge,uint8_t *out,VenaFileInfo *meta) {
     const AVCodecParameters *par=ctx->streams[stream]->codecpar;
     if (!allowed(par->codec_id) || !dimensions(par->width,par->height)) return 0;
     const AVCodec *codec=p_avcodec_find_decoder(par->codec_id);
@@ -161,7 +161,7 @@ done:
     return ok;
 }
 
-static int local_frame(Source *source,const char *kind,unsigned edge,uint8_t *out,FileInfo *meta) {
+static int local_frame(Source *source,const char *kind,unsigned edge,uint8_t *out,VenaFileInfo *meta) {
     const AVInputFormat *fmt=p_av_find_input_format(kind);
     if (!fmt) return 0;
     uint8_t *buf=p_av_malloc(32768);
@@ -191,7 +191,7 @@ static int local_frame(Source *source,const char *kind,unsigned edge,uint8_t *ou
     return ok;
 }
 
-uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,FileInfo *meta) {
+uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     if (!n || s[0]!='/' || !out || !meta || !edge || edge>768 || cap<edge*edge*4) return 0;
     if (still && (n<5 || strncasecmp((const char*)s+n-5,".avif",5))) return 0;
     pthread_once(&once,enable_codec);
@@ -217,7 +217,7 @@ uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint
 }
 #else
 void vena_close_media(void) {}
-uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,FileInfo *meta) {
+uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     (void)s;(void)n;(void)edge;(void)still;(void)out;(void)cap;(void)meta;
     return 0;
 }

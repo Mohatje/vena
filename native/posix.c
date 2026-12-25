@@ -115,13 +115,13 @@ static uint64_t stamp(const struct stat *st) {
 static uint32_t flags_from(const struct stat *st) {
     return S_ISDIR(st->st_mode)?VF_DIR:S_ISREG(st->st_mode)?0:VF_LINK;
 }
-uint64_t vena_dir_open(const uint8_t *s,size_t n,FileInfo *meta) {
+uint64_t vena_dir_open(const uint8_t *s,size_t n,VenaFileInfo *meta) {
     char *path=posix_path(s,n);
     DIR *d=path?opendir(path):NULL;
     if (!d) meta->error=errno;
     free(path);return (uintptr_t)d;
 }
-uint64_t vena_dir_next(uint64_t ref,FileInfo *meta,uint8_t *out,size_t cap) {
+uint64_t vena_dir_next(uint64_t ref,VenaFileInfo *meta,uint8_t *out,size_t cap) {
     DIR *dir=(DIR*)(uintptr_t)ref;
     for (;;) {
         errno=0;
@@ -159,7 +159,7 @@ uint32_t vena_is_file(const uint8_t *s,size_t n) {
     int yes=path && !stat(path,&st) && S_ISREG(st.st_mode);
     free(path);return yes;
 }
-uint64_t vena_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,FileInfo *meta) {
+uint64_t vena_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     char *path=posix_path(s,n);
     int fd=path?open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK):-1;
     if (fd<0) meta->error=errno;

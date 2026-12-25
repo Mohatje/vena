@@ -8,8 +8,8 @@
 typedef struct {
     uint64_t bytes, stamp;
     uint32_t flags, error;
-} FileInfo;
-_Static_assert(sizeof(FileInfo)==24, "FileInfo layout");
+} VenaFileInfo;
+_Static_assert(sizeof(VenaFileInfo)==24, "VenaFileInfo layout");
 enum { VF_DIR=1, VF_HIDDEN=2, VF_LINK=4, VF_OFFLINE=8 };
 enum { VP_HOME=0, VP_DESKTOP, VP_DOWNLOADS, VP_DOCUMENTS, VP_PICTURES, VP_MUSIC,
        VP_VIDEOS, VP_CONFIG, VP_CWD, VP_ABSOLUTE, VP_ERROR };

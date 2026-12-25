@@ -57,12 +57,12 @@ int main(void) {
     const uint8_t next[]="C:\\Data\\new.txt";
     const size_t n=sizeof(sample)-1;
     uint8_t output[128]={0};
-    FileInfo meta={0};
+    VenaFileInfo meta={0};
     local.busy=TRUE;
     assert(!vena_clip_set(sample,n,1));
     assert(!vena_payload(0,&meta) && meta.error==ERROR_BUSY);
     local.busy=FALSE;
-    meta=(FileInfo){0};
+    meta=(VenaFileInfo){0};
     uint64_t cut=vena_clip_set(sample,n,1);
     assert(cut && !local.open);
     assert(vena_payload(0,&meta)==n && meta.stamp==cut && meta.flags==1);
