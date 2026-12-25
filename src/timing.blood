@@ -44,7 +44,7 @@ fn sample_frame(mut stats:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg
         stats.navigate=false
         let path=s.launch.clone()
         stats.begin=std.perf.now_ns()
-        if stats.measure_media {act(mut s,.Grid)}
+        if stats.measure_media {s.default_view=.Tiles;act(mut s,.Grid)}
         s.visit(move path)
         scene.invalidate()
         return 1

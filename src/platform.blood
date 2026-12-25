@@ -44,6 +44,7 @@ shareable extern service Native {
     fn software(enable:u32) = "vena_software"
     fn attach(host:u64) -> u32 = "vena_attach"
     fn caption(left:i32,right:i32,logo:i32,height:i32,button:i32,zoom:u32) -> u32 = "vena_caption"
+    fn client_span(zoom:u32) -> u64 = "vena_client_span"
     fn window_action(action:u32) = "vena_window_action"
     fn detach() = "vena_detach"
     fn drag(files:[u8]) -> u32 = "vena_drag"

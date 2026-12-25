@@ -15,10 +15,12 @@ struct Thumbnail {
     kind:Media
     epoch:u64
     scale:u64 = 2
+    factor:u64 = 1
     costly:bool = false
 }
 struct Produced {
     key:str
+    factor:u64 = 1
     frame:Raster = Raster {}
     skipped:bool = false
     elapsed:u64 = 0
@@ -40,6 +42,8 @@ struct Strip {
 }
 struct Gallery {
     caption_room:f32 = 0.0
+    large_room:f32 = 0.0
+    expanded:bool = false
     captions:Map<str,Caption> = Map.new()
     scale:u64 = 2
     epoch:u64 = 0
@@ -82,6 +86,12 @@ struct Gallery {
     video_us:u64 = 0
     videos:u64 = 0
     hits:u64 = 0
+}
+fn Gallery.limit(g:Gallery) -> u64 {
+    // At 2x device scale a gallery cell can use four times as much memory.
+    // Always retain the visible cells, even on a very large screen.
+    let budget=if g.expanded && g.scale>1 {TILE_CACHE/4} else {TILE_CACHE}
+    std.num.max(budget,g.order.len())
 }
 fn Gallery.ready(g:Gallery) -> bool {g.drawn+g.failed>=g.visible && !g.dirty}
 fn Gallery.busy(g:Gallery) -> bool {g.dirty || g.next<g.order.len() || !g.inflight.is_empty()}
@@ -137,7 +147,7 @@ fn produce(move task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Ch
     if frame.pixels.is_empty() && task.epoch!=generation.load(.Acquire) {
         return Produced {key:move task.key,skipped:true}
     }
-    Produced {key:move task.key,kind:task.kind,frame,elapsed:(std.perf.now_ns()-start)/1000}
+    Produced {key:move task.key,kind:task.kind,frame,factor:task.factor,elapsed:(std.perf.now_ns()-start)/1000}
 }
 fn thumbnail_worker(input:std.sync.Channel<Thumbnail>,output:std.sync.Channel<Produced>,
                     generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,host:std.sync.Atomic<u64>) needs {Native} {
@@ -167,17 +177,19 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
     if !g.wanted.contains(reply.key) || g.cache.contains(reply.key) {g.dropped+=1;return}
     // Prefetch runs before the window reports its scale. A 2x result can
     // supply a 1x cell too without reopening or decoding the original.
-    if g.scale==1 && (reply.frame.w>TILE_W_PX/2 || reply.frame.h>TILE_H_PX/2) {
+    let limit_w=TILE_W_PX/2*reply.factor
+    let limit_h=TILE_H_PX/2*reply.factor
+    if g.scale==1 && (reply.frame.w>limit_w || reply.frame.h>limit_h) {
         let w=reply.frame.w
         let h=reply.frame.h
-        let (tw,th)=fit(w,h,TILE_W_PX/2,TILE_H_PX/2)
+        let (tw,th)=fit(w,h,limit_w,limit_h)
         let full=image.Image {w:w.to_u32(),h:h.to_u32(),pixels:std.mem.replace(mut reply.frame.pixels,[])}
         reply.frame.pixels=shrink(move full,tw,th) ?? []
         reply.frame.w=tw
         reply.frame.h=th
     }
     let index=g.slots.len()
-    let limit=std.num.max(TILE_CACHE,g.order.len())
+    let limit=g.limit()
     if index>=limit {
         let cold=g.epoch
         for i in 0..g.slots.len() {
@@ -197,21 +209,22 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
 
 fn Gallery.enqueue(mut g:Gallery,p:Pane,i:u64,visible:bool) -> str {
     if i>=p.rows.len() {return ""}
-    g.enqueue_file(p.path,p.row(i),visible)
+    g.enqueue_file(p.path,p.row(i),visible,p.factor())
 }
-fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool) -> str {
+fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool,factor:u64=1) -> str {
     if e.folder() || e.offline() || e.link() || e.bytes==0 {return ""}
     let kind=media_type_key(e.key)
     if kind is .Other || (kind is .Picture && e.bytes>IMAGE_BYTES) {return ""}
     let path=join(dir,e.name)
     let key="$path\0${e.bytes}\0${e.stamp}\0${g.refresh}"
+    if factor==2 {key.push("\0large")}
     if visible {g.visible+=1}
     if g.wanted.insert(key.clone()) {
         if g.cache.lookup(key) is .Some(index) {
             g.slots[index].touch=g.epoch
             if visible && !g.slots[index].frame.pixels.is_empty() {g.hits+=1}
         }
-        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch,scale:g.scale,
+        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch,scale:g.scale*factor,factor,
             costly:!visible && (kind is .Video | .SystemImage || e.bytes>=384*1024 || suffix(e.key)=="webp")})
     }
     key
@@ -328,14 +341,16 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
         }
     }
     g.dirty=true
-    let m=layout(s,true)
-    let page=m.cols*m.lines
+    let first_layout=pane_layout(s,s.tabs[s.tab].panes[0])
+    g.expanded=false
     for side in 0..2u64 {
         let previous=std.mem.replace(mut g.rows[side],[])
         let p=s.tabs[s.tab].panes[side]
-        if (side==0 || s.split()) && p.grid {
+        if (side==0 || s.split()) && p.grid() {
+            let m=pane_layout(s,p)
+            if p.display is .Gallery {g.expanded=true}
             let width=((m.pane-14.0)*g.scale.to_f32()+0.5).to_u64()
-            let height=TILE_H_PX/2*g.scale
+            let height=TILE_H_PX/2*g.scale*p.factor()
             for line in 0..m.lines {
                 let start=p.top+line*m.cols
                 if start>=p.rows.len() {break}
@@ -370,15 +385,17 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     let videos=g.foreground>0 && clips*2>=g.foreground
     // For slow video, prioritize the entering edge only while a fifth of
     // the screen is still pending. Strip keys always stay in display order.
-    if elapsed<100000000 && !s.split() && g.foreground>0 && (!videos || (behind && page<=256)) {
-        sweep=g.scroll_direction(s.tabs[s.tab].panes[0],m)
+    if elapsed<100000000 && !s.split() && g.foreground>0 && (!videos || (behind && first_layout.cols*first_layout.lines<=256)) {
+        sweep=g.scroll_direction(s.tabs[s.tab].panes[0],first_layout)
         if videos && sweep!=0 {g.scroll_deadline=now+35000000}
         if videos && sweep>0 {g.reverse_prefix(g.foreground)}
     }
     g.prioritize()
     for side in 0..(if s.split() {2u64}else{1u64}) {
         let p=s.tabs[s.tab].panes[side]
-        if !p.grid {continue}
+        if !p.grid() {continue}
+        let m=pane_layout(s,p)
+        let page=m.cols*m.lines
         let direction:i32=if recent && p.snapshot==g.last_snapshot && g.last_revision==p.revision &&
             page<=256 && !s.split() && s.watches[side].handle!=0 {
             if p.top>=g.last_top+page/2 && p.top<=g.last_top+page*2 {1}
@@ -415,7 +432,7 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     // When a large external display is disconnected, release the expanded
     // working set immediately. Preserve tiles still used by either pane.
     // A view change alone leaves the CPU copies available for reuse.
-    if g.signature!="" && g.slots.len()>std.num.max(TILE_CACHE,g.order.len()) {
+    if g.signature!="" && g.slots.len()>g.limit() {
         g.cache.clear()
         let old=std.mem.replace(mut g.slots,[])
         for slot in move old {
@@ -434,9 +451,9 @@ fn grid_signature(s:State) -> str {
     let key=""
     for side in 0..(if s.split() {2u64}else{1u64}) {
         let p=s.tabs[s.tab].panes[side]
-        if !p.grid {continue}
-        let m=layout(s,true)
-        key.push("$side/${p.snapshot}/${p.revision}/${p.top}/${m.cols}/${m.lines}/${m.pane}/${p.path}\0")
+        if !p.grid() {continue}
+        let m=pane_layout(s,p)
+        key.push("$side/${p.snapshot}/${p.revision}/${p.top}/${m.cols}/${m.lines}/${m.pane}/${m.row}/${p.path}\0")
     }
     key
 }

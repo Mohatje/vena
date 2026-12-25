@@ -84,7 +84,8 @@ fn configure(mut s: State, o: Options) needs { Native } {
     if path == "" { path = sys_path(8) }
     s.launch = path.clone()
     if o.navigate {path=parent(path)}
-    if o.media && !o.navigate {s.tabs[0].panes[0].grid=true}
+    if o.media && !o.navigate {s.default_view=.Tiles}
+    s.tabs[0].panes[0].display=s.view_for(path)
     s.visit(move path)
 }
 
@@ -282,10 +283,11 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
     let mode = if o.shot != "" || (o.profile && !std.os.windows()) { ui.SurfaceMode.Headless {scale:.Scale1x} } else {
         ui.SurfaceMode.Standard {start_hidden:o.profile || std.os.windows(),tabbed:true, min_w_pt:590.0, min_h_pt:360.0}
     }
-    let do_pre=!serial && s.active().grid && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
+    let do_pre=!serial && s.active().grid() && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
     let pre_path=if do_pre {s.active().pending.to.path.clone()}else{""}
     let pre_hidden=s.hidden
-    let pre_m=layout(s,true)
+    let pre_m=pane_layout(s,s.active())
+    let pre_factor=s.active().factor()
     let pre_vis=pre_m.lines*pre_m.cols
     let window_ready=std.sync.Atomic.new<bool>(false)
     scope(max_concurrency=20) {
@@ -307,7 +309,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
         let l=fork {if readers>=12 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let m=fork {if readers>=13 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let pre=fork {
-            if do_pre {startup_prefetch(results,thumbs,window_ready,pre_path,pre_hidden,pre_vis)}
+            if do_pre {startup_prefetch(results,thumbs,window_ready,pre_path,pre_hidden,pre_vis,pre_factor)}
             else {Preload {}}
         }
         if o.software {Native.software(1)}

@@ -4,6 +4,7 @@ namespace vena
 enum Action {
     Up, Back, Forward, Reload, Open, Path, Filter, Search, Commands, Hide, OtherLocation
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
+    Details, Tiles, List, Gallery, UseDefault, SetDefault
     NewTab, CloseTab, NextTab, PreviousTab, OtherSide, NewTabHere
     SortName, SortType, SortDate, SortSize, SelectAll, Clear, Mark, Pin, CopyPath
     Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, CopyOther, MoveOther, Reveal
@@ -21,7 +22,12 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Toggle preview", keys:"F3", act:.Preview, icon:"peek" },
         Choice { label:"Pin or unpin this folder", keys:"Ctrl D", act:.Pin, icon:"pin" },
         Choice { label:"Toggle hidden items", keys:"Ctrl H", act:.Hide },
-        Choice { label:"Switch grid / details", keys:"Ctrl 2 / 1", act:.Grid, icon:"grid" },
+        Choice { label:"Details", keys:"Ctrl 1", act:.Details, icon:"list" },
+        Choice { label:"Thumbnail grid", keys:"Ctrl 2", act:.Tiles, icon:"grid" },
+        Choice { label:"Multi-column list", keys:"Ctrl 3", act:.List, icon:"list" },
+        Choice { label:"Large gallery", keys:"Ctrl 4", act:.Gallery, icon:"picture" },
+        Choice { label:"Make this the default view", keys:"", act:.SetDefault },
+        Choice { label:"Reset folder view", keys:"", act:.UseDefault },
         Choice { label:"Toggle compact rows", keys:"", act:.Compact, icon:"list" },
         Choice { label:"Toggle sidebar", keys:"Ctrl B", act:.Sidebar, icon:"sidebar" },
         Choice { label:"Switch light / dark", keys:"", act:.Theme },
@@ -277,7 +283,13 @@ fn act(mut s:State,a:Action) {
         .Sidebar => s.bar=!s.bar
         .Split => s.toggle_split()
         .Preview => { if s.split() { s.toggle_split(); s.peek=true } else { s.peek=!s.peek } }
-        .Grid => { s.tabs[t].panes[i].grid=!s.tabs[t].panes[i].grid; reveal(mut s,t,i) }
+        .Grid => set_display(mut s,if s.active().grid() {.Details} else {.Tiles})
+        .Details => set_display(mut s,.Details)
+        .Tiles => set_display(mut s,.Tiles)
+        .List => set_display(mut s,.List)
+        .Gallery => set_display(mut s,.Gallery)
+        .UseDefault => set_display(mut s,s.default_view)
+        .SetDefault => set_default_display(mut s)
         .Compact => { s.compact=!s.compact; reveal(mut s,t,i) }
         .Theme => {s.dark=!s.dark;s.theme=if s.dark {"dark"}else{"light"}}
         .SystemTheme => {s.theme="system";s.refresh_theme=true}
@@ -347,8 +359,7 @@ fn act(mut s:State,a:Action) {
         .Context => request_context(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
         .Shell | .Copy | .Paste | .Cut | .Undo => file_action(mut s,a)
     }
-    if a is .Grid {s.default_grid=s.active().grid}
-    if a is .Grid | .Compact | .Hide | .Preview | .Sidebar | .Pin | .Theme | .SystemTheme {schedule_save(mut s)}
+    if a is .Compact | .Hide | .Preview | .Sidebar | .Pin | .Theme | .SystemTheme {schedule_save(mut s)}
 }
 
 fn pick(mut s:State,side:u64,at:u64) {

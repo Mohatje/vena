@@ -181,7 +181,12 @@ fn accept(mut s:State,move reply:Reply) -> bool {
                 reply.listing.index=order_index(reply.listing.files,s.tabs[t].panes[i].order.by)
             }
             let quiet=s.tabs[t].panes[i].pending.quiet
+            let entering=s.tabs[t].panes[i].pending.to.path!=s.tabs[t].panes[i].path && reply.listing.error==""
             let changed=s.tabs[t].panes[i].finish(reply.id,move reply.listing,s.hidden,if reply.early {.Partial}else{.Complete})
+            if entering && changed {
+                let mode=s.view_for(s.tabs[t].panes[i].path)
+                s.tabs[t].panes[i].display=mode
+            }
             if s.tabs[t].panes[i].fault!="" { s.say(s.tabs[t].panes[i].fault.clone(),true) }
             else if reply.note!="" && s.tab==t && s.side()==i {s.say(move reply.note)}
             if changed && s.tab==t && s.side()==i {s.last_click=0}

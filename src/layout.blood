@@ -38,7 +38,7 @@ fn layout(s: State, grid: bool) -> Layout {
     Layout { side,peek,pane,row,content,body,start:EDGE+side,listing,cols,lines,time:pane>=480.0,sizes:pane>=324.0 }
 }
 fn reveal(mut s: State,t: u64,i: u64) {
-    let m = layout(s,s.tabs[t].panes[i].grid)
+    let m = pane_layout(s,s.tabs[t].panes[i])
     s.tabs[t].panes[i].reveal(m.lines,m.cols)
 }
 
@@ -55,7 +55,7 @@ fn prepare_dates(mut s: State) needs { Native } {
     let t = s.tab
     for side in 0..(if s.split() {2u64} else {1u64}) {
         let p = s.tabs[t].panes[side]
-        if !p.grid {
+        if p.display is .Details {
             let m = layout(s,false)
             if m.time {
                 let end = std.num.min(p.rows.len(),p.top + m.lines)
@@ -73,14 +73,14 @@ fn prepare_dates(mut s: State) needs { Native } {
 }
 
 fn State.visible_rows(s: State) -> u64 {
-    let m = layout(s,s.active().grid)
+    let m = pane_layout(s,s.active())
     m.lines*m.cols
 }
 
 fn scroll_pane(mut s: State, side: u64, steps: i64) {
     let t = s.tab
     let p = s.tabs[t].panes[side]
-    let m = layout(s,p.grid)
+    let m = pane_layout(s,p)
     let count = (p.rows.len()+m.cols-1)/m.cols
     let last = if count > m.lines { count - m.lines } else { 0u64 }
     let line = std.num.clamp((p.top/m.cols).to_i64() + steps,0i64,last.to_i64())
@@ -102,7 +102,7 @@ fn pane_side(s: State,x: f32) -> u64 {
 
 fn row_at(s: State,side:u64,x:f32,y:f32) -> Option<u64> {
     let p = s.tabs[s.tab].panes[side]
-    let m = layout(s,p.grid)
+    let m = pane_layout(s,p)
     let inside = x - m.start - side.to_f32() * (m.pane + EDGE) - 7.0
     let down = y - TOP - PATH_H - LABEL_H - 1.0
     if inside < 0.0 || inside >= m.pane - 14.0 || down < 0.0 || down >= m.row*m.lines.to_f32() { return .None }

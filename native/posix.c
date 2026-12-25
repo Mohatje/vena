@@ -349,6 +349,7 @@ uint32_t vena_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int
     (void)left;(void)right;(void)logo;(void)height;(void)button;(void)zoom;
     return 0;
 }
+uint64_t vena_client_span(uint32_t zoom) {(void)zoom;return 0;}
 void vena_window_action(uint32_t action) {(void)action;}
 uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
                       uint32_t flags,int32_t x,int32_t y) {

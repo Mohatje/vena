@@ -60,7 +60,8 @@ test "Vena 0.1.1 preferences still load with the new keyboard setting" {
 test "the Windows tab strip routes system buttons and zoom keeps the same drawing surface" {
     if !std.os.windows() {return}
     provide { Native,ui.WindowHost } {
-        let s=State {now_ms:1000}
+        // Pick a size that also fits the non-interactive CI display.
+        let s=State {now_ms:1000,width:800.0,height:500.0}
         s.visit("fixture")
         assert s.tabs[0].panes[0].finish(1,sample(),false)
         let sh=ui.Window.open(s.width,s.height,"Vena caption",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
@@ -75,8 +76,10 @@ test "the Windows tab strip routes system buttons and zoom keeps the same drawin
         assert s.window.custom
         paint(mut s,mut sh,mut scene)
         let original=sh.pixel_size()
+        let span=Native.client_span(100)
+        assert span==(800u64<<32)+500
         for i in 0..3u32 {
-            click(mut s,sh,mut scene,1092+i.to_i32()*43,15)
+            click(mut s,sh,mut scene,692+i.to_i32()*43,15)
             assert s.window.command==i+1
             s.window.command=0
         }
@@ -86,15 +89,17 @@ test "the Windows tab strip routes system buttons and zoom keeps the same drawin
         zoom_window(mut s,mut sh,mut scene)
         sync_caption(mut s)
         paint(mut s,mut sh,mut scene)
-        assert s.width==960.0 && s.height==600.0 && s.window.applied==125
-        assert settings(s).width==1200 && settings(s).height==750
+        assert s.width==640.0 && s.height==400.0 && s.window.applied==125
+        assert settings(s).width==800 && settings(s).height==500
+        assert Native.client_span(100)==span
         assert sh.pixel_size().w==original.w && sh.pixel_size().h==original.h
-        click(mut s,sh,mut scene,934,15)
+        click(mut s,sh,mut scene,614,15)
         assert s.window.command==3
         s.window.command=0
         press(mut s,sh,mut scene,48,1)
         zoom_window(mut s,mut sh,mut scene)
-        assert s.width==1200.0 && s.height==750.0 && s.window.applied==100
+        assert s.width==800.0 && s.height==500.0 && s.window.applied==100
+        assert Native.client_span(100)==span
         assert sh.pixel_size().w==original.w && sh.pixel_size().h==original.h
     }
 }
@@ -167,5 +172,102 @@ test "sidebar actions use the currently painted row after scrolling" {
         paint(mut s,mut sh,mut scene)
         click(mut s,sh,mut scene,55,102)
         assert s.active().pending.to.path==pointed
+    }
+}
+
+
+test "view changes belong to their folder across navigation, failures and tabs" {
+    let s=State {type_select:false}
+    s.visit("photos")
+    assert accept(mut s,Reply {id:1,listing:mock_pictures(90)})
+    assert action_key(mut s,52,ui.Mods {cmd:true}) && s.active().display is .Gallery
+    s.visit("notes")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:mock_pictures(125)})
+    assert s.active().display is .Details
+    assert action_key(mut s,51,ui.Mods {cmd:true}) && s.active().display is .List
+    s.visit("denied")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:Listing {error:"denied"}})
+    assert s.active().path=="notes" && s.active().display is .List
+    s.history(true)
+    let id=s.active().pending.id
+    assert accept(mut s,Reply {id,listing:mock_pictures(18),early:true})
+    assert s.active().display is .Gallery
+    act(mut s,.Tiles)
+    assert accept(mut s,Reply {id,listing:mock_pictures(90)})
+    assert s.active().display is .Tiles
+    s.add_tab("notes")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:mock_pictures(125)})
+    assert s.active().display is .List && s.tabs[0].panes[0].display is .Tiles
+    assert s.settings_file=="" && s.views.len()==2
+    act(mut s,.SetDefault)
+    assert s.default_view is .List && s.views.len()==1
+    assert s.view_for("fresh") is .List
+    s.close_tab(1)
+    assert s.active().display is .Tiles
+    act(mut s,.UseDefault)
+    assert s.active().display is .List && s.views.is_empty()
+}
+
+test "folder view settings migrate, stay bounded and survive restarts" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let s=State {}
+        load_settings(mut s,dir)
+        apply_settings(mut s,Settings {grid:true})
+        assert s.default_view is .Tiles
+        for n in 0..290u64 {remember_view(mut s,join(dir,"photos-$n"),.Gallery)}
+        assert s.views.len()==256 && s.view_for(join(dir,"photos-0")) is .Tiles
+        let folder=join(dir,"Fotos")
+        let path=join(dir,"L’été & Work")
+        remember_view(mut s,folder,.Details)
+        remember_view(mut s,path,.List)
+        s.zoom=125
+        s.type_select=false
+        schedule_save(mut s)
+        assert !persist(mut s,true)
+        let next=State {}
+        load_settings(mut next,dir)
+        assert next.zoom==125 && !next.type_select && next.default_view is .Tiles && next.views.len()==256
+        assert next.view_for(path) is .List && next.view_for("$folder/") is .Details
+        assert next.view_for(join(dir,"photos-288")) is .Gallery
+        if std.os.windows() {assert next.view_for(join(dir,"FOTOS")) is .Details}
+        else {assert next.view_for(join(dir,"FOTOS")) is .Tiles}
+    }
+}
+
+test "list and gallery agree about painted cells, keyboard moves and thumbnail bounds" {
+    provide { Native,ui.WindowHost } {
+        let s=State {type_select:false,now_ms:1000}
+        s.visit("photos")
+        assert accept(mut s,Reply {id:1,listing:mock_pictures(125)})
+        let sh=ui.Window.open(s.width,s.height,"Vena layouts",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for action in [Action.List,Action.Gallery] {
+            press(mut s,sh,mut scene,if action is .Gallery {52i32} else {51i32},1)
+            let m=pane_layout(s,s.active())
+            assert m.cols>=3
+            if action is .Gallery {
+                let plan=Gallery {}
+                plan.prepare(s,grid_signature(s))
+                assert plan.order[0].scale==4 && plan.rows[0][0].height==TILE_H_PX*2
+                assert plan.order[0].key.ends_with("large") && plan.visible==m.cols*m.lines
+            } else {assert grid_signature(s)==""}
+            paint(mut s,mut sh,mut scene)
+            let x=(m.start+7.0+(m.pane-14.0)/m.cols.to_f32()*1.5).to_i32()
+            let y=(TOP+PATH_H+LABEL_H+m.row*1.5).to_i32()
+            s.last_click=0
+            click(mut s,sh,mut scene,x,y)
+            assert s.active().cursor==m.cols+1
+            assert text_key(mut s,'l') && s.active().cursor==m.cols+2
+            assert text_key(mut s,'j') && s.active().cursor==2*m.cols+2
+            assert action_key(mut s,ui.engine.HOST_KEY_UP,ui.Mods {}) && s.active().cursor==m.cols+2
+            assert text_key(mut s,'G') && s.active().cursor==124 && s.active().top%m.cols==0
+            assert action_key(mut s,ui.engine.HOST_KEY_HOME,ui.Mods {}) && s.active().cursor==0
+        }
     }
 }

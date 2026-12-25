@@ -11,7 +11,7 @@ test "long desktop session with repeated split, tab, mark, filter and field cycl
             listing.files.push(Entry {name:name.clone(),key:lower(name),bytes:i*17,stamp:133500000000000000})
         }
         arrange(mut listing.files,Sort {})
-        let s=State {now_ms:1000}
+        let s=State {type_select:false,now_ms:1000}
         s.visit("fixture")
         assert s.tabs[0].panes[0].finish(1,listing.clone(),false)
         let sh=ui.Window.open(s.width,s.height,"Vena session test",.Dark,.Standard {start_hidden:true})
@@ -53,10 +53,10 @@ test "long desktop session with repeated split, tab, mark, filter and field cycl
             assert s.tabs[0].panes[1].finish(id,listing.clone(),false)
             paint(mut s,mut sh,mut scene)
             press(mut s,sh,mut scene,50,1)
-            assert s.active().grid
+            assert s.active().grid()
             paint(mut s,mut sh,mut scene)
             press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)
-            assert s.side()==0 && !s.active().grid
+            assert s.side()==0 && !s.active().grid()
             press(mut s,sh,mut scene,ui.engine.HOST_KEY_F4)
             assert !s.split() && s.active().name()==selected
             paint(mut s,mut sh,mut scene)

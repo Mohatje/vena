@@ -11,6 +11,8 @@ struct Settings {
     compact: bool = true
     hidden: bool = false
     grid: bool = false
+    default_view: str = ""
+    views: Vec<FolderView> = []
     type_select: bool = true
     zoom: u64 = 100
     width: u64 = 1200
@@ -18,7 +20,8 @@ struct Settings {
 }
 fn settings(s:State) -> Settings {
     let prefs=Settings {theme:s.theme.clone(),sidebar:s.bar,preview:s.peek,compact:s.compact,
-        hidden:s.hidden,grid:s.default_grid,type_select:s.type_select,zoom:s.zoom,
+        hidden:s.hidden,grid:s.default_view is .Tiles | .Gallery,type_select:s.type_select,zoom:s.zoom,
+        default_view:display_name(s.default_view),views:s.views.clone(),
         width:(s.width*s.window.applied.to_f32()/100.0+0.5).to_u64(),
         height:(s.height*s.window.applied.to_f32()/100.0+0.5).to_u64()}
     for place in s.places {if place.pinned {prefs.pins.push(place.path.clone())}}
@@ -36,8 +39,14 @@ fn apply_settings(mut s:State,p:Settings) {
     s.compact=p.compact
     s.type_select=p.type_select
     s.zoom=std.num.clamp(p.zoom,75u64,160u64)
-    s.default_grid=p.grid
-    s.tabs[0].panes[0].grid=p.grid
+    // Older versions stored only one global grid flag.
+    s.default_view=if p.default_view=="" && p.grid {.Tiles} else {display_mode(p.default_view)}
+    for view in p.views {
+        if root_len(view.path)>0 && display_name(display_mode(view.mode))==view.mode {
+            remember_view(mut s,view.path,display_mode(view.mode))
+        }
+    }
+    s.tabs[0].panes[0].display=s.default_view
     s.width=std.num.clamp(p.width,590u64,3840u64).to_f32()
     s.height=std.num.clamp(p.height,360u64,2048u64).to_f32()
     let known:Set<str>=Set.new()

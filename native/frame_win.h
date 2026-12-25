@@ -170,6 +170,19 @@ uint32_t vena_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int
     return IsZoomed(hwnd)?3:1;
 }
 
+// Measure the real content area. A monitor can clamp the initial request,
+// and repeated fractional zoom steps must not accumulate rounding errors.
+uint64_t vena_client_span(uint32_t zoom) {
+    HWND hwnd=window.hwnd;
+    RECT rc;
+    if (!hwnd || zoom<75 || zoom>160 || !GetClientRect(hwnd,&rc) ||
+        rc.right<=0 || rc.bottom<=0 || IsIconic(hwnd)) return 0;
+    int factor=(int)(window_dpi(hwnd)*zoom);
+    int w=MulDiv(rc.right,9600,factor),h=MulDiv(rc.bottom,9600,factor);
+    if (w<=0 || h<=0) return 0;
+    return ((uint64_t)(uint32_t)w<<32)|(uint32_t)h;
+}
+
 void vena_window_action(uint32_t action) {
     HWND hwnd=window.hwnd;
     if (!hwnd) return;

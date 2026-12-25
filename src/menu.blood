@@ -34,7 +34,7 @@ fn context_choices(s:State) -> Vec<Choice> {
 @derive(Copy,Eq) enum MenuTarget { Folder, Item, Location, File }
 fn open_menu(mut s:State,target:MenuTarget,keyboard:bool) {
     if !(s.mode is .Browse | .Filter) {return}
-    let m=layout(s,s.active().grid)
+    let m=pane_layout(s,s.active())
     s.popup=Popup {kind:target}
     let p=s.active()
     let offset=if p.cursor>=p.top {p.cursor-p.top} else {0u64}

@@ -1,0 +1,101 @@
+namespace vena
+
+@derive(Copy,Eq)
+enum Display { Details, Tiles, List, Gallery }
+
+@derive(std.Json)
+struct FolderView {
+    path:str = ""
+    mode:str = ""
+}
+
+fn display_name(mode:Display) -> str {
+    match mode {
+        .Details => "details"
+        .Tiles => "tiles"
+        .List => "list"
+        .Gallery => "gallery"
+    }
+}
+fn display_mode(label:str) -> Display {
+    if label=="tiles" {.Tiles}
+    else if label=="list" {.List}
+    else if label=="gallery" {.Gallery}
+    else {.Details}
+}
+
+fn Pane.grid(p:Pane) -> bool {p.display is .Tiles | .Gallery}
+fn Pane.matrix(p:Pane) -> bool {!(p.display is .Details)}
+fn Pane.factor(p:Pane) -> u64 {if p.display is .Gallery {2} else {1}}
+
+fn view_path(path:str) -> str {
+    let n=path.len()
+    let root=root_len(path)
+    while n>root && (path.byte(n-1)=='/' || (std.os.windows() && path.byte(n-1)=='\\')) {n-=1}
+    if std.os.windows() {lower(path[0..n])} else {path[0..n].clone()}
+}
+
+fn State.view_for(s:State,path:str) -> Display {
+    if s.views.is_empty() {return s.default_view}
+    let key=view_path(path)
+    for saved in s.views {
+        if saved.path==key {return display_mode(saved.mode)}
+    }
+    s.default_view
+}
+
+// Only explicit per-directory overrides belong in preferences. Cap the data
+// even when directory names are very long. The oldest change expires first.
+fn remember_view(mut s:State,path:str,mode:Display) {
+    if path=="" || path.contains("\0") || path.len()>16384 {return}
+    let key=view_path(path)
+    for i in 0..s.views.len() {
+        if s.views[i].path==key {
+            let _=s.views.remove(i) ?? FolderView {}
+            break
+        }
+    }
+    if mode==s.default_view {return}
+    s.views.push(FolderView {path:move key,mode:display_name(mode)})
+    let bytes=0u64
+    for v in s.views {bytes+=v.path.len()}
+    if s.views.len()>256 || bytes>131072 {
+        let drop=0u64
+        while s.views.len()-drop>256 || bytes>131072 {
+            bytes-=s.views[drop].path.len()
+            drop+=1
+        }
+        let keep:Vec<FolderView>=[]
+        for i in drop..s.views.len() {keep.push(s.views[i].clone())}
+        s.views=move keep
+    }
+}
+fn set_display(mut s:State,mode:Display) {
+    let t=s.tab
+    let i=s.side()
+    let path=s.active().path.clone()
+    if s.active().search=="" {remember_view(mut s,path,mode)}
+    s.tabs[t].panes[i].display=mode
+    s.last_click=0
+    reveal(mut s,t,i)
+    schedule_save(mut s)
+}
+fn set_default_display(mut s:State) {
+    s.default_view=s.active().display
+    let path=s.active().path.clone()
+    remember_view(mut s,path,s.default_view)
+    schedule_save(mut s)
+    s.say("Default view   ·   ${display_name(s.default_view)}")
+}
+
+fn pane_layout(s:State,p:Pane) -> Layout {
+    let m=layout(s,p.grid())
+    if p.display is .Gallery {
+        m.row=136.0
+        m.lines=std.num.max(1u64,(m.listing/m.row).to_u64())
+        m.cols=std.num.max(1u64,((m.pane-14.0)/208.0).to_u64())
+    } else if p.display is .List {
+        m.cols=std.num.max(1u64,((m.pane-14.0)/196.0).to_u64())
+    }
+    m
+}

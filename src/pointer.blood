@@ -22,7 +22,7 @@ fn in_body(m:Layout,x:f32,y:f32,side:u64) -> bool {
 fn drag_thumb(mut s:State) {
     let side=s.pointer.side
     let p=s.tabs[s.tab].panes[side]
-    let m=layout(s,p.grid)
+    let m=pane_layout(s,p)
     let rows=(p.rows.len()+m.cols-1)/m.cols
     if rows<=m.lines {return}
     let thumb=std.num.max(25.0f32,m.listing*m.lines.to_f32()/rows.to_f32())
@@ -85,7 +85,7 @@ fn handle_pointer(mut s:State,kind:u32) -> bool {
         return false
     }
     let side=pane_side(s,x)
-    let m=layout(s,s.tabs[t].panes[side].grid)
+    let m=pane_layout(s,s.tabs[t].panes[side])
     s.pointer.armed=false
     if !in_body(m,x,y,side) {return false}
     s.tabs[t].side=side
@@ -114,7 +114,7 @@ fn handle_pointer(mut s:State,kind:u32) -> bool {
 }
 fn drop_path(s:State,side:u64,x:f32,y:f32) -> str {
     let p=s.tabs[s.tab].panes[side]
-    let m=layout(s,p.grid)
+    let m=pane_layout(s,p)
     if p.leaving() || !in_body(m,x,y,side) {return ""}
     if row_at(s,side,x,y) is .Some(i) {
         if p.row(i).folder() {return join(p.path,p.row(i).name)}
@@ -144,7 +144,7 @@ fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
         } else {s.say("Drop onto a folder or file list",true)}
         return
     }
-    let m=layout(s,s.tabs[t].panes[side].grid)
+    let m=pane_layout(s,s.tabs[t].panes[side])
     s.pointer_x=x
     s.pointer_y=y
     if e.kind==203 && y<TOP {

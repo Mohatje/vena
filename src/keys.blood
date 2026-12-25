@@ -14,6 +14,8 @@ fn prepare_scene(mut s:State,name:str) {
         s.add_tab(move upper)
         s.add_tab(move path)
     }
+    if name=="multi" {act(mut s,.List)}
+    if name=="gallery" {act(mut s,.Gallery)}
     if name=="menu" { open_menu(mut s,.Item,true) }
     if name=="commands" { set_mode(mut s,.Palette) }
     if name=="grid" || name.starts_with("grid-") {
@@ -61,7 +63,10 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='+' || ch=='=' { act(mut s,.ZoomIn) }
         else if ch=='-' { act(mut s,.ZoomOut) }
         else if ch=='0' { act(mut s,.ZoomReset) }
-        else if ch=='1' || ch=='2' { if s.active().grid!=(ch=='2') { act(mut s,.Grid) } }
+        else if ch=='1' {act(mut s,.Details)}
+        else if ch=='2' {act(mut s,.Tiles)}
+        else if ch=='3' {act(mut s,.List)}
+        else if ch=='4' {act(mut s,.Gallery)}
         else if ch=='[' { act(mut s,.Back) }
         else if ch==']' { act(mut s,.Forward) }
         else { return false }
@@ -76,13 +81,13 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else { return false }
         return true
     }
-    let columns=layout(s,s.active().grid).cols.to_i64()
+    let columns=pane_layout(s,s.active()).cols.to_i64()
     let selection=if mods.shift {Selection.Extend}else{Selection.Replace}
     let arrow=key==ui.engine.HOST_KEY_DOWN || key==ui.engine.HOST_KEY_UP
     if arrow {
         move_cursor(mut s,if key==ui.engine.HOST_KEY_DOWN {columns}else{-columns},selection)
     } else if key==ui.engine.HOST_KEY_LEFT || key==ui.engine.HOST_KEY_RIGHT {
-        if s.active().grid { move_cursor(mut s,if key==ui.engine.HOST_KEY_LEFT {-1i64}else{1i64},selection) }
+        if s.active().matrix() { move_cursor(mut s,if key==ui.engine.HOST_KEY_LEFT {-1i64}else{1i64},selection) }
         else { act(mut s,if key==ui.engine.HOST_KEY_LEFT {.Up}else{.Open}) }
     } else if key==ui.engine.HOST_KEY_HOME { move_cursor(mut s,-s.active().cursor.to_i64(),selection) }
     else if key==ui.engine.HOST_KEY_END { move_cursor(mut s,s.active().rows.len().to_i64(),selection) }
@@ -138,10 +143,10 @@ fn text_key(mut s:State,ch:u32) -> bool {
         }
         return true
     }
-    let m=layout(s,s.active().grid)
+    let m=pane_layout(s,s.active())
     let step=(m.cols*std.num.max(1u64,count)).to_i64()
     if ch=='j' || ch=='k' { move_cursor(mut s,if ch=='j' {step}else{-step},.Keep) }
-    else if (ch=='h' || ch=='l') && s.active().grid {
+    else if (ch=='h' || ch=='l') && s.active().matrix() {
         let across=std.num.max(1u64,count).to_i64()
         move_cursor(mut s,if ch=='h' {-across}else{across},.Keep)
     }
@@ -276,7 +281,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         if s.pointer_x<m.start || s.pointer_y<TOP { return false }
         if !s.split() && s.pointer_x>=m.start+m.pane { return false }
         if s.mode is .Browse | .Filter {
-            let grid=s.tabs[s.tab].panes[side].grid
+            let grid=s.tabs[s.tab].panes[side].grid()
             let steps=if grid { 1i64 } else if (e.mods & ui.engine.WHEEL_PRECISE)!=0 {1i64} else {3i64}
             scroll_pane(mut s,side,if e.b>0 {-steps}else{steps})
         }
@@ -299,7 +304,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
                 return true
             }
             if (e.mods&ui.engine.MOD_REPEAT)!=0 && ch!='j' && ch!='k' && ch!=' ' &&
-               !(s.active().grid && (ch=='h' || ch=='l')) {return true}
+               !(s.active().matrix() && (ch=='h' || ch=='l')) {return true}
             return text_key(mut s,ch)
         }
     }

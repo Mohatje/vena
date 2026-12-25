@@ -32,7 +32,7 @@ struct Pane {
     filter: str = ""
     search: str = ""
     order: Sort = Sort {}
-    grid: bool = false
+    display: Display = .Details
     // "order" may be requested while a worker computes a new index.
     // "applied" always describes the current rows, including during cancel.
     applied:Sort = Sort {}
@@ -84,7 +84,8 @@ struct State {
     next_watch:u64 = 0
     settings_file:str = ""
     save_at:u64 = 0
-    default_grid:bool = false
+    default_view:Display = .Details
+    views:Vec<FolderView> = []
     type_select:bool = true
     zoom:u64 = 100
     window:WindowBar = WindowBar {}
@@ -450,7 +451,7 @@ fn State.can_duplicate(s:State) -> bool {
 }
 
 priv fn Pane.duplicate(p:Pane,id:u64,hidden:bool,split:bool) -> Pane {
-    let copy=Pane {path:p.path.clone(),order:p.order,applied:p.applied,grid:p.grid,
+    let copy=Pane {path:p.path.clone(),order:p.order,applied:p.applied,display:p.display,
         files:p.files.clone(),index:p.index.clone(),snapshot:id}
     if split {
         copy.filter=p.filter.clone()
@@ -476,7 +477,7 @@ fn State.add_tab(mut s: State, move target: str) {
         return
     }
     tab.panes[0].order = s.active().order
-    tab.panes[0].grid = s.active().grid
+    tab.panes[0].display=s.view_for(target)
     s.tabs.push(move tab)
     s.tab = s.tabs.len() - 1
     s.visit(move target)
@@ -511,7 +512,7 @@ fn State.toggle_split(mut s: State) {
             return
         }
         s.tabs[t].panes[1].order=s.active().order
-        s.tabs[t].panes[1].grid=s.active().grid
+        s.tabs[t].panes[1].display=s.active().display
         s.tabs[t].split = true
         s.tabs[t].side = 1
         s.go(move dest)

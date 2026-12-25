@@ -198,7 +198,7 @@ fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             if p.filter!="" { tool(mut v,"unfilter","close",.InPane(i,.Clear),k) }
             tool(mut v,"filter","filter",.InPane(i,.Filter),k,active_tone(p.filter!=""))
             if m.pane>400.0 { tool(mut v,"search","search",.InPane(i,.Search),k,active_tone(p.search!="")) }
-            tool(mut v,"view",if p.grid {"list"} else {"grid"},.InPane(i,.Grid),k)
+            tool(mut v,"view",if p.grid() {"list"} else {"grid"},.InPane(i,.Grid),k)
             tool(mut v,"more","more",.InPane(i,.FolderMenu),k)
         }
     }
@@ -217,9 +217,9 @@ fn heading(mut v:ui.View<Msg>,k:Ink,i:u64,title:str,w:ui.Sizing,order:Sort,col:C
 }
 fn columns(p:Pane,side:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     v.row("labels",ui.Box{h:.Fixed(LABEL_H-1.0),align:.Center,pad:ui.Insets.xy(12.0,0.0),gap:8.0,style:v.style(ui.Style{bg:.Some(k.base)})}) { mut v =>
-        if !p.grid && m.pane>400.0 { line_text(mut v,"index","#",.Fixed(number_width(p)),k.quiet,11.0,ui.FACE_MONO,.Right) }
+        if p.display is .Details && m.pane>400.0 { line_text(mut v,"index","#",.Fixed(number_width(p)),k.quiet,11.0,ui.FACE_MONO,.Right) }
         heading(mut v,k,side,"Name",.Fill,p.order,.Name,.SortName)
-        if m.pane>615.0 && !p.grid { heading(mut v,k,side,"Type",.Fixed(86.0),p.order,.Kind,.SortType) }
+        if m.pane>615.0 && p.display is .Details { heading(mut v,k,side,"Type",.Fixed(86.0),p.order,.Kind,.SortType) }
         if m.time { heading(mut v,k,side,"Modified",.Fixed(138.0),p.order,.Modified,.SortDate) }
         if m.sizes { heading(mut v,k,side,"Size",.Fixed(78.0),p.order,.Size,.SortSize) }
     }
@@ -267,36 +267,48 @@ struct Caption {
     checked:str
 }
 
-fn Gallery.caption(g:Gallery,name:str,check:bool) -> str {
-    if name.len()>=7 && g.captions.lookup(name) is .Some(c) {
+fn Gallery.caption(g:Gallery,name:str,check:bool,factor:u64=1) -> str {
+    if factor==2 {
+        let key="\0$name"
+        if g.captions.lookup(key) is .Some(c) {
+            if check && c.checked!="" {return c.checked.clone()}
+            if c.normal!="" {return c.normal.clone()}
+        }
+    } else if name.len()>=7 && g.captions.lookup(name) is .Some(c) {
         if check && c.checked!="" {return c.checked.clone()}
         if c.normal!="" {return c.normal.clone()}
     }
     name.clone()
 }
 
-fn Gallery.measure_caption(mut g:Gallery,sh:ui.Window,name:str) needs {ui.WindowHost} {
-    if name.len()<7 || g.captions.contains(name) {return}
+fn Gallery.measure_caption(mut g:Gallery,sh:ui.Window,name:str,factor:u64=1) needs {ui.WindowHost} {
+    if name.len()<7 {return}
+    let key=if factor==2 {"\0$name"} else {""}
+    if (factor==1 && g.captions.contains(name)) || (factor==2 && g.captions.contains(key)) {return}
+    let room=if factor==2 {g.large_room} else {g.caption_room}
     let width=sh.measure_bytes(name,12.0,ui.FACE_REGULAR,[])
-    let normal=if width<=g.caption_room {""}else{tile_label(sh,name,g.caption_room)}
-    let checked=if width<=g.caption_room-16.0 {""}else{tile_label(sh,name,g.caption_room-16.0)}
-    let _=g.captions.insert(name.clone(),Caption {normal:move normal,checked:move checked})
+    let normal=if width<=room {""}else{tile_label(sh,name,room)}
+    let checked=if width<=room-16.0 {""}else{tile_label(sh,name,room-16.0)}
+    let _=g.captions.insert(if factor==2 {move key} else {name.clone()},Caption {normal:move normal,checked:move checked})
 }
 
 fn Gallery.prepare_labels(mut g:Gallery,s:State,sh:ui.Window) needs {ui.WindowHost} {
     if g.signature=="" {return}
-    let m=layout(s,true)
-    let room=(m.pane-14.0)/m.cols.to_f32()-9.0
-    if room!=g.caption_room || g.captions.len()>4096 {g.captions.clear()}
+    let base=layout(s,true)
+    let room=(base.pane-14.0)/base.cols.to_f32()-9.0
+    let large=(base.pane-14.0)/std.num.max(1u64,((base.pane-14.0)/208.0).to_u64()).to_f32()-9.0
+    if room!=g.caption_room || large!=g.large_room || g.captions.len()>4096 {g.captions.clear()}
     g.caption_room=room
+    g.large_room=large
     for side in 0..(if s.split() {2u64}else{1u64}) {
         let p=s.tabs[s.tab].panes[side]
-        if !p.grid {continue}
+        if !p.grid() {continue}
+        let m=pane_layout(s,p)
         let last=std.num.min(p.rows.len(),p.top+m.lines*m.cols)
         for i in p.top..last {
             let e=p.row(i)
-            if p.search=="" {g.measure_caption(sh,e.name)}
-            else {g.measure_caption(sh,leaf(e.name))}
+            if p.search=="" {g.measure_caption(sh,e.name,p.factor())}
+            else {g.measure_caption(sh,leaf(e.name),p.factor())}
         }
     }
 }
@@ -331,6 +343,7 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     let have=line<s.gallery.rows[side].len()
     let width=m.pane-14.0
     let col_w=width/m.cols.to_f32()
+    let picture_h=m.row-24.0
     let searching=p.search!=""
     let badges:Vec<TileBadge>=[]
     v.stack_ix(line,ui.Box{h:.Fixed(m.row)}) { mut v =>
@@ -354,9 +367,9 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                     badges.push(TileBadge {name:if marked {"check"}else{"video"},color:k.accent,size:11.0,x:x+1.0})
                 }
                 let check=marked && !loaded
-                let label=if searching {s.gallery.caption(leaf(e.name),check)}else{s.gallery.caption(e.name,check)}
+                let label=if searching {s.gallery.caption(leaf(e.name),check,p.factor())}else{s.gallery.caption(e.name,check,p.factor())}
                 v.col_ix(col,ui.Box{w:.Fixed(col_w),h:.Fill,align:.Center,
-                    pad:ui.Insets{left:4.0,top:59.0,right:4.0,bottom:3.0},style:v.style(st)}) { mut v =>
+                    pad:ui.Insets{left:4.0,top:picture_h+3.0,right:4.0,bottom:3.0},style:v.style(st)}) { mut v =>
                     v.on_click(.Pick(side,i))
                     if check {
                         v.row("caption",ui.Box{h:.Fixed(18.0),gap:3.0,align:.Center,justify:.Center}) {mut v =>
@@ -376,14 +389,34 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             v.canvas_static("symbols-$first",ui.Size {w:width,h:m.row}) {mut c =>
                 for j in first..last {
                     let badge=badges[j]
-                    file_glyph(mut c,badge.name,badge.color,badge.size/24.0,badge.x,(62.0-badge.size)/2.0)
+                    file_glyph(mut c,badge.name,badge.color,badge.size/24.0,badge.x,(picture_h+6.0-badge.size)/2.0)
                 }
             }
             first=last
         }
         if have && !s.gallery.rows[side][line].texture.is_none() {
             v.col("pictures",ui.Box{h:.Fill,pad:ui.Insets.xy(0.0,3.0)}) {mut v =>
-                v.image("strip",ui.Size {w:width,h:56.0},s.gallery.rows[side][line].texture)
+                v.image("strip",ui.Size {w:width,h:picture_h},s.gallery.rows[side][line].texture)
+            }
+        }
+    }
+}
+
+fn name_row(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    let width=(m.pane-14.0)/m.cols.to_f32()
+    v.row_ix(line,ui.Box{h:.Fixed(m.row)}) { mut v =>
+        for col in 0..m.cols {
+            let i=p.top+line*m.cols+col
+            if i>=p.rows.len() {break}
+            let e=p.row(i)
+            let st=row_style(p,i,s.side()==side,k)
+            if s.pointer.drop!="" && e.folder() && join(p.path,e.name)==s.pointer.drop {st.bg=.Some(k.selected)}
+            v.row_ix(col,ui.Box{w:.Fixed(width),h:.Fill,align:.Center,gap:6.0,pad:ui.Insets.xy(5.0,0.0),style:v.style(st)}) { mut v =>
+                v.on_click(.Pick(side,i))
+                if p.marked.contains(p.rows[i]) {icon(mut v,"check","check",k.accent,15.0)}
+                else {entry_icon(mut v,e,k)}
+                let text=if p.cursor==i {k.text} else if e.hidden() {k.muted} else {k.normal}
+                line_text(mut v,"name",e.name,.Fill,text,12.5,if p.cursor==i {ui.FACE_MEDIUM} else {ui.FACE_REGULAR})
             }
         }
     }
@@ -395,7 +428,7 @@ fn tray(mut v:ui.View<Msg>,k:Ink,active:bool) -> ui.StyleId {
 
 fn pane_view(s:State,side:u64,mut v:ui.View<Msg>,k:Ink) {
     let p=s.tabs[s.tab].panes[side]
-    let m=layout(s,p.grid)
+    let m=pane_layout(s,p)
     let surface=tray(mut v,k,s.split() && side==s.side())
     v.col_ix(side,ui.Box{w:.Fixed(m.pane),h:.Fill,style:surface}) { mut v =>
         address(s,p,side,mut v,k,m)
@@ -409,10 +442,11 @@ fn pane_view(s:State,side:u64,mut v:ui.View<Msg>,k:Ink) {
                         let hint=if p.pending.id!=0 { "Reading folder…" } else if p.fault!="" { "Could not open folder" } else if p.filter!="" || p.search!="" { "No matches" } else { "This folder is empty" }
                         txt(mut v,"message",hint,k.muted,14.0)
                     }
-                } else if p.grid {
+                } else if p.matrix() {
                     for line in 0..m.lines {
                         if p.top+line*m.cols>=p.rows.len() { break }
-                        tiles(s,p,side,line,mut v,k,m)
+                        if p.grid() {tiles(s,p,side,line,mut v,k,m)}
+                        else {name_row(s,p,side,line,mut v,k,m)}
                     }
                 } else {
                     let nw=number_width(p)
@@ -491,7 +525,7 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             }
             v.row("keys",ui.Box{w:.Hug,h:.Fill,align:.Center,pad:ui.Insets.xy(4.0,0.0),style:v.style(ui.Style{hover_bg:.Some(k.hover)})}) { mut v =>
                 v.on_click(.Do(.Typing))
-                txt(mut v,"label",if s.type_select {"F8   Type"}else{"F8   Vim"},k.muted,11.5)
+                txt(mut v,"label",if s.type_select {"Type to select   F8"}else{"Vim keys   F8"},k.muted,11.5)
             }
             v.row("help",ui.Box{w:.Hug,h:.Fill,align:.Center}) { mut v =>
                 v.on_click(.Do(.Commands))
