@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Vena
+GenericName=File Manager
+Comment=Browse, preview and organize files
+Type=Application
+Icon=vena
+Exec=vena %f
+Terminal=false
+Categories=System;FileTools;FileManager;
+StartupNotify=false

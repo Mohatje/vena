@@ -1,0 +1,122 @@
+name: Build and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vena-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows-x64
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: macos-15
+            target: macos-arm64
+    env:
+      BLOOD_THREADS: 4
+      BLOOD_NO_VERDICT_CACHE: 1
+      PYTHONUTF8: 1
+      VENA_TEST: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Verify the release version
+        run: python scripts/package_release.py check
+      - name: Linux toolchain and desktop runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 lld-20 patchelf libvulkan-dev mesa-vulkan-drivers fonts-dejavu-core libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev libharfbuzz-dev libavcodec-dev libavformat-dev libavutil-dev libswscale-dev xkb-data desktop-file-utils xdg-utils xauth xvfb
+          mkdir -m 700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+      - name: Download and verify toolchains
+        run: python scripts/ci_tools.py
+      - name: Install pixel-test dependency
+        if: runner.os != 'macOS'
+        run: python -m pip install --disable-pip-version-check Pillow==12.3.0
+      - name: Test and build Windows
+        if: runner.os == 'Windows'
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        shell: pwsh
+        run: |
+          clang --version
+          ./scripts/test.ps1 -Release
+          ./scripts/build.ps1
+          python tests/density.py dist/Vena.exe
+      - name: Test and build Linux
+        if: runner.os == 'Linux'
+        run: |
+          clang --version
+          sh scripts/build.sh
+          xvfb-run -a ./dist/vena ./src --frames 2
+      - name: Test and build macOS
+        if: runner.os == 'macOS'
+        run: |
+          clang --version
+          sh scripts/build.sh
+          codesign --verify --deep --strict --verbose=2 dist/Vena.app
+      - name: Run rendered grid tests
+        if: runner.os != 'macOS'
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        run: |
+          python tests/media_render.py dist/${{ runner.os == 'Windows' && 'Vena.exe' || 'vena' }}
+      - name: Package native app and verify installed files
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        run: python scripts/package_release.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vena-${{ matrix.target }}
+          path: out/release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish verified packages
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vena-*
+          merge-multiple: true
+          path: out/release
+      - name: Create checksums and verify asset inventory
+        run: |
+          python3 scripts/package_release.py verify
+          cd out/release
+          sha256sum --check SHA256SUMS.txt
+      - name: Create GitHub release from the tested tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/release/* --verify-tag --title "Vena ${GITHUB_REF_NAME#v}" --notes-file RELEASE.md

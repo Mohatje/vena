@@ -1,0 +1,216 @@
+"""Create installer packages in a CI job and verify what a user would launch."""
+from hashlib import sha256
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+
+from archive import ROOT, DIST, VERSION, contents, windows, linux, source
+
+
+OUTPUT = ROOT / "out" / "release"
+ARTIFACTS = {
+    "Vena-windows-x64.msi",
+    "Vena-windows-x64.zip",
+    "Vena-linux-x64.tar.gz",
+    "Vena-linux-x64.deb",
+    "Vena-macos-arm64.zip",
+    "Vena-source.zip",
+}
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def check():
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", VERSION):
+        raise SystemExit("Expected a numeric major.minor.patch in VERSION")
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ["GITHUB_REF_NAME"] != "v" + VERSION:
+        raise SystemExit("Release tag does not match VERSION")
+    with (ROOT/"scripts/Info.plist").open("rb") as file:
+        if plistlib.load(file)["CFBundleShortVersionString"] != VERSION:
+            raise SystemExit("Update the macOS version to match VERSION")
+    if (ROOT/"RELEASE.md").read_text(encoding="utf-8").splitlines()[0] != f"## Vena {VERSION}":
+        raise SystemExit("Update the version and release notes before tagging")
+    print("Vena", VERSION, flush=True)
+
+
+def included(folder):
+    for name, local in contents():
+        dest = folder/name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(local, dest)
+
+
+def smoke(exe):
+    run(sys.executable, ROOT/"tests/smoke.py", exe)
+
+
+def write_wix(filename, exe):
+    """Per-user only. No shell extensions, elevation or file associations."""
+    upgrade = "7D206106-6F35-439C-9C51-4E41153251DF"
+    def identity(name):
+        return str(uuid.uuid5(uuid.UUID(upgrade), name)).upper()
+    add = ET.SubElement
+    top = ET.Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
+    product = add(top, "Product", Name="Vena", Id="*", Manufacturer="Mohatje", Version=VERSION,
+                  Language="1033", UpgradeCode=upgrade)
+    add(product, "Package", InstallerVersion="500", Compressed="yes", InstallScope="perUser",
+        InstallPrivileges="limited")
+    add(product, "MajorUpgrade", DowngradeErrorMessage="A newer Vena is already installed.")
+    add(product, "MediaTemplate", EmbedCab="yes")
+    add(product, "Icon", Id="Vena.ico", SourceFile=str(exe))
+    add(product, "Property", Id="ARPPRODUCTICON", Value="Vena.ico")
+    add(product, "Property", Id="ARPURLINFOABOUT", Value="https://github.com/Mohatje/vena")
+    root = add(product, "Directory", Id="TARGETDIR", Name="SourceDir")
+    add(root, "Directory", Id="ProgramMenuFolder")
+    local = add(root, "Directory", Id="LocalAppDataFolder")
+    feature = add(product, "Feature", Id="Main", Title="Vena", Level="1")
+    nodes = {}
+    def directory(name):
+        if name in nodes:
+            return nodes[name]
+        if not name:
+            folder = add(local, "Directory", Id="APPLICATIONFOLDER", Name="Vena")
+        else:
+            parent, _, stub = name.rpartition("/")
+            mkdir, _ = directory(parent)
+            folder = add(mkdir, "Directory", Id="D"+identity(name).replace("-",""), Name=stub)
+        key = "C"+identity(name).replace("-","")
+        unit = add(folder, "Component", Id=key, Guid=identity(name), Win64="yes")
+        add(unit, "RemoveFolder", Id="R"+key, On="uninstall")
+        add(unit, "RegistryValue", Root="HKCU", Key=r"Software\Mohatje\Vena\Components",
+            Name=key, Type="integer", Value="1", KeyPath="yes")
+        add(feature, "ComponentRef", Id=key)
+        nodes[name] = (folder, unit)
+        return folder, unit
+    for name, path in [("Vena.exe", exe), *contents()]:
+        parent, _, stub = name.rpartition("/")
+        _, unit = directory(parent)
+        main = name == "Vena.exe"
+        file = add(unit, "File", Id="VenaExe" if main else "F"+identity(name).replace("-",""),
+                   Name=stub, Source=str(path))
+        if main:
+            add(file, "Shortcut", Id="VenaShortcut", Directory="ProgramMenuFolder", Name="Vena",
+                WorkingDirectory="APPLICATIONFOLDER", Advertise="no", Icon="Vena.ico")
+    ET.ElementTree(top).write(filename, encoding="utf-8", xml_declaration=True)
+
+
+def package_windows(temp):
+    exe = DIST/"Vena.exe"
+    shutil.copyfile(windows(exe), OUTPUT/"Vena-windows-x64.zip")
+    definition = temp/"Vena.wxs"
+    obj = temp/"Vena.wixobj"
+    msi = OUTPUT/"Vena-windows-x64.msi"
+    write_wix(definition, exe)
+    wix = Path(os.environ["WIX"])/"bin"
+    run(wix/"candle.exe", "-nologo", "-arch", "x64", "-out", obj, definition)
+    run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
+    # This branch runs only on a fresh GitHub-hosted VM.
+    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+        installed = Path(os.environ["LOCALAPPDATA"])/"Vena/Vena.exe"
+        link = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Vena.lnk"
+        if installed.exists() or link.exists():
+            raise SystemExit("Unexpected pre-existing install on the runner")
+        run("msiexec.exe", "/i", msi, "/qn", "/norestart")
+        try:
+            if installed.read_bytes() != exe.read_bytes() or not link.is_file():
+                raise RuntimeError("Installer output differs from build")
+            smoke(installed)
+        finally:
+            run("msiexec.exe", "/x", msi, "/qn", "/norestart")
+        if installed.exists() or link.exists():
+            raise RuntimeError("Uninstall failed to remove app or shortcut")
+        print("Installed, launched and removed the per-user MSI")
+    with zipfile.ZipFile(OUTPUT/"Vena-windows-x64.zip") as z:
+        z.extractall(temp/"portable")
+    smoke(temp/"portable/Vena.exe")
+
+
+def package_linux(temp):
+    exe, runtime = DIST/"vena", DIST/"lib/libwgpu_native.so"
+    shutil.copyfile(linux(exe, runtime), OUTPUT/"Vena-linux-x64.tar.gz")
+    shutil.copyfile(source(), OUTPUT/"Vena-source.zip")
+    root = temp/"debian"
+    app = root/"opt/vena"
+    included(app)
+    (app/"lib").mkdir()
+    shutil.copy2(exe, app/"vena")
+    shutil.copy2(runtime, app/"lib"/runtime.name)
+    (root/"usr/bin").mkdir(parents=True)
+    (root/"usr/bin/vena").symlink_to("../../opt/vena/vena")
+    for path in ["applications/vena.desktop", "icons/hicolor/scalable/apps/vena.svg"]:
+        dest = root/"usr/share"/path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT/"scripts"/dest.name, dest)
+    run("desktop-file-validate", root/"usr/share/applications/vena.desktop")
+    control = root/"DEBIAN"
+    control.mkdir()
+    (control/"control").write_text(f"""Package: vena
+Version: {VERSION}
+Architecture: amd64
+Section: utils
+Priority: optional
+Maintainer: Mohatje <57041822+Mohatje@users.noreply.github.com>
+Homepage: https://github.com/Mohatje/vena
+Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libvulkan1, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, xkb-data, xdg-utils
+Recommends: wl-clipboard, xclip, libavformat60, libswscale7
+Description: Keyboard-driven graphical file explorer built with Blood
+ Browse directories, manage files in two panes and preview media.
+ This build requires x86-64-v3 and Vulkan.
+""", encoding="utf-8")
+    deb = OUTPUT/"Vena-linux-x64.deb"
+    run("dpkg-deb", "--root-owner-group", "--build", root, deb)
+    run("dpkg-deb", "--extract", deb, temp/"installed")
+    smoke(temp/"installed/usr/bin/vena")
+    run("tar", "-xzf", OUTPUT/"Vena-linux-x64.tar.gz", "-C", temp)
+    smoke(temp/"Vena/vena")
+
+
+def package_mac(temp):
+    stage = temp/"staged"
+    included(stage)
+    run("ditto", DIST/"Vena.app", stage/"Vena.app")
+    package = OUTPUT/"Vena-macos-arm64.zip"
+    run("ditto", "-c", "-k", "--sequesterRsrc", stage, package)
+    extracted = temp/"unpacked"
+    run("ditto", "-x", "-k", package, extracted)
+    app = extracted/"Vena.app"
+    run("codesign", "--verify", "--deep", "--strict", app)
+    smoke(app/"Contents/MacOS/Vena")
+
+
+def verify():
+    files = sorted(OUTPUT.iterdir())
+    if {p.name for p in files} != ARTIFACTS:
+        raise SystemExit(f"Unexpected release files {files}")
+    hashes = []
+    for path in files:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size < 50000:
+            raise SystemExit(f"Suspicious artifact {path}")
+        if path.suffix == ".zip":
+            with zipfile.ZipFile(path) as z:
+                if z.testzip() is not None:
+                    raise SystemExit(f"Invalid ZIP {path}")
+        hashes.append(sha256(path.read_bytes()).hexdigest()+"  "+path.name+"\n")
+    (OUTPUT/"SHA256SUMS.txt").write_text("".join(hashes), encoding="ascii")
+
+
+if __name__ == "__main__":
+    check()
+    job = sys.argv[1]
+    if job == "verify":
+        verify()
+    elif job != "check":
+        OUTPUT.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT/"out") as t:
+            {"windows-x64": package_windows, "linux-x64": package_linux,
+             "macos-arm64": package_mac}[job](Path(t))

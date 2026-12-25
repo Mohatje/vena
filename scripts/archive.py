@@ -7,7 +7,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-PREFIX = "Vena-0.1.1"
+VERSION = (ROOT/"VERSION").read_text(encoding="ascii").strip()
+PREFIX = "Vena-" + VERSION
 
 
 def collect(folder):
@@ -18,6 +19,9 @@ def collect(folder):
 
 def contents():
     yield "README.md", ROOT/"README.md"
+    yield "VERSION", ROOT/"VERSION"
+    if (ROOT/"LICENSE").is_file():
+        yield "LICENSE", ROOT/"LICENSE"
     yield from collect("docs")
     yield from collect("notices")
 
@@ -34,7 +38,7 @@ def write_zip(path, names):
 
 def source():
     files = list(contents())
-    for name in (".gitignore","package.blood","package.lock","DESIGN.md","explorer-concept.html"):
+    for name in (".gitignore",".gitattributes","RELEASE.md","package.blood","package.lock","DESIGN.md","explorer-concept.html"):
         files.append((name, ROOT/name))
     for folder in ("src","native","scripts","tests"):
         files.extend(collect(folder))

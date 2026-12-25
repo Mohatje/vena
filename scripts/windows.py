@@ -11,7 +11,7 @@ import struct
 import sys
 import tempfile
 
-VERSION = (0, 1, 1, 0)
+VERSION = tuple(map(int, (Path(__file__).resolve().parents[1]/"VERSION").read_text().strip().split("."))) + (0,)
 APP = "Vena"
 pack = struct.pack
 
