@@ -89,6 +89,10 @@ jobs:
           BLOOD_UI_FORCE_WARP: 1
         run: |
           python tests/media_render.py dist/${{ runner.os == 'Windows' && 'Vena.exe' || 'vena' }}
+      - name: Exercise timing and coverage on the packaged executable
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        run: python tests/ci_perf.py dist/${{ runner.os == 'Windows' && 'Vena.exe' || runner.os == 'macOS' && 'Vena.app/Contents/MacOS/Vena' || 'vena' }}
       - name: Package native app and verify installed files
         env:
           BLOOD_UI_FORCE_WARP: 1

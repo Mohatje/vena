@@ -36,9 +36,10 @@ MEDIA = {**LIBRARIES, "launch": LIBRARIES["mixed"], "warp": LIBRARIES["mixed"],
 CASES = {
     "scan1": ("--bench", 1000), "scan100": ("--bench", 100000),
     "start1": ("--bench-ui", 1000), "start100": ("--bench-ui", 100000),
+    "start_warp": ("--bench-ui", 100000), "open_warp": ("--bench-navigation",100000),
     "open1": ("--bench-navigation", 1000), "open100": ("--bench-navigation", 100000),
 }
-EXTRA = ("scroll1","scroll100","scroll4k","scroll_warp","idle1","idle100")
+EXTRA = ("scroll1","scroll100","scroll4k","scroll_warp","idle1","idle100","idle_warp")
 DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "listing":"-listing", "keys":"-keys", "operations":"-ops"}
 DEFAULT = [*CASES,"scroll100","mixed"]
 
@@ -54,12 +55,14 @@ def run(exe, args, idle=False):
                 time.sleep(1.25)
                 before = child.cpu_times()
                 t0 = time.perf_counter()
-                time.sleep(4)
+                from interaction import gpu_bytes
+                gpu=gpu_bytes(proc.pid)
+                time.sleep(max(0,4 - (time.perf_counter()-t0)))
                 after = child.cpu_times()
                 elapsed = time.perf_counter()-t0
                 cpu = (after.user+after.system-before.user-before.system)
                 memory = child.memory_info()
-                extra = dict(rss_bytes=memory.rss, private_bytes=getattr(memory,"private",0),
+                extra = dict(**gpu,rss_bytes=memory.rss, private_bytes=getattr(memory,"private",0),
                              cpu_one_core_pct=round(100*cpu/elapsed,4), threads=child.num_threads(),
                              handles=child.num_handles() if sys.platform=="win32" else child.num_fds())
             output, _ = proc.communicate(timeout=90)
@@ -97,7 +100,7 @@ def actions(data):
 
 def record(exe, case):
     if case in CASES:
-        values = perf.trial(exe,*CASES[case])
+        values = perf.trial(exe,*CASES[case], software=case.endswith("_warp"))
         values.pop("case")
         return values,[]
     if case in MEDIA:
@@ -138,7 +141,7 @@ def record(exe, case):
         return values,[]
     idle=case.startswith("idle")
     args = ["--width","3840","--height","2160"] if case=="scroll4k" else []
-    if case=="scroll_warp":
+    if case.endswith("_warp"):
         args.append("--software")
     data,values=run(exe,[*args,"--bench-idle" if idle else "--bench-scroll",FIXTURES/str(n)],idle)
     values.update((k,int(v)) for k,v in re.findall(r"(\w+)=(\d+)",data))

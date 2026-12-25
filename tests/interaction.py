@@ -9,12 +9,11 @@ import time
 import psutil
 
 root = Path(__file__).resolve().parents[1]
-exe = Path(sys.argv[1]).resolve()
 
-def gpu_sample(pid):
+def gpu_bytes(pid):
     """WDDM memory counters for this test process only. GPU accounting is optional."""
     if os.name != "nt":
-        return ""
+        return {}
     import ctypes as c
     from ctypes import wintypes as w
     class CounterValue(c.Structure):
@@ -24,7 +23,7 @@ def gpu_sample(pid):
     pdh = c.WinDLL("pdh")
     query = w.HANDLE()
     if pdh.PdhOpenQueryW(None,0,c.byref(query)):
-        return ""
+        return {}
     try:
         counters = {}
         for label in ("Dedicated","Shared"):
@@ -33,8 +32,8 @@ def gpu_sample(pid):
             if not pdh.PdhAddEnglishCounterW(query,name,0,c.byref(handle)):
                 counters[label] = handle
         if pdh.PdhCollectQueryData(query):
-            return ""
-        report = ""
+            return {}
+        report = {}
         for label, handle in counters.items():
             size, count = w.DWORD(), w.DWORD()
             args = (handle,0x400,c.byref(size),c.byref(count))
@@ -49,7 +48,7 @@ def gpu_sample(pid):
                       if rows[i].name and rows[i].name.startswith(f"pid_{pid}_")
                       and rows[i].data.status in (0,1)]
             if values:
-                report += f", GPU {label.lower()} {sum(values)/2**20:.1f} MiB"
+                report[f"gpu_{label.lower()}_bytes"] = sum(values)
         return report
     finally:
         pdh.PdhCloseQuery(query)
@@ -64,7 +63,7 @@ def bench(args, mode, amount):
                 time.sleep(1.25)
                 before = process.cpu_times()
                 start = time.perf_counter()
-                gpu = gpu_sample(app.pid)
+                gpu = "".join(f", {key} {size/2**20:.1f} MiB" for key,size in gpu_bytes(app.pid).items())
                 time.sleep(max(0,4 - (time.perf_counter() - start)))
                 after = process.cpu_times()
                 elapsed = time.perf_counter() - start
@@ -83,9 +82,11 @@ def bench(args, mode, amount):
             if app.poll() is None:
                 app.kill()
 
-for flags in (["--hardware"],["--software"]):
-    print(flags,flush=True)
-    for size in ([],["--width","1840","--height","1020"]):
-        bench(flags+size,"--bench-scroll",1000)
-    for count in (1000,100000):
-        bench(flags,"--bench-idle",count)
+if __name__=="__main__":
+    exe = Path(sys.argv[1]).resolve()
+    for flags in (["--hardware"],["--software"]):
+        print(flags,flush=True)
+        for size in ([],["--width","1840","--height","1020"]):
+            bench(flags+size,"--bench-scroll",1000)
+        for count in (1000,100000):
+            bench(flags,"--bench-idle",count)

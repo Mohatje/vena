@@ -7,13 +7,13 @@ except ImportError:
     psutil = None
 
 ROOT = Path(__file__).resolve().parents[1]
-def trial(exe, mode, amount):
+def trial(exe, mode, amount, software=False):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     folder = ROOT / ".local" / "fixtures" / str(amount)
     if psutil is not None:
         psutil.cpu_percent()
     start = time.perf_counter_ns()
-    run = subprocess.run([exe, mode, folder], cwd=ROOT, capture_output=True, timeout=40, creationflags=flags)
+    run = subprocess.run([exe, *(["--software"] if software else []), mode, folder], cwd=ROOT, capture_output=True, timeout=40, creationflags=flags)
     elapsed = (time.perf_counter_ns() - start) // 1000
     data = (run.stdout + run.stderr).decode("utf-8", "replace")
     if run.returncode:
