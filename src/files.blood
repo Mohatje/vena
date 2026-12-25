@@ -137,15 +137,21 @@ fn natural(a: str, b: str) -> Ordering {
     compare_num(a.len(), b.len())
 }
 
-@derive(Copy, Eq) enum Column { Name, Kind, Size, Modified }
+@derive(Copy, Eq) enum Column { Name, Kind, Size, Modified, Attributes, Location }
 @derive(Copy, Eq) struct Sort { by: Column = .Name, desc: bool = false }
 
+fn parent_key(key:str) -> view str from {key} {
+    let end=std.text.rfind(key,sep()) ?? 0
+    key[0..end]
+}
 fn compare_entries(a: Entry, b: Entry, order: Sort) -> Ordering {
     if a.folder() != b.folder() { return if a.folder() { .Less } else { .Greater } }
     let result: Ordering = match order.by {
         .Kind => if a.folder() {.Equal} else {std.text.cmp(suffix(a.key),suffix(b.key))}
         .Size => compare_num(a.bytes, b.bytes)
         .Modified => compare_num(a.stamp, b.stamp)
+        .Attributes => compare_num(a.flags.to_u64(),b.flags.to_u64())
+        .Location => std.text.cmp(parent_key(a.key),parent_key(b.key))
         .Name => .Equal
     }
     if result is .Equal { result = natural(a.key, b.key) }

@@ -103,7 +103,7 @@ fn sample_frame(mut stats:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg
         if !readback(mut stats,sh) {return 3}
         stats.worst_us=std.num.max(stats.worst_us,(std.perf.now_ns()-stats.key_begin)/1000)
     }
-    let input="/test"
+    let input="ftest"
     if stats.key_index>=input.len() {
         let p=s.active()
         if p.filter!="test" {return 3}

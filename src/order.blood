@@ -7,11 +7,19 @@ struct SortInput {
     dirs:u64 = 0
     values:Vec<u64> = []
     kinds:Vec<str> = []
+    with_directories:bool = false
 }
 fn sort_input(files:Vec<Entry>,by:Column) -> SortInput {
     let data=SortInput {}
     while data.dirs<files.len() && files[data.dirs].folder() {data.dirs+=1}
-    if by is .Kind {
+    if by is .Location {
+        data.with_directories=true
+        data.kinds.reserve(files.len())
+        for e in files {
+            let key=parent_key(e.key)
+            data.kinds.push(key[0..key.len()].clone())
+        }
+    } else if by is .Kind {
         data.kinds.reserve(files.len()-data.dirs)
         for i in data.dirs..files.len() {
             let ext=suffix(files[i].key)
@@ -20,6 +28,7 @@ fn sort_input(files:Vec<Entry>,by:Column) -> SortInput {
     } else {
         data.values.reserve(files.len())
         if by is .Size {for e in files {data.values.push(e.bytes)}}
+        else if by is .Attributes {for e in files {data.values.push(e.flags.to_u64())}}
         else {for e in files {data.values.push(e.stamp)}}
     }
     data
@@ -39,8 +48,9 @@ fn order_index(files:Vec<Entry>,by:Column) -> Vec<u64> {
 fn SortInput.order(data:SortInput) -> Vec<u64> {
     if !data.kinds.is_empty() {
         let keys:Vec<u64>=[]
-        keys.reserve(data.dirs+data.kinds.len())
-        for _i in 0..data.dirs {keys.push(0)}
+        let pad=if data.with_directories {0u64} else {data.dirs}
+        keys.reserve(pad+data.kinds.len())
+        for _i in 0..pad {keys.push(0)}
         extension_ranks(data.kinds,mut keys)
         return ranked_order(keys,data.dirs)
     }

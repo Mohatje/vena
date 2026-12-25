@@ -47,14 +47,14 @@ test "typing selects, cycles, corrects a prefix and opens the match in one Enter
     assert action_key(mut s,ui.engine.HOST_KEY_BACKSPACE,ui.Mods {}) && s.jump.query=="z"
     assert action_key(mut s,ui.engine.HOST_KEY_F8,ui.Mods {}) && !s.type_select
     assert typed(mut s,'k') && s.active().name()=="Languages"
-    assert typed(mut s,';') && typed(mut s,'k') && s.active().name()=="Kit"
+    assert typed(mut s,';') && typed(mut s,'k') && s.active().name()=="Kit" && s.jump.until_ms==0
     assert action_key(mut s,ui.engine.HOST_KEY_ENTER,ui.Mods {}) && s.active().pending.to.path==join("fixtures","Kit")
 }
 
 test "Vena 0.1.1 preferences still load with the new keyboard setting" {
     let prev="{\"version\":1,\"theme\":\"dark\",\"pins\":[],\"sidebar\":false,\"preview\":false,\"compact\":false,\"hidden\":false,\"grid\":false,\"width\":1000,\"height\":700}"
     let prefs:Settings=std.json.decode(prev) ?? Settings {version:0}
-    assert prefs.type_select && prefs.version==1 && !prefs.sidebar && !prefs.compact && prefs.width==1000
+    assert !prefs.type_select && prefs.version==1 && !prefs.sidebar && !prefs.compact && prefs.width==1000
 }
 
 test "the Windows tab strip routes system buttons and zoom keeps the same drawing surface" {
@@ -270,4 +270,108 @@ test "list and gallery agree about painted cells, keyboard moves and thumbnail b
             assert action_key(mut s,ui.engine.HOST_KEY_HOME,ui.Mods {}) && s.active().cursor==0
         }
     }
+}
+
+priv fn names_fixture() -> Listing {
+    let list=Listing {}
+    for name in ["Alpha","Gamma","Game test","Languages","manual","test #2","Test #3","Zèbre"] {
+        list.files.push(Entry {name:name.clone(),key:lower(name),flags:1})
+    }
+    list
+}
+
+test "semicolon takes just one character and immediately releases normal keys" {
+    let s=State {now_ms:1000}
+    assert !s.type_select
+    s.visit("fixtures")
+    assert accept(mut s,Reply {id:1,listing:names_fixture()})
+    assert typed(mut s,';') && typed(mut s,'g') && s.active().name()=="Gamma"
+    assert typed(mut s,'j') && s.active().name()=="Game test"
+    assert typed(mut s,'k') && s.active().name()=="Gamma"
+    assert typed(mut s,';') && typed(mut s,'G') && s.active().name()=="Game test"
+    assert typed(mut s,';') && typed(mut s,'g') && s.active().name()=="Gamma"
+    assert typed(mut s,';') && typed(mut s,'x')
+    assert action_key(mut s,ui.engine.HOST_KEY_ENTER,ui.Mods {}) && s.active().pending.id==0
+    assert typed(mut s,'j') && s.active().name()=="Game test"
+    assert typed(mut s,';') && typed(mut s,'l') && s.active().name()=="Languages"
+    assert action_key(mut s,ui.engine.HOST_KEY_ENTER,ui.Mods {}) && s.active().pending.to.path==join("fixtures","Languages")
+}
+
+test "slash highlights the whole list, accepts, wraps n N and clears without losing marks" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixtures")
+        assert accept(mut s,Reply {id:1,listing:names_fixture()})
+        s.tabs[0].panes[0].mark(4)
+        let sh=ui.Window.open(s.width,s.height,"Vena find",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        let revision=s.active().revision
+        type_in(mut s,sh,mut scene,"/Te")
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"st")
+        paint(mut s,mut sh,mut scene)
+        assert s.mode is .Find && s.active().find.query=="Test" && s.active().rows.len()==8
+        assert s.active().filter=="" && s.active().revision==revision
+        assert s.active().cursor==2 && s.active().find.hits==[2u64,5u64,6u64]
+        assert s.active().highlighted(2) && !s.active().highlighted(3)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_DOWN)
+        assert s.active().cursor==5
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert s.mode is .Browse && s.active().pending.id==0
+        type_in(mut s,sh,mut scene,"n")
+        assert s.active().cursor==6
+        type_in(mut s,sh,mut scene,"n")
+        assert s.active().cursor==2
+        type_in(mut s,sh,mut scene,"N")
+        assert s.active().cursor==6
+        type_in(mut s,sh,mut scene,"2n")
+        assert s.active().cursor==5 && s.active().marked.len()==1
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"/zzzz")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert s.mode is .Find && s.active().find.hits.is_empty() && s.active().pending.id==0
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.active().cursor==5 && s.active().find.hits==[2u64,5u64,6u64]
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.active().find.query=="" && s.active().marked.len()==1 && s.active().rows.len()==8
+        type_in(mut s,sh,mut scene,"/èb")
+        assert s.active().name()=="Zèbre" && s.active().find.hits.len()==1
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.active().cursor==5
+        type_in(mut s,sh,mut scene,"fTe")
+        assert s.mode is .Filter && s.active().rows.len()==3
+    }
+}
+
+test "highlighted names follow row revisions and stay in the original pane" {
+    let s=State {now_ms:1000}
+    s.visit("fixtures")
+    assert accept(mut s,Reply {id:1,listing:names_fixture()})
+    act(mut s,.Find)
+    s.edit.set("TeSt")
+    field_change(mut s)
+    commit_find(mut s)
+    act(mut s,.SortName)
+    assert s.active().find.hits==[1u64,2u64,5u64] && s.active().name()=="Game test"
+    act(mut s,.Tiles)
+    assert typed(mut s,'n') && s.active().cursor==1
+    assert s.active().name()=="Test #3"
+    s.add_tab("elsewhere")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:names_fixture()})
+    assert s.active().find.hits.is_empty()
+    s.close_tab(1)
+    assert s.active().find.hits.len()==3
+    act(mut s,.Reload)
+    let list=names_fixture()
+    list.files.push(Entry {name:"test #4",key:"test #4"})
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:move list})
+    assert s.active().find.hits.len()==4
+    for hit in s.active().find.hits {assert s.active().row(hit).key.contains("test")}
+    s.visit("elsewhere")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:names_fixture()})
+    assert s.active().find.query=="" && s.active().find.hits.is_empty()
 }

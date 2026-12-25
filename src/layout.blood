@@ -57,7 +57,7 @@ fn prepare_dates(mut s: State) needs { Native } {
         let p = s.tabs[t].panes[side]
         if p.display is .Details {
             let m = layout(s,false)
-            if m.time {
+            if detail_plan(s,p,m).time {
                 let end = std.num.min(p.rows.len(),p.top + m.lines)
                 for i in p.top..end {
                     let at = p.row(i).stamp

@@ -39,7 +39,6 @@ test "keyboard to worker to both panes on a real directory" {
         press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
         assert !s.transfer.active && s.prompt_error!=""
         press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
-        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F8)
         assert !s.type_select
         type_in(mut s,sh,mut scene,"AInbox")
         press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)

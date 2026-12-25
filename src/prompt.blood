@@ -3,7 +3,7 @@ namespace vena
 fn field(mut v:ui.View<Msg>,s:State,hint:str,k:Ink,size:f32) {
     let style=v.style(ui.Style{color:.Some(if s.edit.value=="" {k.quiet}else{k.text}),bg:.Some(k.tool),
         radius:3.0,caret_ink:.Some(k.accent),pad:ui.Insets.xy(9.0,0.0)})
-    v.text_field("edit",hint,s.edit,ui.FieldSpec {w:.Fill,h:.Fixed(if s.mode is .Filter { 23.0 } else { size+13.0 }),style,font:.Some(ui.Font.sized(size,ui.FACE_REGULAR))}) { move change => Msg.Edited(move change) }
+    v.text_field("edit",hint,s.edit,ui.FieldSpec {w:.Fill,h:.Fixed(if s.mode is .Filter | .Find { 23.0 } else { size+13.0 }),style,font:.Some(ui.Font.sized(size,ui.FACE_REGULAR))}) { move change => Msg.Edited(move change) }
 }
 fn max_choices(s:State) -> u64 { std.num.clamp(((s.height-165.0)/26.0).to_u64(),4u64,15u64) }
 fn prompt(s:State,mut v:ui.View<Msg>,k:Ink) {

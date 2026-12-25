@@ -14,6 +14,16 @@ fn prepare_scene(mut s:State,name:str) {
         s.add_tab(move upper)
         s.add_tab(move path)
     }
+    if name=="views" {act(mut s,.Views)}
+    if name=="appearance" {act(mut s,.Appearance)}
+    if name=="columns" {act(mut s,.Columns)}
+    if name=="metadata" {
+        act(mut s,.Preview)
+        act(mut s,.Field(3))
+        act(mut s,.Field(4))
+        act(mut s,.Field(5))
+        move_field(mut s,3,0)
+    }
     if name=="multi" {act(mut s,.List)}
     if name=="gallery" {act(mut s,.Gallery)}
     if name=="menu" { open_menu(mut s,.Item,true) }
@@ -24,6 +34,13 @@ fn prepare_scene(mut s:State,name:str) {
         if name=="grid-split" {act(mut s,.Split)}
         if name=="grid-marks" {act(mut s,.Mark);act(mut s,.Mark)}
         if name=="grid-end" {scroll_pane(mut s,s.side(),s.active().rows.len().to_i64())}
+    }
+    if name=="find" || name=="highlight" {
+        act(mut s,.Find)
+        s.edit.set("test")
+        field_change(mut s)
+        s.edit.select(4,4)
+        if name=="highlight" {commit_find(mut s)}
     }
     if name=="filter" { set_mode(mut s,.Filter,"test");field_change(mut s);s.edit.select(4,4) }
     if name=="relaxed" { act(mut s,.Compact) }
@@ -48,7 +65,8 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='t' { act(mut s,.NewTab) }
         else if ch=='w' { act(mut s,.CloseTab) }
         else if ch=='l' { act(mut s,.Path) }
-        else if ch=='f' { act(mut s,.Search) }
+        else if ch=='f' { act(mut s,if mods.shift {.Filter} else {.Search}) }
+        else if ch=='g' {find_next(mut s,mods.shift)}
         else if ch=='h' || ch=='.' { act(mut s,.Hide) }
         else if ch=='b' { act(mut s,.Sidebar) }
         else if ch=='d' { act(mut s,.Pin) }
@@ -63,6 +81,7 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='+' || ch=='=' { act(mut s,.ZoomIn) }
         else if ch=='-' { act(mut s,.ZoomOut) }
         else if ch=='0' { act(mut s,.ZoomReset) }
+        else if ch==',' {act(mut s,if mods.shift {.Columns} else {.Appearance})}
         else if ch=='1' {act(mut s,.Details)}
         else if ch=='2' {act(mut s,.Tiles)}
         else if ch=='3' {act(mut s,.List)}
@@ -157,7 +176,9 @@ fn text_key(mut s:State,ch:u32) -> bool {
         move_cursor(mut s,delta,.Keep)
     }
     else if ch=='g' || ch==',' { s.prefix=std.text.from_scalar(ch);s.prefix_until=s.now_ms+1450 }
-    else if ch=='/' || ch=='f' { act(mut s,.Filter) }
+    else if ch=='/' { act(mut s,.Find) }
+    else if ch=='n' || ch=='N' {find_next(mut s,ch=='N',count)}
+    else if ch=='f' { act(mut s,.Filter) }
     else if ch=='?' || ch==':' { act(mut s,.Commands) }
     else if ch=='s' { act(mut s,.Search) }
     else if ch=='.' { act(mut s,.Hide) }
@@ -183,6 +204,7 @@ fn field_change(mut s:State) {
     s.completion=Completion {}
     s.choice=0
     s.prompt_error=""
+    if s.mode is .Find {edit_find(mut s)}
     if s.mode is .Filter {
         let q=s.edit.value.clone()
         update_filter(mut s,move q)
@@ -204,14 +226,32 @@ fn modal_key(mut s:State,e:ui.engine.HostEvent) -> bool {
             if (e.mods & ui.engine.MOD_REPEAT)==0 { submit_mode(mut s) }
             return true
         }
-        if s.mode is .Palette | .Filter | .Menu {
+        if s.mode is .Menu {
+            let mods=ui.engine.mac_mods(e.mods)
+            if s.popup.kind is .Columns && (e.a==ui.engine.HOST_KEY_LEFT || e.a==ui.engine.HOST_KEY_RIGHT) {
+                adjust_field(mut s,if e.a==ui.engine.HOST_KEY_LEFT {-1i32} else {1i32},mods.shift)
+                return true
+            }
+            if e.a==ui.engine.HOST_KEY_SPACE {submit_mode(mut s);return true}
+            if mods.cmd && (e.a==44 || (e.a>=49 && e.a<=52)) {
+                let close=s.popup.kind is .Appearance && e.a==44
+                cancel_mode(mut s)
+                if !close {let _=action_key(mut s,e.a,mods)}
+                return true
+            }
+            if mods.cmd && s.popup.kind is .Appearance && (e.a==43 || e.a==45 || e.a==48 || e.a==61) {
+                return action_key(mut s,e.a,mods)
+            }
+        }
+        if s.mode is .Palette | .Filter | .Find | .Menu {
             if e.a==ui.engine.HOST_KEY_DOWN || e.a==ui.engine.HOST_KEY_UP {
                 let d=if e.a==ui.engine.HOST_KEY_DOWN {1i64}else{-1i64}
                 if s.mode is .Palette | .Menu { choose_relative(mut s,d) }
+                else if s.mode is .Find {find_next(mut s,d<0)}
                 else { move_cursor(mut s,d) }
                 return true
             }
-            if e.a==ui.engine.HOST_KEY_TAB && s.mode is .Filter { set_mode(mut s,.Browse);return true }
+            if e.a==ui.engine.HOST_KEY_TAB && s.mode is .Filter | .Find { set_mode(mut s,.Browse);return true }
         }
     }
     if s.mode is .Trash | .Menu { return true }
@@ -234,6 +274,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
     if e.kind==ui.engine.EV_DOWN || e.kind==ui.engine.EV_BLUR || (e.kind>=202 && e.kind<=210) {s.jump=NameJump {}}
     if e.kind>=201 && e.kind<=210 {desktop_event(mut s,e);return true}
     if e.kind==ui.engine.EV_BLUR {
+        cancel_header(mut s)
         s.hover_note=""
         s.pointer.armed=false
         s.pointer.thumb=false
@@ -241,6 +282,10 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.pointer.drop=""
         s.last_click=0
         if s.mode is .Menu {set_mode(mut s,.Browse)}
+    }
+    if s.pointer.header.source<FIELD_COUNT && (e.kind==ui.engine.EV_KEY || e.kind==ui.engine.EV_TEXT) {
+        if e.kind==ui.engine.EV_KEY && e.a==ui.engine.HOST_KEY_ESCAPE {cancel_header(mut s)}
+        return true
     }
     if !s.pointer.internal.paths.is_empty() && e.kind==ui.engine.EV_KEY {
         if e.a==ui.engine.HOST_KEY_ESCAPE {s.pointer.internal=Job {};s.pointer.drop=""}
@@ -266,12 +311,12 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.pointer_y=e.b.to_f32()/16.0
         s.mods=ui.engine.mac_mods(e.mods)
         if handle_pointer(mut s,e.kind) {return true}
-        if e.kind==ui.engine.EV_DOWN && s.mode is .Filter && (s.pointer_y<TOP || s.pointer_y>TOP+PATH_H) {
+        if e.kind==ui.engine.EV_DOWN && s.mode is .Filter | .Find && (s.pointer_y<TOP || s.pointer_y>TOP+PATH_H) {
             set_mode(mut s,.Browse)
         }
     }
     if e.kind==ui.engine.EV_SCROLL && e.b!=0 {
-        if (s.mode is .Browse | .Filter) && ui.engine.mac_mods(e.mods).cmd {
+        if (s.mode is .Browse | .Filter | .Find) && ui.engine.mac_mods(e.mods).cmd {
             act(mut s,if e.b>0 {.ZoomIn} else {.ZoomOut})
             return true
         }
@@ -280,7 +325,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         let side=pane_side(s,s.pointer_x)
         if s.pointer_x<m.start || s.pointer_y<TOP { return false }
         if !s.split() && s.pointer_x>=m.start+m.pane { return false }
-        if s.mode is .Browse | .Filter {
+        if s.mode is .Browse | .Filter | .Find {
             let grid=s.tabs[s.tab].panes[side].grid()
             let steps=if grid { 1i64 } else if (e.mods & ui.engine.WHEEL_PRECISE)!=0 {1i64} else {3i64}
             scroll_pane(mut s,side,if e.b>0 {-steps}else{steps})
@@ -298,7 +343,12 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         }
         if e.b>=32 && !mods.cmd && !mods.ctrl {
             let ch=e.b.to_u32()
+            if s.jump.once && s.jump.query!="" {s.jump=NameJump {}}
             if s.jump.until_ms==0 && ch==';' {start_jump(mut s);return true}
+            if !s.jump.once && ch=='/' {act(mut s,.Find);return true}
+            if s.jump.until_ms==0 && (ch=='n' || ch=='N') && s.active().find.query!="" {
+                return text_key(mut s,ch)
+            }
             if s.jump.until_ms!=0 || (s.type_select && ch!='/' && ch!='?' && ch!=' ') {
                 jump_char(mut s,ch)
                 return true

@@ -27,6 +27,13 @@ def capture(exe, gallery):
             ("narrow","split","light",590,360,"src"),
             ("menu","menu","light",1100,620,"native"),
             ("filter","filter","dark",1120,620,"src"),
+            ("find","find","dark",1200,750,"src"),
+            ("highlight","highlight","light",990,590,"src"),
+            ("multi","multi","dark",1200,750,"src"),
+            ("appearance","appearance","dark",590,360,"src"),
+            ("columns","columns","light",930,590,"src"),
+            ("metadata","metadata","dark",1200,750,"src"),
+            ("views","views","dark",1200,750,"src"),
             ("rename","rename","dark",850,510,"src/model.blood"),
             ("path","path","dark",960,550,"src"),
             ("tabs","tabs","light",780,490,"src"),
@@ -49,6 +56,11 @@ def capture(exe, gallery):
                      "A long filename "+"with details "*10+".pdf", ".env", ".ignored"):
             (assets/name).write_text("Vena test document\nlocal preview\n",encoding="utf-8")
         (assets/"broken.png").write_bytes(b"not an image")
+        png = gallery/"gallery.png"
+        run(exe,"--headless-daemon","--shot",png,"--dark","--scene","gallery",
+            "--width","1190","--height","710",assets)
+        verify_png(png,1190,710)
+        print("gallery",flush=True)
         for label,file in (("image","windows.png"),("hidden",".env"),("malformed","broken.png")):
             png = gallery/(label+".png")
             run(exe,"--headless-daemon","--shot",png,"--dark",

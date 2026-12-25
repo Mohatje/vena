@@ -1,6 +1,20 @@
 namespace vena
 
+@derive(Copy)
+struct HeaderDrag {
+    source:u64 = FIELD_COUNT
+    target:u64 = FIELD_COUNT
+    side:u64 = 0
+    resize:bool = false
+    moved:bool = false
+    start:f32 = 0.0
+    original:u64 = 0
+    max_width:f32 = 0.0
+    width:f32 = 0.0
+}
 struct Pointer {
+    header:HeaderDrag = HeaderDrag {}
+    handle:u64 = FIELD_COUNT
     menu_x:f32 = 0.0
     menu_y:f32 = 0.0
     start_x:f32 = 0.0
@@ -51,12 +65,13 @@ fn handle_pointer(mut s:State,kind:u32) -> bool {
         }
         return true
     }
+    if header_event(mut s,kind) {return true}
     if kind==ui.engine.EV_UP {
         s.pointer.armed=false
         if s.pointer.thumb {s.pointer.thumb=false;return true}
         return false
     }
-    if !(s.mode is .Browse | .Filter) {return false}
+    if !(s.mode is .Browse | .Filter | .Find) {return false}
     let x=s.pointer_x
     let y=s.pointer_y
     let t=s.tab
@@ -124,8 +139,8 @@ fn drop_path(s:State,side:u64,x:f32,y:f32) -> str {
 fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
     if e.kind==201 {return}
     if e.kind==208 {s.pointer.drop="";return}
-    if !(s.mode is .Browse | .Filter) {return}
-    if s.mode is .Filter {set_mode(mut s,.Browse)}
+    if !(s.mode is .Browse | .Filter | .Find) {return}
+    if s.mode is .Filter | .Find {set_mode(mut s,.Browse)}
     if e.kind==204 {s.history(true);return}
     if e.kind==205 {s.history(false);return}
     if e.kind==209 {if e.a>=0 {switch_tab(mut s,e.a.to_u64())};return}
@@ -151,6 +166,7 @@ fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
         if tab_at(s,m,x) is .Some(index) {s.close_tab(index)}
         return
     }
+    if e.kind==202 && right_header(mut s,side,m,x,y) {return}
     if !in_body(m,x,y,side) {return}
     s.tabs[t].side=side
     s.last_click=0

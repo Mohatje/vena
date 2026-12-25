@@ -1,0 +1,223 @@
+namespace vena
+
+// Name fills the space between the optional gutter and the metadata.
+// Store stable names, not array offsets, so new columns can be appended.
+@derive(std.Json)
+struct DetailField {
+    name:str = ""
+    width:u64 = 80
+    enabled:bool = false
+}
+@derive(std.Json)
+struct DetailPrefs {
+    numbers:bool = true
+    fields:Vec<DetailField> = [
+        DetailField {name:"Type",width:86,enabled:true},
+        DetailField {name:"Modified",width:138,enabled:true},
+        DetailField {name:"Size",width:78,enabled:true},
+        DetailField {name:"Extension",width:90},
+        DetailField {name:"Bytes",width:112},
+        DetailField {name:"Attributes",width:90},
+        DetailField {name:"Location",width:176}
+    ]
+    priority:str = ""
+}
+
+fn field_min(name:str) -> u64 {
+    if name=="Modified" {110} else if name=="Size" {62}
+    else if name=="Extension" || name=="Attributes" || name=="Location" {74} else {58}
+}
+
+fn restore_fields(old:DetailPrefs) -> DetailPrefs {
+    let result=DetailPrefs {numbers:old.numbers,fields:[]}
+    let defaults=DetailPrefs {}
+    let seen:Set<str>=Set.new()
+    for i in 0..std.num.min(32u64,old.fields.len()) {
+        let f=old.fields[i]
+        for known in defaults.fields {
+            if known.name==f.name && seen.insert(known.name.clone()) {
+                result.fields.push(DetailField {name:known.name.clone(),enabled:f.enabled,
+                    width:std.num.clamp(f.width,field_min(known.name),600u64)})
+                if old.priority==known.name {result.priority=known.name.clone()}
+                break
+            }
+        }
+    }
+    for f in defaults.fields {
+        if !seen.contains(f.name) {result.fields.push(f.clone())}
+    }
+    result
+}
+
+fn sort_field(label:str) -> Column {
+    if label=="Modified" {.Modified} else if label=="Size" || label=="Bytes" {.Size}
+    else if label=="Attributes" {.Attributes} else if label=="Location" {.Location}
+    else {.Kind}
+}
+fn attributes(e:Entry) -> str {
+    if e.flags==0 {return "—"}
+    let out=""
+    if e.folder() {out.push("D")}
+    if (e.flags&16)!=0 {out.push("R")}
+    if e.hidden() {out.push("H")}
+    if (e.flags&32)!=0 {out.push("S")}
+    if (e.flags&64)!=0 {out.push("A")}
+    if (e.flags&128)!=0 {out.push("C")}
+    if e.link() {out.push("L")}
+    if e.offline() {out.push("O")}
+    out
+}
+fn item_location(p:Pane,e:Entry) -> str {
+    if p.search=="" {return p.path.clone()}
+    let folder=parent(e.name)
+    if folder=="" {p.path.clone()} else {join(p.path,folder)}
+}
+
+const FIELD_COUNT:u64=7
+@derive(Copy)
+struct DetailPlan {
+    width:[f32;7] = [0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+    gutter:f32 = 0.0
+    free:f32 = 0.0
+    time:bool = false
+}
+
+// A split or a small window can temporarily hide columns. Keep the saved
+// widths intact, and give the last requested column priority. No allocation
+// per row or per column is needed to work out this geometry.
+fn detail_plan(s:State,p:Pane,m:Layout) -> DetailPlan {
+    let plan=DetailPlan {}
+    if !(p.display is .Details) {return plan}
+    if s.details.numbers && m.pane>400.0 {plan.gutter=number_width(p)}
+    let name=if m.pane>=615.0 {180.0f32} else {136.0f32}
+    let room=m.pane-24.0-name-(if plan.gutter>0.0 {plan.gutter+8.0}else{0.0f32})
+    for tier in 0..4u64 {
+        for i in 0..s.details.fields.len() {
+            let f=s.details.fields[i]
+            if !f.enabled {continue}
+            let rank=if f.name==s.details.priority {0u64} else if f.name=="Size" {1u64}
+                else if f.name=="Modified" {2u64} else {3u64}
+            if rank!=tier {continue}
+            if s.details.priority=="" && ((f.name=="Type" && m.pane<=615.0) ||
+                (f.name=="Modified" && !m.time) || (f.name=="Size" && !m.sizes)) {continue}
+            let w=std.num.min(f.width.to_f32(),room-8.0)
+            if w<field_min(f.name).to_f32() {continue}
+            plan.width[i]=w
+            if f.name=="Modified" {plan.time=true}
+            room-=w+8.0
+        }
+    }
+    plan.free=std.num.max(0.0f32,room)
+    plan
+}
+
+fn field_toggle(mut s:State,i:u64) {
+    if i>=s.details.fields.len() {return}
+    let show=!s.details.fields[i].enabled
+    s.details.fields[i].enabled=show
+    if show {s.details.priority=s.details.fields[i].name.clone()}
+    else if s.details.priority==s.details.fields[i].name {s.details.priority=""}
+    schedule_save(mut s)
+}
+
+fn move_field(mut s:State,from_index:u64,to_index:u64) {
+    if from_index==to_index || from_index>=s.details.fields.len() || to_index>=s.details.fields.len() {return}
+    let pos=from_index
+    while pos<to_index {s.details.fields.swap(pos,pos+1);pos+=1}
+    while pos>to_index {s.details.fields.swap(pos,pos-1);pos-=1}
+    schedule_save(mut s)
+}
+
+fn header_hit(s:State,side:u64,m:Layout,x:f32) -> HeaderDrag {
+    let p=s.tabs[s.tab].panes[side]
+    let plan=detail_plan(s,p,m)
+    let right=m.start+(m.pane+EDGE)*side.to_f32()+m.pane-12.0
+    for j in 0..FIELD_COUNT {
+        let i=FIELD_COUNT-1-j
+        let width=plan.width[i]
+        if width==0.0 {continue}
+        let left=right-width
+        if x>=left-8.0 && x<right {
+            let resize=x<left
+            return HeaderDrag {source:i,side,start:x,width,resize,max_width:std.num.min(600.0f32,width+plan.free),
+                original:s.details.fields[i].width}
+        }
+        right=left-8.0
+    }
+    HeaderDrag {side}
+}
+
+fn cancel_header(mut s:State) {
+    let active=s.pointer.header
+    if active.resize && active.source<FIELD_COUNT {s.details.fields[active.source].width=active.original}
+    s.pointer.header=HeaderDrag {}
+    s.pointer.handle=FIELD_COUNT
+    s.hover_note=""
+}
+
+fn header_event(mut s:State,kind:u32) -> bool {
+    let x=s.pointer_x
+    let y=s.pointer_y
+    let band=y>=TOP+PATH_H && y<TOP+PATH_H+LABEL_H
+    let drag=s.pointer.header
+    let active=drag.source<FIELD_COUNT
+    if !active && !band {
+        if s.pointer.handle<FIELD_COUNT {s.pointer.handle=FIELD_COUNT;s.hover_note=""}
+        return false
+    }
+    let side=if active {drag.side} else {pane_side(s,x)}
+    let p=s.tabs[s.tab].panes[side]
+    let m=pane_layout(s,p)
+    let left=m.start+(m.pane+EDGE)*side.to_f32()
+    let inside=band && x>=left && x<left+m.pane && p.display is .Details
+    if !active && (kind==ui.engine.EV_UP || !(s.mode is .Browse) || s.pointer.thumb || s.pointer.armed) {return false}
+    let hit=if inside {header_hit(s,side,m,x)} else {HeaderDrag {side}}
+    if !active {
+        let handle=if hit.resize {hit.source} else {FIELD_COUNT}
+        let changed=s.pointer.handle!=handle || (handle<FIELD_COUNT && s.pointer.header.side!=side)
+        s.pointer.handle=handle
+        s.pointer.header.side=side
+        if kind==ui.engine.EV_DOWN && hit.source<FIELD_COUNT {
+            s.tabs[s.tab].side=side
+            s.pointer.header=hit
+            s.last_click=0
+            return true
+        }
+        if changed {
+            s.hover_note=if handle<FIELD_COUNT {"Drag to resize   ·   Right-click for columns"} else {""}
+            return true
+        }
+        return false
+    }
+    let delta=drag.start-x
+    let moved=drag.moved || delta>=4.0 || delta<=-4.0
+    s.pointer.header.moved=moved
+    if drag.resize {
+        if moved {
+            let field=s.details.fields[drag.source].name.clone()
+            let w=std.num.clamp(drag.width+delta,field_min(field).to_f32(),drag.max_width)
+            s.details.fields[drag.source].width=(w+0.5).to_u64()
+            s.hover_note="$field   ·   ${s.details.fields[drag.source].width} pt"
+        }
+    } else if moved {
+        s.pointer.header.target=hit.source
+        s.hover_note="Move ${s.details.fields[drag.source].name}   ·   Drop on another column"
+    }
+    if kind==ui.engine.EV_UP {
+        s.pointer.header=HeaderDrag {side}
+        s.hover_note=""
+        if drag.resize {if moved {schedule_save(mut s)}}
+        else if moved {move_field(mut s,drag.source,hit.source)}
+        else if hit.source==drag.source {act(mut s,.SortField(drag.source))}
+    }
+    true
+}
+
+fn right_header(mut s:State,side:u64,m:Layout,x:f32,y:f32) -> bool {
+    let left=m.start+(m.pane+EDGE)*side.to_f32()
+    if x<left || x>=left+m.pane || y<TOP+PATH_H || y>=TOP+PATH_H+LABEL_H {return false}
+    cancel_header(mut s)
+    s.tabs[s.tab].side=side
+    open_menu(mut s,if s.active().display is .Details {.Columns} else {.Views},false)
+    true
+}

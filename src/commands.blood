@@ -2,19 +2,21 @@ namespace vena
 
 @derive(Copy,Eq)
 enum Action {
-    Up, Back, Forward, Reload, Open, Path, Filter, Search, Commands, Hide, OtherLocation
+    Up, Back, Forward, Reload, Open, Path, Find, FindNext, FindPrevious, Filter, Search, Commands, Hide, OtherLocation
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
-    Details, Tiles, List, Gallery, UseDefault, SetDefault
+    Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
+    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme
     NewTab, CloseTab, NextTab, PreviousTab, OtherSide, NewTabHere
     SortName, SortType, SortDate, SortSize, SelectAll, Clear, Mark, Pin, CopyPath
     Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, CopyOther, MoveOther, Reveal
 }
 
-struct Choice { label: str, keys: str, act: Action, icon: str = "chev" }
+struct Choice { label: str, keys: str, act: Action, icon: str = "chev", checked:bool = false, divider:bool = false }
 fn commands() -> Vec<Choice> {
     [
         Choice { label:"Go to path", keys:"Ctrl L", act:.Path, icon:"folder" },
-        Choice { label:"Filter this folder", keys:"/", act:.Filter, icon:"filter" },
+        Choice { label:"Find names in this folder", keys:"/", act:.Find, icon:"search" },
+        Choice { label:"Filter this folder", keys:"Ctrl Shift F", act:.Filter, icon:"filter" },
         Choice { label:"Search subfolders", keys:"Ctrl F", act:.Search, icon:"search" },
         Choice { label:"New folder", keys:"Ctrl Shift N", act:.Create, icon:"add" },
         Choice { label:"New file", keys:"Ctrl N", act:.CreateFile, icon:"document" },
@@ -22,6 +24,9 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Toggle preview", keys:"F3", act:.Preview, icon:"peek" },
         Choice { label:"Pin or unpin this folder", keys:"Ctrl D", act:.Pin, icon:"pin" },
         Choice { label:"Toggle hidden items", keys:"Ctrl H", act:.Hide },
+        Choice { label:"Folder view and defaults", keys:"", act:.Views, icon:"grid" },
+        Choice { label:"Choose Details columns", keys:"", act:.Columns, icon:"columns" },
+        Choice { label:"Appearance and zoom", keys:"Ctrl ,", act:.Appearance, icon:"settings" },
         Choice { label:"Details", keys:"Ctrl 1", act:.Details, icon:"list" },
         Choice { label:"Thumbnail grid", keys:"Ctrl 2", act:.Tiles, icon:"grid" },
         Choice { label:"Multi-column list", keys:"Ctrl 3", act:.List, icon:"list" },
@@ -59,7 +64,9 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Back", keys:"Alt Left", act:.Back, icon:"left" },
         Choice { label:"Forward", keys:"Alt Right", act:.Forward, icon:"right" },
         Choice { label:"Switch type to select / Vim keys", keys:"F8", act:.Typing, icon:"list" },
-        Choice { label:"Jump to a name", keys:";", act:.Jump, icon:"search" },
+        Choice { label:"Jump by first letter", keys:";", act:.Jump, icon:"search" },
+        Choice { label:"Next name match", keys:"n", act:.FindNext, icon:"desc" },
+        Choice { label:"Previous name match", keys:"N", act:.FindPrevious, icon:"asc" },
         Choice { label:"Zoom in", keys:"Ctrl +", act:.ZoomIn, icon:"add" },
         Choice { label:"Zoom out", keys:"Ctrl -", act:.ZoomOut, icon:"minimize" },
         Choice { label:"Reset zoom", keys:"Ctrl 0", act:.ZoomReset, icon:"maximize" }
@@ -107,6 +114,7 @@ fn set_mode(mut s:State, mode:Mode, value:str="") {
     s.completion=Completion {}
     s.hover_note=""
     s.jump=NameJump {}
+    if s.mode is .Find && !(mode is .Find) {s.find_start=FindOrigin {}}
     s.mode = mode
     s.choice = 0
     s.edit.set(value)
@@ -132,6 +140,7 @@ fn update_filter(mut s:State,move value:str, focus:str="") {
     reveal(mut s,t,i)
 }
 fn cancel_mode(mut s:State) {
+    if s.mode is .Find {cancel_find(mut s)}
     if s.mode is .Filter {
         let old = s.previous_filter.clone()
         let focus = s.previous_focus.clone()
@@ -146,9 +155,12 @@ fn submit_mode(mut s:State) {
         let cmds=if mode is .Menu {context_choices(s)}else{filtered_commands(value)}
         if s.choice < cmds.len() {
             let item = cmds[s.choice].act
+            if mode is .Menu && keep_popup(s,item) {act(mut s,item);return}
             set_mode(mut s,.Browse)
             if mode is .Menu {context_action(mut s,item)} else {act(mut s,item)}
         }
+    } else if mode is .Find {
+        commit_find(mut s)
     } else if mode is .Path {
         if value.trim()=="" { return }
         s.location = value.trim()
@@ -208,6 +220,7 @@ fn clear_selection(mut s:State) {
         }
         s.tabs[t].panes[i].pending=Request {}
     } else if s.prefix!="" { s.prefix="" }
+    else if s.active().find.query!="" {s.tabs[t].panes[i].find=NameFind {}}
     else if s.active().marked.len()>0 { s.tabs[t].panes[i].unmark_all() }
     else if s.active().filter!="" {
         let here=s.active().name()
@@ -252,6 +265,9 @@ fn act(mut s:State,a:Action) {
         }
         .Open => s.open_selected()
         .Path => { let path=s.active().path.clone(); set_mode(mut s,.Path,path) }
+        .Find => start_find(mut s)
+        .FindNext => find_next(mut s,false)
+        .FindPrevious => find_next(mut s,true)
         .Filter => { let q=s.active().filter.clone(); set_mode(mut s,.Filter,q) }
         .Search => { let q=s.active().search.clone(); set_mode(mut s,.Search,q) }
         .Commands => set_mode(mut s,.Palette)
@@ -283,6 +299,23 @@ fn act(mut s:State,a:Action) {
         .Sidebar => s.bar=!s.bar
         .Split => s.toggle_split()
         .Preview => { if s.split() { s.toggle_split(); s.peek=true } else { s.peek=!s.peek } }
+        .Views => options_menu(mut s,.Views)
+        .Columns => options_menu(mut s,.Columns)
+        .Appearance => options_menu(mut s,.Appearance)
+        .DarkTheme | .LightTheme => {
+            s.dark=a is .DarkTheme
+            s.theme=if s.dark {"dark"}else{"light"}
+            schedule_save(mut s)
+        }
+        .Numbers => {s.details.numbers=!s.details.numbers;schedule_save(mut s)}
+        .Field(j) => field_toggle(mut s,j)
+        .SortField(j) => {
+            if j<s.details.fields.len() {
+                let col=sort_field(s.details.fields[j].name)
+                do_sort(mut s,col)
+            }
+        }
+        .ResetColumns => {s.details=DetailPrefs {};schedule_save(mut s)}
         .Grid => set_display(mut s,if s.active().grid() {.Details} else {.Tiles})
         .Details => set_display(mut s,.Details)
         .Tiles => set_display(mut s,.Tiles)
@@ -353,7 +386,7 @@ fn act(mut s:State,a:Action) {
         }
         .FolderMenu => {
             open_menu(mut s,.Folder,true)
-            s.pointer.menu_x=s.pointer_x-233.0
+            s.pointer.menu_x=s.pointer_x-OPTIONS_W+14.0
             s.pointer.menu_y=TOP+PATH_H
         }
         .Context => request_context(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)

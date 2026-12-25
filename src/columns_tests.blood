@@ -1,0 +1,111 @@
+namespace vena
+
+test "view button, appearance controls and the details menu work without the command palette" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        let sh=ui.Window.open(s.width,s.height,"Vena choices",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,856,44)
+        assert s.mode is .Menu && s.popup.kind is .Views
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,698,148)
+        assert s.mode is .Browse && s.active().display is .Gallery
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,1137,15)
+        assert s.mode is .Menu && s.popup.kind is .Appearance
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,1000,46)
+        assert s.mode is .Menu && s.zoom==110
+        press(mut s,sh,mut scene,48,1)
+        assert s.zoom==100
+        click(mut s,sh,mut scene,1000,149)
+        assert s.mode is .Menu && !s.dark && s.theme=="light"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        press(mut s,sh,mut scene,49,1)
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,202,520*16,70*16)
+        assert s.mode is .Menu && s.popup.kind is .Columns && !s.popup.ready
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,590,182)
+        assert s.details.fields[3].enabled && s.choice==4 && s.mode is .Menu
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_RIGHT)
+        assert s.details.fields[3].width==98
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_LEFT,2)
+        assert s.details.fields[2].name=="Extension" && s.choice==3
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        let json=std.json.encode(settings(s))
+        let prefs:Settings=std.json.decode(json) ?? Settings {version:0}
+        let restored=State {}
+        apply_settings(mut restored,prefs)
+        assert restored.details.fields[2].name=="Extension" && restored.details.fields[2].width==98
+        assert restored.details.fields[2].enabled && restored.theme=="light"
+        act(mut s,.ResetColumns)
+        assert s.details.fields[2].name=="Size" && !s.details.fields[3].enabled
+    }
+}
+
+test "details drag handles resize, cancel and move columns without sorting" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        let sh=ui.Window.open(s.width,s.height,"Vena columns",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,564*16,70*16)
+        assert s.pointer.header.resize && s.pointer.header.source==0
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,531*16,70*16)
+        assert s.details.fields[0].width==119
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.details.fields[0].width==86
+        send_input(mut s,sh,mut scene,ui.engine.EV_UP,531*16,70*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,564*16,70*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,524*16,70*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_UP,524*16,70*16)
+        assert s.details.fields[0].width==126 && s.active().order.by is .Name
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,613*16,70*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,860*16,70*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_UP,860*16,70*16)
+        assert s.details.fields[2].name=="Type" && s.details.fields[2].width==126
+        assert s.active().order.by is .Name
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,850,70)
+        assert s.active().order.by is .Kind
+        click(mut s,sh,mut scene,850,70)
+        assert s.active().order.desc
+        click(mut s,sh,mut scene,240,70)
+        assert s.active().order.by is .Name
+    }
+}
+
+test "invalid, missing and duplicate column preferences yield exactly seven safe metadata fields" {
+    let bad=DetailPrefs {fields:[DetailField {name:"Type",width:12345,enabled:true},
+        DetailField {name:"Bogus",width:1,enabled:true},DetailField {name:"Type",width:36},
+        DetailField {name:"Extension",width:0,enabled:true}]}
+    let s=State {}
+    s.details=restore_fields(bad)
+    assert s.details.fields.len()==FIELD_COUNT
+    assert s.details.fields[0].width==600 && s.details.fields[1].width>=70
+    for w in [590.0f32,746.0f32,920.0f32,1200.0f32,1920.0f32] {
+        s.width=w
+        for split in [true,false] {
+            s.tabs[0].split=split
+            let m=pane_layout(s,s.active())
+            let plan=detail_plan(s,s.active(),m)
+            let cost=24.0+plan.gutter
+            if plan.gutter>0.0 {cost+=8.0}
+            for i in 0..FIELD_COUNT {if plan.width[i]>0.0 {cost+=plan.width[i]+8.0}}
+            assert m.pane-cost>=135.0
+        }
+    }
+}

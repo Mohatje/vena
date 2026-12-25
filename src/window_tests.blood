@@ -56,7 +56,7 @@ test "desktop frame routes mouse presses, keyboard chords, text focus and fields
         assert s.active().name()=="todo.md"
         type_in(mut s,sh,mut scene,"2G")
         assert s.active().name()=="readme.md"
-        type_in(mut s,sh,mut scene,"/")
+        type_in(mut s,sh,mut scene,"f")
         assert s.mode is .Filter
         paint(mut s,mut sh,mut scene)
         type_in(mut s,sh,mut scene,"to")

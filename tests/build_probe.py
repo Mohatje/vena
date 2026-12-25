@@ -77,7 +77,7 @@ def build(source, probe, output, interval_ms=16, rounds=128):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("probe", choices=["explorer","listing","interactive","session","edits","preview","decoder","operations","motion","fill"])
+    parser.add_argument("probe", choices=["explorer","listing","interactive","session","edits","preview","decoder","operations","motion","fill","names"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--interval-ms",type=int,choices=range(0,51),default=16)

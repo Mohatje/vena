@@ -135,6 +135,7 @@ uint64_t vena_dir_next(uint64_t ref,VenaFileInfo *meta,uint8_t *out,size_t cap) 
             meta->flags=VF_LINK;meta->bytes=0;meta->stamp=0;
         } else {
             meta->flags=flags_from(&st);
+            if (!(st.st_mode&(S_IWUSR|S_IWGRP|S_IWOTH))) meta->flags|=VF_READONLY;
             if (S_ISLNK(st.st_mode)) {
                 struct stat dest;
                 if (!fstatat(dirfd(dir),name,&dest,0) && S_ISDIR(dest.st_mode)) meta->flags|=VF_DIR;

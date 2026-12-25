@@ -70,7 +70,7 @@ fn action_frame(mut stats:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg
     else if n==3 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_END,2)}
     else if n<28 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_UP,2)}
     else if n==29 {bench_key(mut s,sh,mut scene,97,1)}
-    else if n==31 {bench_type(mut s,sh,mut scene,"/")}
+    else if n==31 {bench_type(mut s,sh,mut scene,"f")}
     else if n>=32 && n<42 {bench_type(mut s,sh,mut scene,query[n-32..n-31])}
     else if n==43 {bench_key(mut s,sh,mut scene,112,1)}
     else if n==44 {bench_type(mut s,sh,mut scene,"sort")}

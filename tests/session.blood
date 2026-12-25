@@ -32,7 +32,7 @@ test "long desktop session with repeated split, tab, mark, filter and field cycl
             paint(mut s,mut sh,mut scene)
             press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
             let selected=s.active().name()
-            type_in(mut s,sh,mut scene,"/des")
+            type_in(mut s,sh,mut scene,"fdes")
             assert s.active().rows.len()==128
             paint(mut s,mut sh,mut scene)
             type_in(mut s,sh,mut scene,"ign")

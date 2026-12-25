@@ -1,0 +1,51 @@
+namespace vena
+
+// Keystroke-to-model timings for features absent in 0.1.1. No GPU or disk
+// latency is included. Probe both a distant initial and a progressively
+// narrower substring, then repeated next/previous navigation.
+fn press_char(mut s:State,ch:u32) -> bool {
+    consume(mut s,ui.engine.HostEvent {kind:ui.engine.EV_TEXT,mods:0,a:0,b:ch.to_i32(),t_ns:std.perf.now_ns()})
+}
+
+fn probe_names(n:u64) -> u8 needs {std.sys.Stdio} {
+    let list=Listing {}
+    for i in 0..n {
+        let name=if i+1==n {"Zebra Test.jpg"} else if i%8==0 {"A Test $i.jpg"} else {"Document $i.txt"}
+        list.files.push(Entry {name:name.clone(),key:lower(name)})
+    }
+    let s=State {now_ms:1000}
+    s.visit("fixtures")
+    if !accept(mut s,Reply {id:1,listing:move list}) {return 1}
+    for round in 0..33u64 {
+        s.tabs[0].panes[0].point(0)
+        let a=std.perf.now_ns()
+        if !press_char(mut s,';') || !press_char(mut s,'z') || s.active().cursor!=n-1 {return 2}
+        let b=std.perf.now_ns()
+        if !press_char(mut s,'/') || !press_char(mut s,'t') || s.active().find.hits.len()!=n {return 3}
+        let c=std.perf.now_ns()
+        if !press_char(mut s,'e') || !press_char(mut s,'s') || !press_char(mut s,'t') {return 4}
+        commit_find(mut s)
+        if s.active().cursor!=0 || s.active().find.hits.len()!=n/8+1 {return 5}
+        let d=std.perf.now_ns()
+        for _i in 0..500u64 {
+            if !press_char(mut s,'n') || s.active().cursor!=8 {return 6}
+            if !press_char(mut s,'N') || s.active().cursor!=0 {return 7}
+        }
+        let e=std.perf.now_ns()
+        act(mut s,.Clear)
+        if s.active().rows.len()!=n || !s.active().find.hits.is_empty() {return 8}
+        std.sys.Stdio.eprintln("$n,$round,${b-a},${c-b},${d-c},${(e-d)/1000}")
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.Host} {
+        std.sys.Stdio.eprintln("entries,round,jump_last_ns,find_t_ns,extend_est_and_accept_ns,next_per_key_ns")
+        for size in [1000u64,100000u64,1000000u64] {
+            let code=probe_names(size)
+            if code!=0 {return code}
+        }
+        0
+    }
+}

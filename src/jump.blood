@@ -5,13 +5,14 @@ namespace vena
 struct NameJump {
     query:str = ""
     found:bool = false
+    once:bool = false
     until_ms:u64 = 0
 }
 
 fn start_jump(mut s:State) {
     s.prefix=""
     s.count=0
-    s.jump=NameJump {until_ms:s.now_ms+1800}
+    s.jump=NameJump {once:true,until_ms:s.now_ms+30000}
 }
 
 fn jump_match(p:Pane,i:u64,q:str) -> bool {
@@ -46,6 +47,14 @@ fn jump_to_name(mut s:State,move query:str,next:bool) {
 
 fn jump_char(mut s:State,ch:u32) {
     let letter=std.text.from_scalar(ch)
+    if s.jump.once {
+        jump_to_name(mut s,move letter,true)
+        // The very next key belongs to Vim again. Keep a failed jump only
+        // long enough to stop an immediate Enter opening the wrong item.
+        if s.jump.found {s.jump=NameJump {}}
+        else {s.jump.once=true}
+        return
+    }
     let previous=s.jump.query
     if previous.len()>=256 {return}
     let cycle=previous!="" && lower(previous)==lower(letter)

@@ -148,7 +148,7 @@ test "key prefix sorts like natural comparison with ties, padding and extreme di
     let p=Pane {files:source,path:"temp"}
     p.rescan(true)
     for i in 0..want.len() {assert p.row(i).name==want[i].name}
-    for by in [Column.Size,Column.Modified,Column.Kind,Column.Name] {
+    for by in [Column.Size,Column.Modified,Column.Kind,Column.Attributes,Column.Location,Column.Name] {
         for _pass in 0..2u64 {
             p.reorder(by,true)
             want.sort_unstable_by {a,b=>compare_entries(a,b,p.order)}

@@ -50,13 +50,20 @@ static void check_boundary(unsigned count) {
         size_t used=vena_dir_next(dir,&info,bytes,sizeof(bytes)-1);
         assert(!info.error);
         if (!used) break;
-        assert(used==16 && !info.bytes && !info.flags);
+        assert(used==16 && !info.bytes);
         bytes[used]=0;
         unsigned i=(unsigned)strtoul((char *)bytes+5,NULL,10);
         assert(i>=1 && i<=count && !seen[i]);
         char want[32];
         boundary_name(want,i);
         assert(!strcmp(want,(char *)bytes));
+        char path[160];
+        snprintf(path,sizeof(path),"%s\\%s",base,want);
+        DWORD attrs=GetFileAttributesA(path);
+        assert(attrs!=INVALID_FILE_ATTRIBUTES);
+        unsigned flags=(attrs&FILE_ATTRIBUTE_ARCHIVE?VF_ARCHIVE:0)
+            |(attrs&FILE_ATTRIBUTE_COMPRESSED?VF_COMPRESSED:0);
+        assert(info.flags==flags);
         seen[i]=1;
         total++;
     }
@@ -122,7 +129,11 @@ int main(void) {
         assert(GetFileAttributesExW(p,GetFileExInfoStandard,&a));
         free(p);
         unsigned flags=(a.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY?VF_DIR:0)
-            |((a.dwFileAttributes&FILE_ATTRIBUTE_HIDDEN)||bytes[0]=='.'?VF_HIDDEN:0);
+            |(a.dwFileAttributes&FILE_ATTRIBUTE_ARCHIVE?VF_ARCHIVE:0)
+            |(a.dwFileAttributes&FILE_ATTRIBUTE_SYSTEM?VF_SYSTEM:0)
+            |(a.dwFileAttributes&FILE_ATTRIBUTE_COMPRESSED?VF_COMPRESSED:0)
+            |(a.dwFileAttributes&FILE_ATTRIBUTE_READONLY?VF_READONLY:0)
+            |((a.dwFileAttributes&(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM))||bytes[0]=='.'?VF_HIDDEN:0);
         assert(info.flags==flags);
         assert(info.bytes==(((uint64_t)a.nFileSizeHigh<<32)|a.nFileSizeLow));
         assert(info.stamp==(((uint64_t)a.ftLastWriteTime.dwHighDateTime<<32)|a.ftLastWriteTime.dwLowDateTime));

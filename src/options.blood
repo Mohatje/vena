@@ -1,0 +1,101 @@
+namespace vena
+
+const OPTIONS_W:f32=276.0
+
+fn options_menu(mut s:State,target:MenuTarget) {
+    if target is .Columns && !(s.active().display is .Details) {set_display(mut s,.Details)}
+    open_menu(mut s,target,true)
+    let m=pane_layout(s,s.active())
+    let end=m.start+(m.pane+EDGE)*s.side().to_f32()+m.pane
+    s.pointer.menu_x=end-OPTIONS_W-6.0
+    s.pointer.menu_y=TOP+PATH_H
+    if target is .Appearance {
+        s.pointer.menu_x=s.width-OPTIONS_W-(if s.window.custom {CAPTION_BUTTON*3.0+2.0} else {4.0f32})
+        s.pointer.menu_y=TOP
+    }
+    if target is .Views {
+        let view=s.active().display
+        s.choice=if view is .Details {0u64} else if view is .Tiles {1u64} else if view is .List {2u64} else {3u64}
+    }
+}
+
+fn display_title(display:Display) -> str {
+    match display {.Details=>"Details",.Tiles=>"Tiles",.List=>"List",.Gallery=>"Gallery"}
+}
+
+fn view_choices(s:State) -> Vec<Choice> {
+    let d=s.active().display
+    [
+        Choice {label:"Details",keys:"Ctrl 1",act:.Details,icon:"list",checked:d is .Details},
+        Choice {label:"Tiles",keys:"Ctrl 2",act:.Tiles,icon:"grid",checked:d is .Tiles},
+        Choice {label:"Multi-column list",keys:"Ctrl 3",act:.List,icon:"columns",checked:d is .List},
+        Choice {label:"Large gallery",keys:"Ctrl 4",act:.Gallery,icon:"picture",checked:d is .Gallery},
+        Choice {label:"Details columns…",keys:"",act:.Columns,icon:"columns",divider:true},
+        Choice {label:"Compact rows",keys:"",act:.Compact,icon:"list",checked:s.compact},
+        Choice {label:"Use default view",keys:display_title(s.default_view),act:.UseDefault,icon:"refresh",divider:true},
+        Choice {label:"Make this the default",keys:display_title(d),act:.SetDefault,icon:"pin"},
+        Choice {label:"Appearance…",keys:"Ctrl ,",act:.Appearance,icon:"settings",divider:true}
+    ]
+}
+
+fn appearance_choices(s:State) -> Vec<Choice> {
+    [
+        Choice {label:"Zoom in",keys:"Ctrl +",act:.ZoomIn,icon:"add"},
+        Choice {label:"Zoom out",keys:"Ctrl −",act:.ZoomOut,icon:"minimize"},
+        Choice {label:"Reset zoom  ·  ${s.zoom}%",keys:"Ctrl 0",act:.ZoomReset,icon:"maximize"},
+        Choice {label:"Dark theme",keys:"",act:.DarkTheme,icon:"",checked:s.theme=="dark",divider:true},
+        Choice {label:"Light theme",keys:"",act:.LightTheme,icon:"",checked:s.theme=="light"},
+        Choice {label:"Follow system",keys:"",act:.SystemTheme,icon:"",checked:s.theme=="system"},
+        Choice {label:"Compact rows",keys:"",act:.Compact,icon:"",checked:s.compact,divider:true},
+        Choice {label:"Places sidebar",keys:"Ctrl B",act:.Sidebar,icon:"",checked:s.bar},
+        Choice {label:"Preview pane",keys:"F3",act:.Preview,icon:"",checked:s.peek && !s.split()},
+        Choice {label:"Vim keys",keys:"F8",act:.Typing,icon:"",checked:!s.type_select,divider:true}
+    ]
+}
+
+fn field_choices(s:State) -> Vec<Choice> {
+    let p=s.active()
+    let plan=detail_plan(s,p,pane_layout(s,p))
+    let v:Vec<Choice>=[]
+    v.push(Choice {label:"Row numbers",keys:if s.details.numbers && plan.gutter==0.0 {"Narrow"} else {""},act:.Numbers,checked:s.details.numbers,icon:""})
+    for i in 0..s.details.fields.len() {
+        let f=s.details.fields[i]
+        let suffix=if !f.enabled {""} else if plan.width[i]==0.0 {"Narrow"} else {"${plan.width[i].to_u64()} pt"}
+        v.push(Choice {label:f.name.clone(),keys:suffix,act:.Field(i),checked:f.enabled,icon:""})
+    }
+    v.push(Choice {label:"Reset columns",keys:"",act:.ResetColumns,icon:"refresh",divider:true})
+    v
+}
+
+fn adjust_field(mut s:State,dir:i32,swap:bool) {
+    if s.choice==0 || s.choice>s.details.fields.len() {return}
+    let i=s.choice-1
+    let field=s.details.fields[i]
+    if swap {
+        let next=std.num.clamp(i.to_i64()+dir.to_i64(),0i64,s.details.fields.len().to_i64()-1).to_u64()
+        move_field(mut s,i,next)
+        s.choice=next+1
+        return
+    }
+    let minimum=field_min(field.name)
+    let width=std.num.clamp(field.width.to_i64()+dir.to_i64()*8,minimum.to_i64(),600i64).to_u64()
+    let label=field.name.clone()
+    s.details.fields[i].enabled=true
+    s.details.fields[i].width=width
+    s.details.priority=move label
+    schedule_save(mut s)
+}
+
+fn option_hint(target:MenuTarget,short:bool) -> str {
+    if target is .Columns {
+        return if short {"← →   Width     Shift ← →   Order"} else {"Drag a header to reorder or its divider to resize     ·     ← →   Width     Shift ← →   Order"}
+    }
+    if target is .Views {return "Saved for this folder   ·   Ctrl 1 – 4   Switch views"}
+    if target is .Appearance {return "Changes are applied immediately   ·   Esc   Close"}
+    ""
+}
+
+fn keep_popup(s:State,action:Action) -> bool {
+    if s.popup.kind is .Columns | .Appearance {return true}
+    s.popup.kind is .Views && action is .Compact
+}

@@ -6,12 +6,14 @@ struct Ink {
     base: ui.Color, sheet: ui.Color, hair: ui.Color, rim: ui.Color
     hover: ui.Color, cursor: ui.Color, selected: ui.Color, tool: ui.Color
     text: ui.Color, normal: ui.Color, muted: ui.Color, quiet: ui.Color
+    hit: ui.Color, hit_text: ui.Color, hit_cursor: ui.Color
     accent: ui.Color, gold: ui.Color, green: ui.Color, violet: ui.Color, blue: ui.Color
 }
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c,1.0) }
 fn colors(dark: bool) -> Ink {
     if dark {
         Ink {
+            hit:rgb(0x332b22), hit_text:rgb(0xfad089), hit_cursor:rgb(0x574326),
             base:rgb(0x141415), sheet:rgb(0x18181a), hair:rgb(0x2a2a2d), rim:rgb(0x343438),
             hover:rgb(0x252527), cursor:rgb(0x323236), selected:rgb(0x4a2b2b), tool:rgb(0x242427),
             text:rgb(0xf8f7f5), normal:rgb(0xe5e4e3), muted:rgb(0xb7b6ba), quiet:rgb(0x98989f),
@@ -19,6 +21,7 @@ fn colors(dark: bool) -> Ink {
         }
     } else {
         Ink {
+            hit:rgb(0xfff3d9), hit_text:rgb(0x713e04), hit_cursor:rgb(0xfbd286),
             base:rgb(0xeeeeef), sheet:rgb(0xfefefe), hair:rgb(0xe9e9eb), rim:rgb(0xdcdcdf),
             hover:rgb(0xf1f1f3), cursor:rgb(0xe2e4e8), selected:rgb(0xffe6e1), tool:rgb(0xf4f4f6),
             text:rgb(0x18181b), normal:rgb(0x303036), muted:rgb(0x55555f), quiet:rgb(0x707079),
@@ -140,6 +143,17 @@ fn glyph(mut c: ui.canvas.Ctx, name: str, a: ui.Color, k:f32) {
         path_stroke(mut c,[4,6,20,6],a,k)
         path_stroke(mut c,[4,12,20,12],a,k)
         path_stroke(mut c,[4,18,20,18],a,k)
+    } else if name=="columns" {
+        path_stroke(mut c,[3,4,21,4,21,20,3,20,3,4],a,k)
+        path_stroke(mut c,[9,4,9,20],a,k)
+        path_stroke(mut c,[15,4,15,20],a,k)
+    } else if name=="settings" {
+        path_stroke(mut c,[3,7,6,7],a,k)
+        circle(mut c,9.0,7.0,2.7,a,k)
+        path_stroke(mut c,[12,7,21,7],a,k)
+        path_stroke(mut c,[3,17,12,17],a,k)
+        circle(mut c,15.0,17.0,2.7,a,k)
+        path_stroke(mut c,[18,17,21,17],a,k)
     } else if name=="grid" {
         path_stroke(mut c,[4,4,10,4,10,10,4,10,4,4],a,k)
         path_stroke(mut c,[14,4,20,4,20,10,14,10,14,4],a,k)
@@ -162,6 +176,11 @@ fn glyph(mut c: ui.canvas.Ctx, name: str, a: ui.Color, k:f32) {
     } else if name=="pin" {
         path_stroke(mut c,[6,3,18,3,16,6,16,10,20,14,4,14,8,10,8,6,6,3],a,k)
         path_stroke(mut c,[12,14,12,21],a,k)
+    } else if name=="find" {
+        path_stroke(mut c,[10,3,4,21],a,k,2.0)
+        path_stroke(mut c,[14,7,21,7],a,k)
+        path_stroke(mut c,[12,12,19,12],a,k)
+        path_stroke(mut c,[10,17,15,17],a,k)
     } else if name=="filter" {
         path_stroke(mut c,[3,6,21,6],a,k)
         path_stroke(mut c,[6,12,18,12],a,k)

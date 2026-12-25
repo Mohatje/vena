@@ -186,6 +186,10 @@ uint64_t vena_dir_next(uint64_t ref, VenaFileInfo *meta, uint8_t *out, size_t ca
         meta->flags=((a&FILE_ATTRIBUTE_DIRECTORY)?VF_DIR:0)
             |((a&(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM))||name[0]==L'.'?VF_HIDDEN:0)
             |((a&FILE_ATTRIBUTE_REPARSE_POINT)?VF_LINK:0)
+            |((a&FILE_ATTRIBUTE_READONLY)?VF_READONLY:0)
+            |((a&FILE_ATTRIBUTE_SYSTEM)?VF_SYSTEM:0)
+            |((a&FILE_ATTRIBUTE_ARCHIVE)?VF_ARCHIVE:0)
+            |((a&FILE_ATTRIBUTE_COMPRESSED)?VF_COMPRESSED:0)
             |((a&(FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|FILE_ATTRIBUTE_RECALL_ON_OPEN))?VF_OFFLINE:0);
         return used;
     }

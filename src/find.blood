@@ -1,0 +1,151 @@
+namespace vena
+
+// Slash searches the current pane, in the order already on screen. Only
+// matching row numbers are stored. No metadata reads, new listing or sort.
+struct NameFind {
+    query:str = ""
+    needle:str = ""
+    hits:Vec<u64> = []
+}
+struct FindOrigin {
+    query:str = ""
+    name:str = ""
+    row:u64 = 0
+    top:u64 = 0
+    anchor:u64 = 0
+    revision:u64 = 0
+    chosen:bool = false
+}
+
+fn name_contains(e:Entry,query:str,recursive:bool) -> bool {
+    if recursive {
+        let last=std.text.rfind(e.key,sep()) ?? e.key.len()
+        if last<e.key.len() {return e.key[last+1..e.key.len()].contains(query)}
+    }
+    e.key.contains(query)
+}
+
+fn Pane.refind(mut p:Pane,move query:str,reset:bool=false) {
+    if query=="" {p.find=NameFind {};return}
+    let needle=lower(query)
+    if !reset && p.find.needle!="" && needle.contains(p.find.needle) {
+        let n=0u64
+        for i in 0..p.find.hits.len() {
+            let at=p.find.hits[i]
+            if !name_contains(p.row(at),needle,p.search!="") {continue}
+            p.find.hits[n]=at
+            n+=1
+        }
+        p.find.hits.truncate(n)
+    } else {
+        p.find.hits.clear()
+        for i in 0..p.rows.len() {
+            if name_contains(p.row(i),needle,p.search!="") {p.find.hits.push(i)}
+        }
+    }
+    p.find.query=move query
+    p.find.needle=move needle
+}
+
+fn Pane.reindex_find(mut p:Pane) {
+    if p.find.query=="" {return}
+    let q=p.find.query.clone()
+    p.refind(move q,true)
+}
+
+fn NameFind.bound(f:NameFind,row:u64) -> u64 {
+    let a=0u64
+    let b=f.hits.len()
+    while a<b {
+        let mid=a+(b-a)/2
+        if f.hits[mid]<row {a=mid+1} else {b=mid}
+    }
+    a
+}
+
+fn Pane.highlighted(p:Pane,row:u64) -> bool {
+    if p.find.hits.is_empty() {return false}
+    let i=p.find.bound(row)
+    i<p.find.hits.len() && p.find.hits[i]==row
+}
+
+fn find_count(p:Pane) -> str {
+    let count=p.find.hits.len()
+    if count==0 {return if p.find.query=="" {""} else {"No matches"}}
+    let i=p.find.bound(p.cursor)
+    if i<count && p.find.hits[i]==p.cursor {"${count_label(i+1)} / ${count_label(count)}"}
+    else {"${count_label(count)} matches"}
+}
+
+fn find_next(mut s:State,back:bool,repeat:u64=1) {
+    let count=s.active().find.hits.len()
+    if count==0 {
+        if s.active().find.query=="" && s.mode is .Browse {s.say("Use / to find a name")}
+        return
+    }
+    let skip=(std.num.max(1u64,repeat)-1)%count
+    let cursor=s.active().cursor
+    let i=if back {(s.active().find.bound(cursor)+count-1-skip)%count}
+        else {(s.active().find.bound(cursor+1)+skip)%count}
+    let row=s.active().find.hits[i]
+    move_cursor(mut s,row.to_i64()-cursor.to_i64(),.Keep)
+    s.notice=""
+}
+
+fn start_find(mut s:State) {
+    if s.active().leaving() {s.say("Reading the destination");return}
+    let p=s.active()
+    let origin=FindOrigin {query:p.find.query.clone(),name:p.name(),row:p.cursor,top:p.top,anchor:p.anchor,
+        revision:p.revision,chosen:p.chosen}
+    let t=s.tab
+    let i=s.side()
+    s.find_start=move origin
+    s.tabs[t].panes[i].find=NameFind {}
+    s.notice=""
+    set_mode(mut s,.Find)
+}
+
+fn Pane.find_origin(p:Pane,origin:FindOrigin) -> u64 {
+    if p.revision!=origin.revision && origin.name!="" {
+        for i in 0..p.rows.len() {if p.row(i).name==origin.name {return i}}
+    }
+    if p.rows.is_empty() {0} else {std.num.min(origin.row,p.rows.len()-1)}
+}
+
+fn edit_find(mut s:State) {
+    let t=s.tab
+    let side=s.side()
+    let q=s.edit.value.clone()
+    s.tabs[t].panes[side].refind(move q)
+    let start=s.active().find_origin(s.find_start)
+    let n=s.active().find.hits.len()
+    let row=if n==0 {start} else {
+        let i=s.active().find.bound(start+1)
+        s.active().find.hits[i%n]
+    }
+    let cursor=s.active().cursor
+    s.tabs[t].panes[side].top=s.find_start.top
+    move_cursor(mut s,row.to_i64()-cursor.to_i64(),.Keep)
+}
+
+fn cancel_find(mut s:State) {
+    let t=s.tab
+    let side=s.side()
+    let origin=std.mem.replace(mut s.find_start,FindOrigin {})
+    let row=s.active().find_origin(origin)
+    let anchor=if s.active().revision==origin.revision {origin.anchor} else {row}
+    s.tabs[t].panes[side].refind(origin.query.clone())
+    s.tabs[t].panes[side].cursor=row
+    s.tabs[t].panes[side].anchor=anchor
+    s.tabs[t].panes[side].chosen=origin.chosen
+    s.tabs[t].panes[side].top=origin.top
+    scroll_pane(mut s,side,0)
+}
+
+fn commit_find(mut s:State) {
+    if s.edit.value=="" {
+        cancel_find(mut s)
+        if s.active().find.query!="" {find_next(mut s,false)}
+    } else if s.active().find.hits.is_empty() {return}
+    set_mode(mut s,.Browse)
+}

@@ -31,6 +31,7 @@ struct Pane {
     revealed: str = ""
     filter: str = ""
     search: str = ""
+    find: NameFind = NameFind {}
     order: Sort = Sort {}
     display: Display = .Details
     // "order" may be requested while a worker computes a new index.
@@ -66,7 +67,7 @@ struct Tab {
 struct Place { name: str, path: str, icon: str = "folder", pinned: bool = false }
 
 @derive(Copy, Eq)
-enum Mode { Browse, Path, Filter, Search, Palette, Rename, NewDir, NewFile, Trash, Menu }
+enum Mode { Browse, Path, Find, Filter, Search, Palette, Rename, NewDir, NewFile, Trash, Menu }
 
 struct State {
     tabs: Vec<Tab> = [Tab {}]
@@ -86,7 +87,9 @@ struct State {
     save_at:u64 = 0
     default_view:Display = .Details
     views:Vec<FolderView> = []
-    type_select:bool = true
+    details:DetailPrefs = DetailPrefs {}
+    type_select:bool = false
+    find_start:FindOrigin = FindOrigin {}
     zoom:u64 = 100
     window:WindowBar = WindowBar {}
     jump:NameJump = NameJump {}
@@ -249,7 +252,8 @@ priv fn Pane.rebuild(mut p:Pane,hidden:bool,focus:str,keep_marks:bool) {
     }
     p.anchor = p.cursor
     p.top = std.num.min(p.cursor, p.top)
-    p.revision += 1
+    p.revision+=1
+    p.reindex_find()
 }
 
 // A narrower substring can only remove current matches. Preserve their
@@ -277,6 +281,7 @@ fn Pane.refilter(mut p:Pane,move value:str,hidden:bool,focus:str) {
     p.rows.truncate(n)
     p.anchor=p.cursor
     p.revision+=1
+    p.reindex_find()
 }
 
 fn Pane.sort_by(mut p:Pane, col:Column) {
@@ -302,6 +307,7 @@ fn Pane.reorder(mut p: Pane, col: Column, hidden: bool) {
         p.range_end=0
         p.chosen=false
         p.revision+=1
+        p.reindex_find()
         return
     }
     let index=order_index(p.files,col)
@@ -330,6 +336,7 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
         return true
     }
     if !(req.how is .Reload) {
+        p.find=NameFind {}
         p.refresh=false
         let prev = p.spot()
         match req.how {
