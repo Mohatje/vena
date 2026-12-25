@@ -34,6 +34,9 @@ struct Pointer {
     start_y:f32 = 0.0
     row:u64 = 0
     side:u64 = 0
+    tab:u64 = 0
+    revision:u64 = 0
+    snapshot:u64 = 0
     armed:bool = false
     thumb:bool = false
     offset:f32 = 0.0
@@ -78,6 +81,16 @@ fn handle_pointer(mut s:State,kind:u32) -> bool {
         }
         return true
     }
+    // Never reinterpret a press against a newly sorted list, a new tab
+    // or the pane that took a closed pane's slot.
+    if s.pointer.armed || s.pointer.thumb {
+        if s.pointer.side!=s.side() || s.pointer.tab!=s.tab || s.active().leaving() ||
+            s.pointer.revision!=s.active().revision || s.pointer.snapshot!=s.active().snapshot {
+            s.pointer.armed=false
+            s.pointer.thumb=false
+            if kind!=ui.engine.EV_DOWN {return true}
+        }
+    }
     if marquee_event(mut s,kind) {return true}
     if divider_event(mut s,kind) {return true}
     if header_event(mut s,kind) {return true}
@@ -117,9 +130,15 @@ fn handle_pointer(mut s:State,kind:u32) -> bool {
     let side=pane_side(s,x,y)
     let m=pane_layout(s,s.tabs[t].panes[side],side)
     s.pointer.armed=false
-    if x>=m.start && x<m.start+m.pane && y>=m.top && y<m.top+m.body {s.focus_side(side)}
+    // Address buttons focus their pane on activation. Pressing the X
+    // should never steal focus from a different branch of the layout.
     if !in_body(m,x,y) {return false}
+    s.focus_side(side)
+    if s.active().leaving() {return true}
     s.pointer.side=side
+    s.pointer.tab=t
+    s.pointer.revision=s.active().revision
+    s.pointer.snapshot=s.active().snapshot
     let right=m.start+m.pane
     if x>=right-8.0 {
         let p=s.tabs[t].panes[side]

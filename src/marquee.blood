@@ -206,9 +206,11 @@ fn update_marquee(mut s:State) {
 
 fn marquee_tick(mut s:State) -> bool {
     let b=s.pointer.band
-    if !b.armed {return false}
+    // Until the threshold is crossed, the UI still holds a pressed row.
+    // Let marquee_event cancel that press if the directory changed.
+    if !b.active {return false}
     if !current_band(s,b) {end_marquee(mut s,false);return true}
-    if !b.active || b.wake==0 || s.now_ms<b.wake {return false}
+    if b.wake==0 || s.now_ms<b.wake {return false}
     let steps=auto_scroll(s.pointer_y,pane_layout(s,s.active()),s.active())
     s.pointer.band.wake=0
     if steps==0 {return false}
@@ -220,7 +222,7 @@ fn marquee_tick(mut s:State) -> bool {
 fn marquee_event(mut s:State,kind:u32) -> bool {
     let b=s.pointer.band
     if !b.armed {return false}
-    if !current_band(s,b) {end_marquee(mut s,false);return b.active}
+    if !current_band(s,b) {end_marquee(mut s,false);return kind!=ui.engine.EV_DOWN}
     if kind==ui.engine.EV_DOWN {end_marquee(mut s,true);return false}
     if !b.active {
         let dx=s.pointer_x-s.pointer.start_x

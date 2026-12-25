@@ -37,7 +37,7 @@ try {
         if ($Case -eq 'launch') {
             $Probe = Start-Process -FilePath $Exe -ArgumentList '--parent' -WindowStyle Hidden -Wait -PassThru
             if ($Probe.ExitCode -ne 0) { throw "Shell probe exited with $($Probe.ExitCode)" }
-            Write-Output 'Shell launch with Unicode and spaces passed.'
+            Write-Output 'Shell and Win+E launches with Unicode and spaces passed.'
         }
         elseif ($Case -eq 'shell') { Invoke-VenaBuildStep $Exe @() }
         else {

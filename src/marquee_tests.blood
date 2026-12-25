@@ -132,3 +132,48 @@ test "marquee releases never leak clicks, file drags or queued operations" {
         assert !s.transfer.queued && s.active().pending.id==0
     }
 }
+
+test "a pending mouse drag never follows a replacement row or closed pane" {
+    let s=State {now_ms:1000,width:1500.0}
+    s.tabs[0].panes[0]=scaled_pane(120,1)
+    s.split_pane(false)
+    s.tabs[0].panes[1]=scaled_pane(120,1)
+    s.fit_views()
+    let m=pane_layout(s,s.active())
+    let x=m.start+62.0
+    let y=listing_top(m)+9.0
+    assert !drag_event(mut s,ui.engine.EV_DOWN,x,y) && s.pointer.armed
+    do_sort(mut s,.Name)
+    let _=drag_event(mut s,ui.engine.EV_MOVE,x+30.0,y)
+    assert !s.pointer.armed && s.pointer.internal.paths.is_empty() && s.transfer.drag.is_empty()
+    assert drag_event(mut s,ui.engine.EV_DOWN,m.start+m.pane-2.0,y) && s.pointer.thumb
+    s.close_pane(1)
+    let _=drag_event(mut s,ui.engine.EV_MOVE,x,y+34.0)
+    assert !s.pointer.thumb && s.active().top==0
+}
+
+test "a replacement row under a held click is not activated on mouse-up" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.tabs[0].panes[0]=scaled_pane(20,0)
+        let sh=ui.Window.open(s.width,s.height,"Changed press",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for x in [220i32,515i32] {
+            paint(mut s,mut sh,mut scene)
+            send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,x*16,134*16)
+            assert s.pointer.armed || s.pointer.band.armed
+            do_sort(mut s,.Name)
+            let keep=s.active().name().clone()
+            let _=marquee_tick(mut s)
+            paint(mut s,mut sh,mut scene)
+            send_input(mut s,sh,mut scene,ui.engine.EV_UP,x*16,134*16)
+            assert !s.pointer.armed && !s.pointer.band.armed && s.active().name()==keep
+            assert s.last_click==0 && s.active().pending.id==0
+        }
+        click(mut s,sh,mut scene,220,134)
+        assert s.active().cursor==2
+    }
+}

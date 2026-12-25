@@ -122,6 +122,9 @@ fn watch_visible(mut s:State) -> bool needs {Native} {
     s.on_focus=false
     if !(s.mode is .Browse) || s.transfer.active {return restored}
     for side in 0..s.pane_count() {
+        // Keep changes queued while the user is drawing a selection
+        // or holding an item. Other panes can still refresh.
+        if side==s.side() && (s.pointer.band.armed || s.pointer.armed || s.pointer.thumb) {continue}
         let p=s.tabs[t].panes[side]
         if (p.refresh || s.watches[side].dirty) && p.pending.id==0 && p.path!="" {
             let dest=p.spot()

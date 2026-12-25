@@ -202,3 +202,36 @@ test "split routing uses the presented nested pane and preserves independent mar
         assert s.tabs[0].panes[0].marked.len()==1
     }
 }
+
+test "split follows a pending destination without waiting for the first directory reply" {
+    let s=State {}
+    add_sample(mut s,"old",false)
+    s.visit("destination")
+    let first=s.active().pending.id
+    s.split_pane(false)
+    let second=s.active().pending.id
+    assert first!=second && s.active().pending.to.path=="destination"
+    assert accept(mut s,Reply {id:second,listing:sample()})
+    assert accept(mut s,Reply {id:first,listing:sample()})
+    assert s.tabs[0].panes[0].path=="destination" && s.active().path=="destination"
+}
+
+test "mouse closing an inactive split preserves keyboard focus in another branch" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000,width:1300.0,height:800.0}
+        add_sample(mut s,"left",false)
+        add_sample(mut s,"upper",false)
+        add_sample(mut s,"lower",true)
+        s.focus_side(0)
+        let sh=ui.Window.open(s.width,s.height,"Split close",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        let r=pane_plan(s).boxes[2]
+        click(mut s,sh,mut scene,(r.x+r.w-16.0).to_i32(),(r.y+PATH_H/2.0).to_i32())
+        assert s.pane_count()==2 && s.tabs[0].panes[1].path=="upper"
+        assert s.active().path=="left" && s.side()==0
+    }
+}

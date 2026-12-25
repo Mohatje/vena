@@ -1,11 +1,12 @@
 // ShellExecuteEx must be able to launch a path with spaces and non-ASCII
 // characters. Run only a second instance of this private, windowless probe.
-#include "../native/win.h"
+#include "../native/shortcut_win.c"
 
 uint32_t vena_launch(const uint8_t *,size_t);
 
 int main(int argc,char **argv) {
     wchar_t signal[128];
+    if (argc==2 && !strcmp(argv[1],"--win-e-listen")) return 21; // Never bind a shortcut in this probe.
     if (argc==1) {
         DWORD n=GetEnvironmentVariableW(L"VENA_LAUNCH_PROBE",signal,128);
         if (!n || n>=128) return 1;
@@ -28,6 +29,20 @@ int main(int argc,char **argv) {
     DWORD code=vena_launch(name,count);
     DWORD result=code?WAIT_FAILED:WaitForSingleObject(event,15000);
     OleUninitialize();
+    if (result!=WAIT_OBJECT_0 || !ResetEvent(event)) return 8;
+    // The listener must open the home folder with no arguments, even
+    // when the user profile or portable directory contains spaces.
+    Shortcut self={0};
+    if (shortcut_target(&self)) return 9;
+    for (int listener=0; listener<=1; ++listener) {
+        HANDLE child=NULL;
+        if (spawn(&self,listener,&child)) return 10;
+        DWORD status=0;
+        BOOL ok=WaitForSingleObject(child,10000)==WAIT_OBJECT_0 && GetExitCodeProcess(child,&status);
+        CloseHandle(child);
+        if (!ok || status!=(listener?21u:0u)) return 11+listener;
+    }
+    result=WaitForSingleObject(event,0);
     CloseHandle(event);
-    return result==WAIT_OBJECT_0?0:8;
+    return result==WAIT_OBJECT_0?0:13;
 }

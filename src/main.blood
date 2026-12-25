@@ -133,16 +133,21 @@ fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent)
     if e.kind==ui.engine.EV_DOWN {
         s.pointer.name_width=measure_press(s,sh,e.a.to_f32()/16.0,e.b.to_f32()/16.0)
     }
+    let pressed=s.pointer.armed
     let holding=s.pointer.band.armed
     let selecting=s.pointer.band.active
     let releasing=e.kind==ui.engine.EV_UP && !s.pointer.internal.paths.is_empty()
-    if consume(mut s,e) {
-        // The press may already be routed to a row. Disarm it as soon
-        // as a selection drag wins, including Escape before mouse-up.
-        if releasing || (holding && !selecting && (s.pointer.band.active || !s.pointer.band.armed)) {
-            let up=ui.engine.HostEvent {kind:ui.engine.EV_UP,mods:0,a:-16,b:-16,t_ns:e.t_ns}
-            let _=sh.route_event(up,mut scene,mut s)
-        }
+    let handled=consume(mut s,e)
+    // An interrupted or promoted drag must release Blood's pressed row
+    // without clicking a replacement item on the next real mouse-up.
+    let interrupted=handled || e.kind!=ui.engine.EV_UP
+    let row_ended=pressed && !s.pointer.armed
+    let box_ended=holding && !selecting && (s.pointer.band.active || !s.pointer.band.armed)
+    if releasing || (interrupted && (row_ended || box_ended)) {
+        let up=ui.engine.HostEvent {kind:ui.engine.EV_UP,mods:0,a:-16,b:-16,t_ns:e.t_ns}
+        let _=sh.route_event(up,mut scene,mut s)
+    }
+    if handled {
         scene.invalidate()
         return
     }

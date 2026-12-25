@@ -306,6 +306,14 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         return true
     }
     if e.kind==ui.engine.EV_DOWN || e.kind==ui.engine.EV_BLUR || (e.kind>=202 && e.kind<=210) {s.jump=NameJump {}}
+    if s.pointer.armed || s.pointer.thumb {
+        if e.kind==ui.engine.EV_DOWN || e.kind==ui.engine.EV_RESIZE || e.kind==ui.engine.EV_KEY ||
+            e.kind==ui.engine.EV_TEXT || e.kind==ui.engine.EV_SCROLL || (e.kind>=202 && e.kind<=210) {
+            s.pointer.armed=false
+            s.pointer.thumb=false
+            if e.kind==ui.engine.EV_KEY && e.a==ui.engine.HOST_KEY_ESCAPE {return true}
+        }
+    }
     if s.pointer.band.armed {
         if e.kind==ui.engine.EV_KEY || e.kind==ui.engine.EV_TEXT {
             if e.kind==ui.engine.EV_KEY && e.a==ui.engine.HOST_KEY_ESCAPE {end_marquee(mut s,true)}
@@ -347,6 +355,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.refresh_theme=true
     }
     if e.kind==ui.engine.EV_RESIZE {
+        cancel_header(mut s)
         cancel_divider(mut s)
         let old_w=s.width
         let old_h=s.height

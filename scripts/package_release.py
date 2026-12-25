@@ -148,7 +148,7 @@ def compile_msi(temp, exe, msi, *, prior_id=None):
     run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
 
 
-def shortcut_lifecycle(installed):
+def shortcut_lifecycle(installed, temp):
     """Only on a clean GitHub VM, never on a developer's user account."""
     import ctypes
     import winreg
@@ -182,7 +182,13 @@ def shortcut_lifecycle(installed):
         status(3)
         run(installed,"--resume-win-e",timeout=15)
         status(0)
-        run(installed,"--disable-win-e",timeout=10)
+        probe = temp/"shortcut-desktop.exe"
+        run("clang.exe","-std=c23","-Wall","-Wextra","-Werror","-DUNICODE","-D_UNICODE",
+            ROOT/"tests/shortcut_desktop_win.c","-luser32","-o",probe)
+        try:
+            run(probe, installed, timeout=50)
+        finally:
+            run(installed,"--disable-win-e",timeout=10)
         status(1)
         if registered() is not None:
             raise RuntimeError("Disabling Win+E left a sign-in entry")
@@ -227,9 +233,12 @@ def exercise_msi(temp, exe, msi):
     try:
         if state(code)!=5 or not marker.is_file() or not link.is_file():
             raise RuntimeError("The previous-version fixture did not install")
+        shortcut_entry, check_upgrade = shortcut_lifecycle(installed, temp)
+        # A first launch can write the window dimensions on a small VM.
+        if settings.exists():
+            settings.replace(temp/"first-launch.json")
         with settings.open("xb") as user_data:
             user_data.write(sentinel)
-        shortcut_entry, check_upgrade = shortcut_lifecycle(installed)
         run("msiexec.exe", "/i", msi, "/qn", "/norestart")
         try:
             if state(code)!=-1 or marker.exists() or settings.read_bytes()!=sentinel:

@@ -74,11 +74,8 @@ fn State.split_pane(mut s:State,down:bool) {
     if s.pane_count()>=PANE_LIMIT {s.say("Eight panes per tab   ·   Open another tab with Ctrl T");return}
     let t=s.tab
     s.pointer.divider=Divider {}
-    let dest=s.active().spot()
-    if dest.path=="" {
-        if s.active().pending.id==0 {return}
-        dest=s.active().pending.to.clone()
-    }
+    let dest=if s.active().leaving() {s.active().pending.to.clone()} else {s.active().spot()}
+    if dest.path=="" {return}
     if s.can_duplicate() {
         let id=s.next_id()
         let other=s.active().duplicate(id,s.hidden,.Pane)
