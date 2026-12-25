@@ -78,9 +78,10 @@ struct Listing {
     files: Vec<Entry> = []
     index: Vec<u64> = []
     error: str = ""
+    scan_limited: bool = false
 }
 
-fn read_folder(path: str, order: Sort, limit: u64 = 0) -> Listing needs { Native } {
+fn read_folder(path: str, order: Sort, limit: u64 = 0, include_hidden: bool = true) -> Listing needs { Native } {
     let result = Listing {}
     let m = Meta {}
     let dir = Native.dir_open(path, mut m)
@@ -90,9 +91,17 @@ fn read_folder(path: str, order: Sort, limit: u64 = 0) -> Listing needs { Native
     }
     defer Native.dir_close(dir)
     let bufname = std.buf.filled<u8>(4096, 0)
+    let skipped=0u64
     loop {
         let n = Native.dir_next(dir, mut m, mut std.buf.slice_u8_mut(mut bufname, 0, 4096))
         if n == 0 { break }
+        // A preview counts visible children. Bound the effort even when
+        // every entry in a very large directory is hidden.
+        if !include_hidden && (m.flags & 2)!=0 {
+            skipped+=1
+            if limit!=0 && skipped>=4096 {result.scan_limited=true;break}
+            continue
+        }
         let name = std.text.from_utf8_slice(std.buf.slice_u8(bufname, 0, n)) ?? ""
         if name == "" { result.error = "A name is not valid UTF-8"; break }
         let key = lower(name)

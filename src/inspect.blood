@@ -67,13 +67,13 @@ fn read_preview(job:Look) -> Looked needs {Native} {
     if job.file.offline() { result.body.note="Stored online";return result }
     if job.file.link() { result.body.note="Link · open to follow";return result }
     if job.file.folder() {
-        let items=read_folder(job.path,Sort {},CHILD_LIMIT)
+        let items=read_folder(job.path,Sort {},CHILD_LIMIT+1,job.hidden)
         if items.error!="" { result.body.note=move items.error;return result }
-        for child in items.files {
-            if job.hidden || !child.hidden() { result.body.children.push(child.clone()) }
-        }
+        let partial=items.scan_limited || items.files.len()>CHILD_LIMIT
+        if items.files.len()>CHILD_LIMIT {items.files.truncate(CHILD_LIMIT)}
+        result.body.children=move items.files
         let n=result.body.children.len()
-        if items.files.len()==CHILD_LIMIT { result.body.note="Partial listing" }
+        if partial { result.body.note="Partial listing" }
         else if n==0 { result.body.note="No visible items" }
         else { result.body.note=if n==1 {"1 item"} else {"$n items"} }
         return result

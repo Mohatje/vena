@@ -267,6 +267,11 @@ fn modal_key(mut s:State,e:ui.engine.HostEvent) -> bool {
                 return true
             }
             if e.a==ui.engine.HOST_KEY_SPACE {submit_mode(mut s);return true}
+            if e.a==ui.engine.HOST_KEY_TAB && (s.popup.kind is .SwitchTo | .CopyTo | .MoveTo) {
+                let count=context_choices(s).len()
+                if count>0 {s.choice=(s.choice+(if mods.shift {count-1} else {1u64}))%count}
+                return true
+            }
             if mods.cmd && (e.a==44 || (e.a>=49 && e.a<=52)) {
                 let close=s.popup.kind is .Appearance && e.a==44
                 cancel_mode(mut s)

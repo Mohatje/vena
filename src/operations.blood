@@ -88,13 +88,15 @@ fn reload_visible(mut s:State,focus:str="") {
                 continue
             }
             let spot=p.spot()
-            if focus!="" && p.path==parent(focus) && p.search=="" && s.tab==t && s.side()==side {
+            let result_focus=focus!="" && p.path==parent(focus) && p.search=="" && s.tab==t && s.side()==side
+            if result_focus {
                 spot.focus=leaf(focus)
                 spot.revealed=spot.focus.clone()
                 if !lower(spot.focus).contains(lower(spot.filter)) {spot.filter=""}
             }
             let id=s.next_id()
             s.tabs[t].panes[side].begin(id,move spot,.Reload)
+            s.tabs[t].panes[side].pending.result_focus=result_focus
         }
     }
 }

@@ -10,6 +10,8 @@ struct Popup {
     tab:u64 = 0
     side:u64 = 0
     selection:Vec<str> = []
+    destinations:Vec<str> = []
+    source:PromptSource = PromptSource {}
 }
 
 priv fn request_context(mut s:State,kind:MenuTarget,keyboard:bool,extended:bool=false,move location:str="") {

@@ -107,7 +107,7 @@ Click the split icon for pane actions or the number beside a path to switch by f
 | Ctrl+Z or u | Attempt to undo the most recent file operation |
 | Esc during a transfer | Request cancellation. Review completed items in the status bar. |
 
-Marks take precedence over the cursor for batch actions. Changing a filter clears marks to keep hidden targets out of bulk operations. Selection size counts marked files and excludes directory contents.
+Marks take precedence over the cursor for batch actions. Typing a new filter clears marks to keep hidden targets out of bulk operations. Esc in the filter field restores the previous visible selection. Clicking the × on a saved filter keeps the current marks. Toggling hidden items only drops marks that are no longer visible. Selection size counts marked files and excludes directory contents.
 
 ## Mouse
 

@@ -4,7 +4,7 @@
 
 A compact graphical file explorer built in [Blood](https://github.com/anomalyco/blood) with Anomaly’s native `ui` and `image` packages. Press **; g** to jump to a name beginning with G, or **/report** and **Enter** to highlight names and move through them with **n** and **N**. The first screen fits 32 rows at 1200 × 750.
 
-Vena 0.3.0 is a daily-use trial. It leaves file associations alone and has no updater, account, telemetry, plug-in manager or background index. Closing the window ends the file manager after active operations finish. The optional [Win+E tray control](#wine-on-windows) stays available until you turn it off.
+Vena 0.3.1 is a daily-use trial. It leaves file associations alone and has no updater, account, telemetry, plug-in manager or background index. Closing the window ends the file manager after active operations finish. The optional [Win+E tray control](#wine-on-windows) stays available until you turn it off.
 
 ![Vena showing a dense file list, marked files and a code preview](https://github.com/Mohatje/vena/blob/main/assets/vena.png?raw=true)
 
@@ -71,6 +71,7 @@ Vena usually loads the screen and one extra row on either side. In a watched fol
 Use disposable copies for your first transfers and keep backups. **Delete** opens a confirmation. Vena requests the system trash and reports failures. There is no permanent delete command. Commands in an operating system’s own context menu or another app run outside Vena’s undo history.
 
 - Copy and move preserve an existing destination by using a numbered sibling. Rename and restore refuse collisions. Folder copies do not merge. A failed batch may have completed some items or left a partially copied directory.
+- A pending pane transfer keeps its original source paths and destination choices. If a refresh changes the selection or the destination before confirmation, Vena asks you to choose again. A late refresh preserves your current filter, focus and scroll position.
 - For local rename, trash and pane transfers, Vena checks the listed file type, modification time and file size again before acting. A mismatch skips the item. Review the refreshed selection and retry. This check cannot distinguish replacements with identical metadata or prevent a simultaneous change during an OS call.
 - **Esc** in the list requests cancellation. A blocked operating system call may take time to return. **Ctrl+Z** attempts a guarded undo of the most recent batch in this session. Undoing a copy or creation sends the unchanged result to the trash. Undoing a move or rename checks file identity. Replaced or changed copies are left alone.
 - Cross-volume moves copy first, recheck both trees, then request trash for the source. If that is unavailable, the source stays and the status bar reports it. Vena checks identities, sizes and modification times. It does not hash every byte or guarantee preservation of ACLs, hard links and every platform-specific attribute. Use a dedicated migration tool for archival transfers.

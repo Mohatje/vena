@@ -1,0 +1,282 @@
+namespace vena
+
+priv fn inbox() -> Listing {
+    Listing {files:[
+        Entry {name:"A.pdf",key:"a.pdf",bytes:1},
+        Entry {name:"B.pdf",key:"b.pdf",bytes:2},
+        Entry {name:"C.pdf",key:"c.pdf",bytes:3},
+        Entry {name:"D.txt",key:"d.txt",bytes:4},
+        Entry {name:".env",key:".env",bytes:5,flags:2}
+    ]}
+}
+
+priv fn inbox_state() -> State {
+    let s=State {now_ms:1000,peek:false}
+    s.window.custom=true
+    s.visit("Inbox")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
+    s
+}
+
+test "F5 arriving late keeps the typed filter and Enter target" {
+    provide { Native, ui.WindowHost } {
+        let s=inbox_state()
+        let sh=ui.Window.open(s.width,s.height,"offscreen",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F5)
+        let id=s.active().pending.id
+        assert id!=0
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"f")
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"txt")
+        paint(mut s,mut sh,mut scene)
+        assert s.mode is .Filter && s.edit.value=="txt" && s.active().name()=="D.txt"
+
+        assert accept(mut s,Reply {id,listing:inbox()})
+        scene.invalidate()
+        paint(mut s,mut sh,mut scene)
+        assert s.edit.value=="txt" && s.active().name()=="D.txt" && s.active().filter=="txt"
+
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert leaf(s.open_target)=="D.txt"
+    }
+}
+
+test "clicking a move destination after a late refresh cannot move a replacement row" {
+    provide { Native, ui.WindowHost } {
+        let s=inbox_state()
+        let sh=ui.Window.open(s.width,s.height,"offscreen",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for path in ["Done","Archive"] {
+            act(mut s,.SplitRight)
+            s.visit(path.clone())
+            assert accept(mut s,Reply {id:s.active().pending.id,listing:Listing {}})
+        }
+        s.focus_side(0)
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_SPACE)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F5)
+        let id=s.active().pending.id
+        assert id!=0
+        s.tabs[0].panes[0].pending.sent=true
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F6,2)
+        paint(mut s,mut sh,mut scene)
+        assert s.mode is .Menu && s.popup.kind is .MoveTo
+        assert s.active().selection().len()==1 && leaf(s.active().selection()[0])=="A.pdf"
+
+        let x=s.pointer.menu_x.to_i32()+90
+        let y=s.pointer.menu_y.to_i32()+15
+        assert accept(mut s,Reply {id,listing:Listing {files:[
+            Entry {name:"B.pdf",key:"b.pdf",bytes:2},
+            Entry {name:"C.pdf",key:"c.pdf",bytes:3},
+            Entry {name:"D.txt",key:"d.txt",bytes:4}
+        ]}})
+        scene.invalidate()
+        paint(mut s,mut sh,mut scene)
+        assert s.mode is .Menu && s.popup.kind is .MoveTo
+
+        click(mut s,sh,mut scene,x,y)
+        assert !s.transfer.queued && s.transfer.pending.paths.is_empty() && s.problem
+    }
+}
+
+test "a pending pane picker refuses changed sources and destinations with the keyboard" {
+    for moving in [true,false] {
+        for source in [true,false] {
+            let s=inbox_state()
+            for path in ["Done","Archive"] {
+                act(mut s,.SplitRight)
+                s.visit(path.clone())
+                assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
+            }
+            s.focus_side(if source {0u64} else {1u64})
+            if source {act(mut s,.Reload)} else {s.visit("Changed")}
+            let id=s.active().pending.id
+            s.focus_side(0)
+            act(mut s,.Mark)
+            act(mut s,if moving {.MoveOther} else {.CopyOther})
+            assert s.mode is .Menu
+            assert accept(mut s,Reply {id,listing:sample()})
+            submit_mode(mut s)
+            assert !s.transfer.queued && s.mode is .Browse && s.problem
+        }
+    }
+}
+
+test "F5 keeps newer focus and scroll, and rejects an item menu whose listing changed" {
+    let s=inbox_state()
+    act(mut s,.Reload)
+    let id=s.active().pending.id
+    move_cursor(mut s,1)
+    s.pointer.local_only=true
+    act(mut s,.Context)
+    assert s.mode is .Menu
+    assert accept(mut s,Reply {id,listing:inbox()})
+    assert s.active().name()=="B.pdf"
+    submit_mode(mut s)
+    assert s.mode is .Browse && s.open_target=="" && s.problem
+    act(mut s,.Rename)
+    assert s.edit.value=="B.pdf"
+    let many=State {}
+    many.tabs[0].panes[0]=scaled_pane(500,0)
+    many.seq=1
+    act(mut many,.Reload)
+    scroll_pane(mut many,0,180)
+    let before=many.active().top
+    let list=scaled_pane(500,0)
+    assert accept(mut many,Reply {id:2,listing:Listing {files:move list.files}})
+    assert before>0 && many.active().top==before
+}
+
+test "Escape from filter and Ctrl H in a different tab preserve still-visible targets" {
+    let s=inbox_state()
+    act(mut s,.Mark)
+    act(mut s,.Mark)
+    let marked=s.active().selection()
+    for change in [false,true] {
+        act(mut s,.Filter)
+        if change {s.edit.set("txt");field_change(mut s);assert s.active().marked.len()==0}
+        cancel_mode(mut s)
+        assert s.active().selection()==marked && s.active().name()=="C.pdf"
+    }
+    act(mut s,.NewTab)
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
+    act(mut s,.Hide)
+    assert s.hidden && s.tabs[0].panes[0].selection()==marked
+    s.tabs[1].panes[0].select_all()
+    act(mut s,.Hide)
+    assert s.active().marked.len()==4 && s.active().marked_bytes==10 && s.active().marked_files==4
+    switch_tab(mut s,0)
+    act(mut s,.Trash)
+    assert s.intent.paths==marked
+}
+
+test "the clear filter button never cancels a transfer or clears visible marks" {
+    provide { Native, ui.WindowHost } {
+        let s=inbox_state()
+        let sh=ui.Window.open(s.width,s.height,"Filter",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        update_filter(mut s,"pdf")
+        act(mut s,.Mark)
+        queue_job(mut s,s.active().file_job(.Copy,"Done"))
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,1062*16,45*16)
+        assert s.hover_note.starts_with("Clear filter")
+        click(mut s,sh,mut scene,1062,45)
+        assert !s.transfer.cancel && s.active().filter=="" && s.active().marked.len()==1
+        assert leaf(s.active().selection()[0])=="A.pdf"
+    }
+}
+
+test "Escape exits a split search even without history" {
+    let s=inbox_state()
+    s.go(Spot {path:"Inbox",search:"*.pdf"})
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
+    s.split_pane(false)
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
+    assert s.active().search!="" && s.active().back.is_empty()
+    act(mut s,.Clear)
+    assert s.active().leaving() && s.active().pending.to.path=="Inbox" && s.active().pending.to.search==""
+}
+
+test "a completed operation reveals its file unless the user has moved on" {
+    for changed in [false,true] {
+        let s=inbox_state()
+        update_filter(mut s,"pdf")
+        reload_visible(mut s,join("Inbox","D.txt"))
+        let pending=s.active().pending.id
+        assert s.active().pending.result_focus
+        if changed {move_cursor(mut s,1)}
+        assert accept(mut s,Reply {id:pending,listing:inbox()})
+        if changed {assert s.active().name()=="B.pdf" && s.active().filter=="pdf"}
+        else {assert s.active().name()=="D.txt" && s.active().filter==""}
+    }
+}
+
+test "a new directory dismisses a filter that described the old directory" {
+    let s=inbox_state()
+    s.visit("Elsewhere")
+    let id=s.active().pending.id
+    act(mut s,.Filter)
+    s.edit.set("txt")
+    field_change(mut s)
+    assert s.active().filter=="txt"
+    assert accept(mut s,Reply {id,listing:inbox()})
+    assert s.mode is .Browse && s.active().filter=="" && s.active().path=="Elsewhere"
+}
+
+test "closing the current tab requests a fresh view of the tab underneath" {
+    let s=inbox_state()
+    s.add_tab("Archive")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
+    s.on_focus=false
+    s.close_tab(1)
+    assert s.active().path=="Inbox" && s.on_focus
+}
+
+test "Tab cycles the pane picker and keeps the original marked batch" {
+    provide { Native, ui.WindowHost } {
+        let s=inbox_state()
+        let sh=ui.Window.open(s.width,s.height,"Picker",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for path in ["Done","Archive"] {
+            s.split_pane(false)
+            s.visit(path.clone())
+            assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
+        }
+        s.focus_side(0)
+        act(mut s,.Mark)
+        act(mut s,.Mark)
+        let marked=s.active().selection()
+        act(mut s,.SwitchTo)
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB,2)
+        assert s.mode is .Menu && s.choice==2
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)
+        assert s.choice==0
+        cancel_mode(mut s)
+        act(mut s,.MoveOther)
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)
+        assert s.choice==1
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert s.transfer.queued && s.transfer.pending.kind is .Move
+        assert s.transfer.pending.paths==marked && s.transfer.pending.listed.len()==2
+        assert s.transfer.pending.dest=="Archive" && s.intent.paths.is_empty()
+    }
+}
+
+test "folder preview counts 96 visible children exactly and reads past hidden entries" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-preview")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        Native.start()
+        let job=Look {id:1,path:dir.clone(),file:Entry {name:"temp",key:"temp",flags:1},hidden:false}
+        if !std.os.windows() {
+            for i in 0..110 {std.sys.write_text(join(dir,".hidden-$i"),"")?}
+            assert read_preview(job).body.note=="No visible items"
+        }
+        for i in 0..96 {std.sys.write_text(join(dir,"entry-$i"),"")?}
+        let full=read_preview(job)
+        assert full.body.children.len()==96 && full.body.note=="96 items"
+        std.sys.write_text(join(dir,"extra"),"")?
+        let clipped=read_preview(job)
+        assert clipped.body.children.len()==96 && clipped.body.note=="Partial listing"
+    }
+}

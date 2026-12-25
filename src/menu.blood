@@ -49,6 +49,7 @@ fn open_menu(mut s:State,target:MenuTarget,keyboard:bool) {
     s.pointer.menu_x=if keyboard {x}else{s.pointer_x}
     s.pointer.menu_y=if keyboard {m.top+PATH_H+LABEL_H+m.row*(1.0+row.to_f32())}else{s.pointer_y}
     set_mode(mut s,.Menu)
+    if target is .CopyTo | .MoveTo {capture_transfer(mut s)}
 }
 fn context_view(s:State,mut v:ui.View<Msg>,k:Ink) {
     let actions=context_choices(s)

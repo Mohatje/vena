@@ -19,7 +19,8 @@ fn tool_hint(key:str,shape:str) -> str {
     if key=="find" {return "Find names     /"}
     if key=="search" {return "Search subfolders     $mod F"}
     if key=="exit-find" {return "Cancel find     Esc"}
-    if key=="unfilter" || key=="exit" {return "Clear filter     Esc"}
+    if key=="unfilter" {return "Clear filter"}
+    if key=="exit" {return "Cancel filter     Esc"}
     if key=="view" {return "Folder view and columns     $mod 1 – 4"}
     if key=="appearance" {return "Appearance     $mod ,"}
     if key=="more" {return "Folder actions"}
@@ -225,7 +226,7 @@ fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             tool(mut v,"up","up",.InPane(i,.Up),k)
             v.spacer("g",.Fixed(3.0),.Fixed(1.0))
             crumbs(p,i,mut v,k,m)
-            if p.filter!="" { tool(mut v,"unfilter","close",.InPane(i,.Clear),k) }
+            if p.filter!="" { tool(mut v,"unfilter","close",.InPane(i,.ClearFilter),k) }
             if m.pane>520.0 {tool(mut v,"find","find",.InPane(i,.Find),k,active_tone(p.find.query!=""))}
             tool(mut v,"filter","filter",.InPane(i,.Filter),k,active_tone(p.filter!=""))
             if m.pane>400.0 { tool(mut v,"search","search",.InPane(i,.Search),k,active_tone(p.search!="")) }
@@ -514,8 +515,22 @@ fn file_list(s:State,p:Pane,side:u64,m:Layout,plan:DetailPlan,mut v:ui.View<Msg>
         if p.rows.is_empty() {
             v.col("empty",ui.Box{h:.Fill,align:.Center,justify:.Center,gap:10.0}) { mut v =>
                 icon(mut v,"symbol",if p.filter!=""{"filter"}else{"folder"},k.quiet,29.0)
-                let hint=if p.pending.id!=0 { "Reading folder…" } else if p.fault!="" { "Could not open folder" } else if p.filter!="" || p.search!="" { "No matches" } else { "This folder is empty" }
+                let mod=if std.os.macos() {"⌘"}else{"Ctrl"}
+                let hidden_only=p.pending.id==0 && p.fault=="" && p.filter=="" && p.search=="" && !p.files.is_empty() && !s.hidden
+                let hint=if p.pending.id!=0 { "Reading folder…" }
+                    else if p.fault!="" { "Could not open folder" }
+                    else if p.filter!="" || p.search!="" { "No matches" }
+                    else if hidden_only { "All items are hidden" }
+                    else if p.path=="" { "No folder open" }
+                    else { "This folder is empty" }
                 txt(mut v,"message",hint,k.muted,14.0)
+                if hidden_only || (p.pending.id==0 && (p.fault!="" || p.path=="")) {
+                    v.row("action",ui.Box{w:.Hug,h:.Fixed(24.0),align:.Center,pad:ui.Insets.xy(6.0,0.0),
+                            style:v.style(ui.Style{hover_bg:.Some(k.hover)})}) {mut v =>
+                        v.on_click(.InPane(side,if hidden_only {.Hide} else {.Path}))
+                        txt(mut v,"label",if hidden_only {"Show hidden items   $mod H"} else {"Open a path   $mod L"},k.normal,12.0)
+                    }
+                }
             }
         } else if p.matrix() {
             for line in 0..m.lines {
@@ -606,10 +621,10 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
     let p=s.active()
     let count=count_label(p.rows.len())
     let label = if p.marked.len()>0 {"${count_label(p.marked.len())} selected"}
-        else if p.filter!="" { "$count matches" }
+        else if p.filter!="" { if p.rows.len()==1 {"1 match"} else {"$count matches"} }
         else if p.rows.len()==1 {"1 item"} else {"$count items"}
     v.row("status",ui.Box{h:.Fixed(BOTTOM),align:.Center,gap:11.0,pad:ui.Insets.xy(7.0,0.0)}) { mut v =>
-        let mode = if s.mode is .Find {"FIND"} else if p.marked.len()>0 {"SELECT"} else if s.mode is .Filter {"FILTER"} else if p.search!="" {"SEARCH"} else {"NORMAL"}
+        let mode = if s.mode is .Find {"FIND"} else if s.mode is .Filter {"FILTER"} else if p.marked.len()>0 {"SELECT"} else if p.search!="" {"SEARCH"} else {"NORMAL"}
         v.row("mode",ui.Box{h:.Fixed(BOTTOM-4.0),w:.Hug,align:.Center,pad:ui.Insets.xy(5.0,0.0),
                 style:v.style(ui.Style{bg:.Some(if p.marked.len()>0 {k.gold}else{k.accent})})}) { mut v =>
             txt(mut v,"label",mode,k.base,10.0,ui.FACE_BOLD)
@@ -628,7 +643,7 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
         } else if s.transfer.active {
             line_text(mut v,"progress",s.transfer.label,.Fill,k.normal,12.0,ui.FACE_MONO)
             txt(mut v,"abort","Esc   Cancel",k.accent,11.5,ui.FACE_MEDIUM)
-            v.on_click(.Do(.Clear))
+            v.on_click(.Do(.CancelTransfer))
         }
         else if s.jump.until_ms!=0 {
             let label=if s.jump.query=="" {"Jump   ·   Press a first letter"} else if s.jump.found {"Jump   ${s.jump.query}"} else {"No match   ${s.jump.query}"}
@@ -641,6 +656,9 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
         else if s.mode is .Find {
             line_text(mut v,"finding",if s.width>=770.0 {"Enter   Keep highlights       ↑ ↓   Previous / next       Esc   Cancel"} else {"Enter   Accept     ↑ ↓   Cycle     Esc   Cancel"},.Fill,k.muted,12.0)
         }
+        else if s.mode is .Filter {
+            line_text(mut v,"filtering",if s.width>=770.0 {"Enter   Open       ↑ ↓   Select       Tab   Keep filter       Esc   Cancel"} else {"Enter   Open     Tab   Keep     Esc   Cancel"},.Fill,k.muted,12.0)
+        }
         else if s.notice!="" { line_text(mut v,"notice",s.notice,.Fill,if s.problem{k.accent}else{k.normal},12.5) }
         else if s.prefix!="" { line_text(mut v,"prefix",if s.prefix=="g" {"g    Top      h    Home      d    Downloads      e    Desktop"}else{"n    Name       t    Type       m    Modified       s    Size"},.Fill,k.accent,12.0) }
         else if p.find.query!="" && s.mode is .Browse {
@@ -648,7 +666,7 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             txt(mut v,"counter",find_count(p),k.muted,11.5)
             find_button(mut v,"prev","N   Prev",.FindPrevious,k)
             find_button(mut v,"next","n   Next",.FindNext,k)
-            find_button(mut v,"clear","Esc   Clear",.Clear,k)
+            find_button(mut v,"clear","Esc   Clear",.ClearFind,k)
         }
         else if s.hover_note!="" && s.mode is .Browse {line_text(mut v,"shortcut",s.hover_note,.Fill,k.normal,12.0)}
         else {

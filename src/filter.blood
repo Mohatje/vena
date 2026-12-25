@@ -1,0 +1,65 @@
+namespace vena
+
+// A directory can change while the field is open. Keep names instead of
+// stale row numbers and restore only items that are still visible.
+struct FilterOrigin {
+    path:str = ""
+    search:str = ""
+    query:str = ""
+    focus:str = ""
+    top:u64 = 0
+    chosen:bool = false
+    marks:Set<str> = Set.new()
+}
+
+fn Pane.marked_names(p:Pane) -> Set<str> {
+    let names=Set.new<str>()
+    names.reserve(p.marked.len())
+    for id in p.marked.items_view() {let _=names.insert(p.files[id].name.clone())}
+    names
+}
+
+fn Pane.restore_names(mut p:Pane,names:Set<str>) {
+    if names.len()==0 {return}
+    for id in p.rows {
+        if names.contains(p.files[id].name) {p.include(id)}
+    }
+}
+
+// Hiding files or removing a filter only changes the row mapping.
+fn Pane.relist(mut p:Pane,hidden:bool) {
+    let keep=std.mem.replace(mut p.marked,Set.new())
+    let focus=p.name()
+    let chosen=p.chosen
+    p.rescan(hidden,focus)
+    p.chosen=chosen && p.name()==focus
+    if keep.len()!=0 {
+        for id in p.rows {if keep.contains(id) {p.include(id)}}
+    }
+}
+
+fn Pane.filter_origin(p:Pane) -> FilterOrigin {
+    FilterOrigin {path:p.path.clone(),search:p.search.clone(),query:p.filter.clone(),
+        focus:p.name(),top:p.top,chosen:p.chosen,marks:p.marked_names()}
+}
+
+fn cancel_filter(mut s:State) {
+    let t=s.tab
+    let i=s.side()
+    let before=std.mem.replace(mut s.filter_start,FilterOrigin {})
+    if before.path!=s.active().path || before.search!=s.active().search {return}
+    s.tabs[t].panes[i].refilter(move before.query,s.hidden,before.focus)
+    s.tabs[t].panes[i].restore_names(before.marks)
+    s.tabs[t].panes[i].chosen=before.chosen && s.active().name()==before.focus
+    s.tabs[t].panes[i].top=before.top
+    scroll_pane(mut s,i,0)
+}
+
+fn clear_filter(mut s:State) {
+    let t=s.tab
+    let i=s.side()
+    if s.active().filter=="" {return}
+    s.tabs[t].panes[i].filter=""
+    s.tabs[t].panes[i].relist(s.hidden)
+    reveal(mut s,t,i)
+}

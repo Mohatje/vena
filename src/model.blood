@@ -20,6 +20,12 @@ struct Request {
     quiet: bool = false
     streaming: bool = false
     sort_only: bool = false
+    // A successful operation can request focus on its result. Later user
+    // input takes precedence, even while the worker is still reading.
+    result_focus: bool = false
+    initial_revision: u64 = 0
+    initial_cursor: u64 = 0
+    initial_top: u64 = 0
     checked: bool = false
     how: Travel = .Open
 }
@@ -138,8 +144,7 @@ struct State {
     prompt_error: str = ""
     copy_text: str = ""
     hover_note: str = ""
-    previous_filter: str = ""
-    previous_focus: str = ""
+    filter_start: FilterOrigin = FilterOrigin {}
     sticky_marks: bool = false
     count: u64 = 0
     count_until: u64 = 0
@@ -335,14 +340,21 @@ fn remember(mut stack: Vec<Spot>, move spot: Spot) {
 
 fn Pane.begin(mut p: Pane, id: u64, move to: Spot, how: Travel) {
     if p.pending.sort_only {p.order=p.applied}
-    p.pending = Request { id, to, how }
+    p.pending = Request { id, to, how, initial_revision:p.revision, initial_cursor:p.cursor, initial_top:p.top }
     p.fault = ""
+}
+
+fn Pane.keep_current_view(p:Pane) -> bool {
+    let r=p.pending
+    r.how is .Reload && !r.streaming && (!r.result_focus || p.revision!=r.initial_revision ||
+        p.cursor!=r.initial_cursor || p.top!=r.initial_top)
 }
 
 // Navigation commits only after a successful read. Back or Esc can abandon a stalled
 // read without losing a selection or letting its eventual reply replace another path.
 fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, delivery: Delivery = .Complete) -> bool {
     if id == 0 || p.pending.id != id { return false }
+    let current=p.keep_current_view()
     let req = std.mem.replace(mut p.pending, Request {})
     if listed.error != "" {
         p.fault = "${req.to.path}  ·  ${listed.error}"
@@ -359,10 +371,10 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
             .Reload => ()
         }
     }
-    let keep:Set<str> = Set.new()
+    let keep=if req.how is .Reload {p.marked_names()} else {Set.new<str>()}
     if req.how is .Reload {
-        for entry in p.marked.items_view() { let _=keep.insert(p.files[entry].name.clone()) }
-        if req.quiet {
+        if current {
+            req.to.revealed=p.revealed.clone()
             req.to.filter=p.filter.clone()
             req.to.focus=p.name()
             req.to.top=p.top
@@ -387,13 +399,8 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
     let chosen=req.how is .Reload && p.chosen
     p.rescan(hidden, req.to.focus)
     p.chosen=chosen && p.name()==req.to.focus
-    if req.quiet {p.top=std.num.min(req.to.top,p.rows.len())}
-    if keep.len()>0 {
-        for i in 0..p.rows.len() {
-            let file_id=p.rows[i]
-            if keep.contains(p.files[file_id].name) {p.include(file_id)}
-        }
-    }
+    if current {p.top=std.num.min(req.to.top,p.rows.len())}
+    p.restore_names(keep)
     if delivery is .Partial {
         req.streaming=true
         req.sent=true
@@ -512,9 +519,10 @@ fn State.add_tab(mut s: State, move target: str) {
 fn State.close_tab(mut s: State, t: u64) {
     if t >= s.tabs.len() { return }
     if s.tabs.len() == 1 { s.quitting = true; return }
+    let returning=t==s.tab
     let _ = s.tabs.remove(t) ?? Tab {}
     if t < s.tab || s.tab >= s.tabs.len() { s.tab -= 1 }
-    s.fit_views()
+    if returning {switch_tab(mut s,s.tab)} else {s.fit_views()}
 }
 fn Pane.unmark_all(mut p:Pane) {
     p.range_end=0

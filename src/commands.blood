@@ -9,7 +9,7 @@ enum Action {
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
     Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE
     NewTab, CloseTab, NextTab, PreviousTab, OtherSide, NewTabHere
-    SortName, SortType, SortDate, SortSize, SelectAll, Clear, Mark, Pin, CopyPath
+    SortName, SortType, SortDate, SortSize, SelectAll, Clear, ClearFilter, ClearFind, CancelTransfer, Mark, Pin, CopyPath
     Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, CopyOther, MoveOther, Reveal
 }
 
@@ -114,7 +114,29 @@ enum Msg {
     Scroll(u64,i64)
 }
 
+// A late scan can change the meaning of a menu index or a file command
+// without the user touching the keyboard. Discard these stale commands.
+@derive(Copy)
+struct PromptSource {
+    tab:u64 = 0
+    side:u64 = 0
+    snapshot:u64 = 0
+    revision:u64 = 0
+    cursor:u64 = 0
+    marks:u64 = 0
+}
+fn PromptSource.current(src:PromptSource,s:State) -> bool {
+    let p=s.active()
+    src.tab==s.tab && src.side==s.side() && !p.leaving() && p.snapshot==src.snapshot &&
+        p.revision==src.revision && p.cursor==src.cursor && p.marked.len()==src.marks
+}
+
 fn set_mode(mut s:State, mode:Mode, value:str="") {
+    if mode is .Menu | .Palette {
+        let p=s.active()
+        s.popup.source=PromptSource {tab:s.tab,side:s.side(),snapshot:p.snapshot,revision:p.revision,
+            cursor:p.cursor,marks:p.marked.len()}
+    }
     s.intent=Job {}
     s.intent_dir=""
     if mode is .Trash | .Rename | .NewFile | .NewDir {
@@ -134,10 +156,7 @@ fn set_mode(mut s:State, mode:Mode, value:str="") {
     s.prompt_error = ""
     s.prefix = ""
     s.last_click = 0
-    if mode is .Filter {
-        s.previous_filter = s.active().filter.clone()
-        s.previous_focus = s.active().name()
-    }
+    s.filter_start=if mode is .Filter {s.active().filter_origin()} else {FilterOrigin {}}
     if mode is .Rename && !s.active().row(s.active().cursor).folder() {
         let i = std.text.rfind(value,".") ?? 0
         if i > 0 { s.edit.select(0,i) }
@@ -152,21 +171,28 @@ fn update_filter(mut s:State,move value:str, focus:str="") {
 }
 fn cancel_mode(mut s:State) {
     if s.mode is .Find {cancel_find(mut s)}
-    if s.mode is .Filter {
-        let old = s.previous_filter.clone()
-        let focus = s.previous_focus.clone()
-        update_filter(mut s,move old,focus)
-    }
+    if s.mode is .Filter {cancel_filter(mut s)}
     set_mode(mut s,.Browse)
 }
 fn submit_mode(mut s:State) {
     let mode = s.mode
     let value = s.edit.value.clone()
     if mode is .Palette | .Menu {
+        if mode is .Menu && (s.popup.kind is .Item | .Folder | .CopyTo | .MoveTo) && !s.popup.source.current(s) {
+            set_mode(mut s,.Browse)
+            s.say("Folder or selection changed · open the menu again",true)
+            return
+        }
         let cmds=if mode is .Menu {context_choices(s)}else{filtered_commands(value)}
         if s.choice < cmds.len() {
             let item = cmds[s.choice].act
-            if mode is .Menu && keep_popup(s,item) {act(mut s,item);return}
+            if mode is .Palette && (item is .Rename | .Trash | .Copy | .Cut | .Paste | .CopyOther | .MoveOther |
+                .Open | .NewTabHere | .Create | .CreateFile | .Shell) && !s.popup.source.current(s) {
+                set_mode(mut s,.Browse)
+                s.say("Folder or selection changed · choose again",true)
+                return
+            }
+            if mode is .Menu && (keep_popup(s,item) || item is .SendTo(_,_)) {act(mut s,item);return}
             set_mode(mut s,.Browse)
             if mode is .Menu {context_action(mut s,item)} else {act(mut s,item)}
         }
@@ -235,10 +261,10 @@ fn clear_selection(mut s:State) {
     } else if s.prefix!="" { s.prefix="" }
     else if s.active().find.query!="" {s.tabs[t].panes[i].find=NameFind {}}
     else if s.active().marked.len()>0 { s.tabs[t].panes[i].unmark_all() }
-    else if s.active().filter!="" {
-        let here=s.active().name()
-        update_filter(mut s,"",here)
-    } else if s.active().search!="" { s.history(true) }
+    else if s.active().filter!="" {clear_filter(mut s)}
+    else if s.active().search!="" {
+        if s.active().back.is_empty() {s.up()} else {s.history(true)}
+    }
     else { s.notice=""; s.tabs[t].panes[i].fault="" }
 }
 fn pin_path(mut s:State,move path:str) {
@@ -305,9 +331,8 @@ fn act(mut s:State,a:Action) {
             s.hidden=!s.hidden
             for tab in mut s.tabs {
                 for j in 0..tab.panes.len() {
-                    let focus = tab.panes[j].name()
                     tab.panes[j].revealed=""
-                    tab.panes[j].rescan(s.hidden,focus)
+                    tab.panes[j].relist(s.hidden)
                     if tab.panes[j].search!="" {tab.panes[j].refresh=true}
                 }
             }
@@ -385,6 +410,9 @@ fn act(mut s:State,a:Action) {
         .SortDate => do_sort(mut s,.Modified)
         .SelectAll => s.tabs[t].panes[i].select_all()
         .Clear => clear_selection(mut s)
+        .ClearFilter => clear_filter(mut s)
+        .ClearFind => s.tabs[t].panes[i].find=NameFind {}
+        .CancelTransfer => {if s.transfer.active {s.transfer.cancel=true}}
         .Mark => {
             let at=s.active().cursor
             s.tabs[t].panes[i].mark(at)
@@ -418,7 +446,7 @@ fn act(mut s:State,a:Action) {
                 open_menu(mut s,if a is .CopyOther {.CopyTo} else {.MoveTo},true)
             } else {send_to_pane(mut s,1-i,a is .MoveOther)}
         }
-        .SendTo(side,moving) => send_to_pane(mut s,side,moving)
+        .SendTo(side,moving) => confirm_transfer(mut s,side,moving)
         .FolderMenu => {
             open_menu(mut s,.Folder,true)
             s.pointer.menu_x=s.pointer_x-OPTIONS_W+14.0

@@ -180,8 +180,9 @@ fn accept(mut s:State,move reply:Reply) -> bool {
             if s.tabs[t].panes[i].order.by!=reply.order.by {
                 reply.listing.index=order_index(reply.listing.files,s.tabs[t].panes[i].order.by)
             }
-            let quiet=s.tabs[t].panes[i].pending.quiet
+            let keep_view=s.tabs[t].panes[i].keep_current_view()
             let previous=s.tabs[t].panes[i]
+            let new_location=reply.listing.error=="" && !(previous.pending.how is .Reload)
             let leaving_search=previous.search!="" && previous.pending.to.search==""
             let entering=reply.listing.error=="" && (previous.pending.to.path!=previous.path || leaving_search)
             let changed=s.tabs[t].panes[i].finish(reply.id,move reply.listing,s.hidden,if reply.early {.Partial}else{.Complete})
@@ -191,8 +192,12 @@ fn accept(mut s:State,move reply:Reply) -> bool {
             }
             if s.tabs[t].panes[i].fault!="" { s.say(s.tabs[t].panes[i].fault.clone(),true) }
             else if reply.note!="" && s.tab==t && s.side()==i {s.say(move reply.note)}
-            if changed && s.tab==t && s.side()==i {s.last_click=0}
-            if changed && !quiet { reveal(mut s,t,i) }
+            if changed && s.tab==t && s.side()==i {
+                s.last_click=0
+                // An edit started on the old directory cannot describe the new one.
+                if new_location && (s.mode is .Find | .Filter) {set_mode(mut s,.Browse)}
+            }
+            if changed && !keep_view { reveal(mut s,t,i) }
             else if changed && t==s.tab { scroll_pane(mut s,i,0) }
             return changed
         }

@@ -44,3 +44,34 @@ fn send_to_pane(mut s:State,side:u64,moving:bool) {
     let job=s.active().file_job(if moving {.Move} else {.Copy},other.path.clone())
     if !job.paths.is_empty() {queue_job(mut s,move job)}
 }
+
+// A menu can outlive a worker reply. Capture the paths and the metadata
+// checked by the writer now, before the user chooses the other pane.
+fn capture_transfer(mut s:State) {
+    s.intent=s.active().file_job(if s.popup.kind is .MoveTo {.Move} else {.Copy})
+    if s.intent.paths.is_empty() {
+        set_mode(mut s,.Browse)
+        s.say("Select at least one item")
+        return
+    }
+    for p in s.tabs[s.tab].panes {
+        s.popup.destinations.push(if p.leaving() {""} else {p.path.clone()})
+    }
+}
+
+fn confirm_transfer(mut s:State,side:u64,moving:bool) {
+    let source=s.mode is .Menu && s.popup.source.current(s) && (s.popup.kind is .CopyTo | .MoveTo) &&
+        moving==(s.popup.kind is .MoveTo) && !s.intent.paths.is_empty() && s.intent.paths==s.active().selection()
+    let destination=side<s.pane_count() && side!=s.side() && side<s.popup.destinations.len() &&
+        s.popup.destinations[side]!="" && !s.tabs[s.tab].panes[side].leaving() &&
+        s.popup.destinations[side]==s.tabs[s.tab].panes[side].path
+    if !source || !destination {
+        set_mode(mut s,.Browse)
+        s.say("Selection or destination changed · choose again",true)
+        return
+    }
+    let job=std.mem.replace(mut s.intent,Job {})
+    job.dest=s.popup.destinations[side].clone()
+    set_mode(mut s,.Browse)
+    queue_job(mut s,move job)
+}
