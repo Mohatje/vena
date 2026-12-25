@@ -162,6 +162,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
     if o.profile {std.sys.Stdio.eprintln("workers_us=${(std.perf.now_ns()-o.start)/1000}")}
     loop {
         s.now_ms = std.perf.now_ns() / 1000000
+        if !shot && !o.profile && service_shortcut(mut s) {scene.invalidate()}
         if marquee_tick(mut s) {scene.invalidate()}
         if s.window.command!=0 {Native.window_action(s.window.command);s.window.command=0}
         if s.window.applied!=s.zoom {zoom_window(mut s,mut sh,mut scene)}
@@ -392,7 +393,9 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, ui.WindowHost, Native } {
-        launch(options(std.os.args()))
+    provide {std.sys.Host, Native} {
+        let args=std.os.args()
+        if args.len()==1 && shortcut_arg(args[0]) is .Some(action) {return shortcut_cli(action)}
+        provide {std.tasks.Tasks = std.tasks.PoolTasks, ui.WindowHost} {launch(options(args))}
     }
 }

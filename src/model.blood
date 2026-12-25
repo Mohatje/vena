@@ -97,6 +97,7 @@ struct State {
     find_start:FindOrigin = FindOrigin {}
     zoom:u64 = 100
     window:WindowBar = WindowBar {}
+    shortcut:ShortcutControl = ShortcutControl {}
     jump:NameJump = NameJump {}
     hidden: bool = false
     bar: bool = true

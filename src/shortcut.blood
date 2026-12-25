@@ -1,0 +1,69 @@
+namespace vena
+
+// Native owns the Windows message pump. Blood owns the opt-in, command
+// handling and UI. Shortcut state comes from Windows, never settings.json.
+const KEY_STATUS:u32=0
+const KEY_ENABLE:u32=1
+const KEY_DISABLE:u32=2
+const KEY_LISTEN:u32=3
+const KEY_UNINSTALL:u32=4
+const KEY_SUSPEND:u32=5
+const KEY_RESUME:u32=6
+const KEY_OTHER:u32=4
+
+fn shortcut_arg(arg:str) -> Option<u32> {
+    if arg=="--win-e-status" {return .Some(KEY_STATUS)}
+    if arg=="--enable-win-e" {return .Some(KEY_ENABLE)}
+    if arg=="--disable-win-e" {return .Some(KEY_DISABLE)}
+    if arg=="--win-e-listen" {return .Some(KEY_LISTEN)}
+    if arg=="--uninstall-win-e" {return .Some(KEY_UNINSTALL)}
+    if arg=="--suspend-win-e" {return .Some(KEY_SUSPEND)}
+    if arg=="--resume-win-e" {return .Some(KEY_RESUME)}
+    .None
+}
+
+fn shortcut_cli(action:u32) -> u8 needs {Native,std.sys.Stdio} {
+    if !std.os.windows() {std.sys.Stdio.eprintln("Win+E requires Windows");return 2}
+    let code=Native.win_e(action)
+    if action==KEY_STATUS {
+        if (code&KEY_OTHER)!=0 {std.sys.Stdio.eprintln("Win+E registration belongs to another copy or is unavailable");return 2}
+        if (code&3)==3 {
+            let handler=if (code&8)==0 {"hotkey"} else {"shortcut filter"}
+            std.sys.Stdio.eprintln("Win+E is active and starts at sign-in ($handler)")
+            return 0
+        }
+        if (code&2)!=0 {std.sys.Stdio.eprintln("Win+E is set to start at sign-in but is currently stopped");return 3}
+        if (code&1)!=0 {std.sys.Stdio.eprintln("Win+E is active for this session only");return 4}
+        std.sys.Stdio.eprintln("Win+E is off")
+        return 1
+    }
+    if code!=0 {
+        std.sys.Stdio.eprintln("Win+E   ·   ${os_error(code)}")
+        return 5
+    }
+    0
+}
+
+@derive(Copy)
+struct ShortcutControl {
+    read:bool = false
+    toggle:bool = false
+    state:u32 = 0
+}
+
+fn service_shortcut(mut s:State) -> bool needs {Native} {
+    if !std.os.windows() || !(s.shortcut.toggle || s.shortcut.read) {return false}
+    s.shortcut.read=false
+    let current=Native.win_e(KEY_STATUS)
+    s.shortcut.state=current
+    if !s.shortcut.toggle {return true}
+    s.shortcut.toggle=false
+    if (current&KEY_OTHER)!=0 {s.say("Win+E is in use by another copy   ·   Restore it from that tray icon first",true);return true}
+    let disable=(current&3)!=0
+    let code=Native.win_e(if disable {KEY_DISABLE} else {KEY_ENABLE})
+    s.shortcut.state=Native.win_e(KEY_STATUS)
+    if code!=0 {s.say("Win+E   ·   ${os_error(code)}",true)}
+    else if disable {s.say("Win+E restored to File Explorer")}
+    else {s.say("Win+E enabled at sign-in   ·   Restore from the tray or Appearance")}
+    true
+}

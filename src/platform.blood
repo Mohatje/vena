@@ -43,6 +43,7 @@ shareable extern service Native {
     fn unwatch(handle:u64) = "vena_unwatch"
     fn is_file(path:[u8]) -> u32 = "vena_is_file"
     fn software(enable:u32) = "vena_software"
+    fn win_e(action:u32) -> u32 = "vena_win_e"
     fn attach(host:u64) -> u32 = "vena_attach"
     @c_symbol("vena_resize_frame")
     fn resize_symbol() -> std.ffi.CFn<ui.LiveEventCAbi>

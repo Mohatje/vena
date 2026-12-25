@@ -121,6 +121,21 @@ def write_wix(filename, exe, *, prior_id=None):
         retired.write_bytes(b"CI fixture")
         _, unit = directory("")
         add(unit, "File", Id="OldDocumentation", Name=retired.name, Source=str(retired))
+    # The per-user listener owns a file handle on Vena.exe. Stop it
+    # before removal. A major upgrade preserves an existing opt-in and
+    # only resumes it after the replacement executable is in place.
+    seq = add(product,"InstallExecuteSequence")
+    for action, arg, step, when in (
+        ("VenaStopShortcut", "--uninstall-win-e", {"Before":"RemoveFiles"},
+         'Installed AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE'),
+        ("VenaSuspendShortcut", "--suspend-win-e", {"Before":"VenaStopShortcut"},
+         'Installed AND UPGRADINGPRODUCTCODE'),
+        ("VenaResumeShortcut", "--resume-win-e", {"After":"InstallFinalize"},
+         'WIX_UPGRADE_DETECTED AND NOT REMOVE~="ALL"'),
+    ):
+        add(product,"CustomAction", Id=action, FileKey="VenaExe", ExeCommand=arg,
+            Execute="immediate", Impersonate="yes", Return="ignore")
+        add(seq,"Custom",Action=action,**step).text=when
     ET.ElementTree(top).write(filename, encoding="utf-8", xml_declaration=True)
 
 
@@ -131,6 +146,62 @@ def compile_msi(temp, exe, msi, *, prior_id=None):
     wix = Path(os.environ["WIX"])/"bin"
     run(wix/"candle.exe", "-nologo", "-arch", "x64", "-out", obj, definition)
     run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
+
+
+def shortcut_lifecycle(installed):
+    """Only on a clean GitHub VM, never on a developer's user account."""
+    import ctypes
+    import winreg
+    if not hosted_runner():
+        raise RuntimeError("The installer lifecycle check requires a fresh GitHub-hosted desktop")
+    path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    name = "VenaWinE"
+    command = f'"{installed}" --win-e-listen'
+
+    def registered():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,path) as key:
+                return winreg.QueryValueEx(key,name)[0]
+        except FileNotFoundError:
+            return None
+
+    def status(expected):
+        result = subprocess.run([installed,"--win-e-status"],capture_output=True,timeout=10)
+        if result.returncode!=expected:
+            raise RuntimeError(f"Shortcut state {result.returncode} wanted {expected}: {result.stderr}")
+
+    if registered() is not None:
+        raise RuntimeError("Unexpected pre-existing shortcut on the runner")
+    status(1)
+    have_tray = bool(ctypes.windll.user32.FindWindowW("Shell_TrayWnd",None))
+    if have_tray:
+        run(installed,"--enable-win-e",timeout=15)
+        status(0)
+        run(installed,"--enable-win-e",timeout=15)
+        run(installed,"--suspend-win-e",timeout=10)
+        status(3)
+        run(installed,"--resume-win-e",timeout=15)
+        status(0)
+        run(installed,"--disable-win-e",timeout=10)
+        status(1)
+        if registered() is not None:
+            raise RuntimeError("Disabling Win+E left a sign-in entry")
+        print("Verified enable, idempotent restart, suspend, resume and restore with a real tray.")
+    else:
+        print("No Explorer tray on this runner. Checking uninstall of a stopped shortcut.")
+    # Simulate the user's opt-in while the listener is not running. Verify
+    # that an MSI removal clears this registration even without a tray.
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER,path) as key:
+        winreg.SetValueEx(key,name,0,winreg.REG_SZ,command)
+    status(3)
+    def after_upgrade():
+        if registered()!=command:
+            raise RuntimeError("The upgrade did not keep the shortcut opt-in")
+        status(0 if have_tray else 3)
+        if have_tray:
+            run(installed,"--suspend-win-e",timeout=10)
+        status(3)
+    return registered, after_upgrade
 
 
 def exercise_msi(temp, exe, msi):
@@ -158,6 +229,7 @@ def exercise_msi(temp, exe, msi):
             raise RuntimeError("The previous-version fixture did not install")
         with settings.open("xb") as user_data:
             user_data.write(sentinel)
+        shortcut_entry, check_upgrade = shortcut_lifecycle(installed)
         run("msiexec.exe", "/i", msi, "/qn", "/norestart")
         try:
             if state(code)!=-1 or marker.exists() or settings.read_bytes()!=sentinel:
@@ -172,11 +244,14 @@ def exercise_msi(temp, exe, msi):
                 env=dict(os.environ,VENA_TEST_LINK=str(link),VENA_TEST_TARGET=str(installed)))
             verify_contents(installed.parent)
             smoke(installed)
+            check_upgrade()
         finally:
             run("msiexec.exe", "/x", msi, "/qn", "/norestart")
     finally:
         if state(code)==5:
             run("msiexec.exe", "/x", previous, "/qn", "/norestart")
+    if shortcut_entry() is not None:
+        raise RuntimeError("Uninstall left a Vena shortcut at sign-in")
     if installed.exists() or link.exists():
         raise RuntimeError("Uninstall failed to remove app or shortcut")
     if settings.read_bytes()!=sentinel:

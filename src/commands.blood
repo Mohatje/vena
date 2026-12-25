@@ -7,7 +7,7 @@ enum Action {
     FocusPane(u64), SendTo(u64,bool)
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
-    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons
+    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE
     NewTab, CloseTab, NextTab, PreviousTab, OtherSide, NewTabHere
     SortName, SortType, SortDate, SortSize, SelectAll, Clear, Mark, Pin, CopyPath
     Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, CopyOther, MoveOther, Reveal
@@ -85,6 +85,7 @@ fn commands() -> Vec<Choice> {
 
 fn filtered_commands(q:str) -> Vec<Choice> {
     let list = commands()
+    if std.os.windows() {list.push(Choice {label:"Toggle Win+E at sign-in",keys:"",act:.WinE,icon:"settings"})}
     let result: Vec<Choice> = []
     let parts = std.text.split_whitespace(lower(q))
     for c in list {
@@ -343,6 +344,7 @@ fn act(mut s:State,a:Action) {
         .Views => options_menu(mut s,.Views)
         .Columns => options_menu(mut s,.Columns)
         .Appearance => options_menu(mut s,.Appearance)
+        .WinE => s.shortcut.toggle=true
         .AppIcons => {s.app_icons=!s.app_icons;schedule_save(mut s)}
         .DarkTheme | .LightTheme => {
             s.dark=a is .DarkTheme

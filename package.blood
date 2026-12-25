@@ -21,7 +21,7 @@ Package {
             libs: ["pthread", "dl"]
         }
         windows: Link {
-            c_sources: ["native/windows.c", "native/progress.c", "native/changes_win.c", "native/trash_win.c", "native/clipboard_win.c", "native/desktop_win.c", "native/media_win.c", "native/video_win.c"]
+            c_sources: ["native/windows.c", "native/progress.c", "native/changes_win.c", "native/trash_win.c", "native/clipboard_win.c", "native/desktop_win.c", "native/shortcut_win.c", "native/media_win.c", "native/video_win.c"]
             c_flags: ["-std=c23", "-D_WIN32_WINNT=0x0A00", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS"]
             libs: ["shell32", "ole32", "uuid", "comctl32", "user32", "advapi32", "gdi32", "windowscodecs", "mfuuid", "strmiids"]
         }

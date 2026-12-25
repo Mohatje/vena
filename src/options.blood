@@ -3,6 +3,7 @@ namespace vena
 const OPTIONS_W:f32=276.0
 
 fn options_menu(mut s:State,target:MenuTarget) {
+    if target is .Appearance && std.os.windows() {s.shortcut.read=true}
     if target is .Columns && !(s.active().display is .Details) {set_display(mut s,.Details)}
     open_menu(mut s,target,true)
     let m=pane_layout(s,s.active())
@@ -51,7 +52,10 @@ fn appearance_choices(s:State) -> Vec<Choice> {
         Choice {label:"Preview pane",keys:"F3",act:.Preview,icon:"",checked:s.preview_on()},
         Choice {label:"Vim keys",keys:"F8",act:.Typing,icon:"",checked:!s.type_select,divider:true}
     ]
-    if std.os.windows() {choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})}
+    if std.os.windows() {
+        choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})
+        choices.push(Choice {label:"Use Win+E for Vena",keys:"At sign-in",act:.WinE,icon:"",checked:(s.shortcut.state&3)!=0})
+    }
     choices
 }
 
@@ -105,6 +109,6 @@ fn option_hint(target:MenuTarget,short:bool) -> str {
 }
 
 fn keep_popup(s:State,action:Action) -> bool {
-    if s.popup.kind is .Columns | .Appearance {return true}
+    if s.popup.kind is .Columns | .Appearance {return !(action is .WinE)}
     s.popup.kind is .Views && action is .Compact
 }
