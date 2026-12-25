@@ -16,9 +16,12 @@ struct WindowBar {
     scale:u64 = 0
 }
 fn tab_start(m:Layout) -> f32 {if m.side>0.0 {m.side+EDGE} else {26.0}}
+// The standard Linux UI font needs a wider label beside the Ctrl P keycap.
+// Share the allocation with the tab layout and native hit testing.
+fn command_width() -> f32 {if std.os.windows() || std.os.macos() {126.0} else {146.0}}
 fn tool_reserve(s:State) -> f32 {
     let controls=if s.window.custom {CAPTION_BUTTON*3.0+2.0} else {0.0f32}
-    controls+(if s.width>900.0 {203.0} else {100.0})
+    controls+(if s.width>900.0 {command_width()+77.0} else {100.0})
 }
 fn tab_space(s:State,m:Layout) -> f32 {
     // Keep an empty stretch for dragging even when tabs overflow.

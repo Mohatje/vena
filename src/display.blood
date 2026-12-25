@@ -133,8 +133,10 @@ fn set_display(mut s:State,mode:Display) {
 }
 fn set_default_display(mut s:State) {
     s.default_view=s.active().display
-    let path=s.active().path.clone()
-    remember_view(mut s,path,s.default_view)
+    if s.active().search=="" {
+        let path=s.active().path.clone()
+        remember_view(mut s,path,s.default_view)
+    }
     schedule_save(mut s)
     s.say("Default view   ·   ${display_name(s.default_view)}")
 }

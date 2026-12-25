@@ -35,7 +35,7 @@ fn view_choices(s:State) -> Vec<Choice> {
         Choice {label:"Compact rows",keys:"",act:.Compact,icon:"list",checked:s.compact},
         Choice {label:"Use default view",keys:display_title(s.default_view),act:.UseDefault,icon:"refresh",divider:true},
         Choice {label:"Make this the default",keys:display_title(d),act:.SetDefault,icon:"pin"},
-        Choice {label:"Reset folder sort",keys:"Name ↑",act:.ResetSort,icon:"refresh"},
+        Choice {label:if s.active().search!="" {"Reset search sort"} else {"Reset folder sort"},keys:"Name ↑",act:.ResetSort,icon:"refresh"},
         Choice {label:"Appearance…",keys:"Ctrl ,",act:.Appearance,icon:"settings",divider:true}
     ]
 }
@@ -94,7 +94,7 @@ fn adjust_field(mut s:State,dir:i32,swap:bool) {
     schedule_save(mut s)
 }
 
-fn option_hint(target:MenuTarget,short:bool) -> str {
+fn option_hint(target:MenuTarget,short:bool,search:bool) -> str {
     if target is .Columns {
         return if short {"← →   Width     Shift ← →   Order"} else {"Drag a header to reorder or its divider to resize     ·     ← →   Width     Shift ← →   Order"}
     }
@@ -105,7 +105,11 @@ fn option_hint(target:MenuTarget,short:bool) -> str {
         if std.os.macos() {return "⌘ ⌥ Arrows   Focus     ·     ⌘ Ctrl Arrows   Resize"}
         return if short {"Ctrl Alt Arrows   Focus     ·     Add Shift to resize"} else {"Ctrl Alt Arrows   Focus     ·     Ctrl Alt Shift Arrows   Resize     ·     Drag a divider"}
     }
-    if target is .Views {return "Saved for this folder   ·   Ctrl 1 – 4   Switch views"}
+    if target is .Views {
+        let scope=if search {"This search only"} else {"Saved for this folder"}
+        let keys=key_label("Ctrl 1 – 4")
+        return "$scope   ·   $keys   Switch views"
+    }
     if target is .Appearance {return "Changes are applied immediately   ·   Esc   Close"}
     ""
 }

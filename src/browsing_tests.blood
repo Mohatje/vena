@@ -83,6 +83,16 @@ test "search sorts by filename or location, opens the full path and keeps its te
     assert s.read_order(s.active()).by is .Location
     assert accept(mut s,Reply {id:s.seq,listing:move results})
     assert s.active().order.by is .Location && s.active().row(0).name==join("alpha","z.md")
+    remember_view(mut s,root,.Gallery)
+    set_display(mut s,.List)
+    act(mut s,.SetDefault)
+    assert s.default_view is .List && s.view_for(root) is .Gallery
+    assert s.sort_for(root).by is .Size
+    assert option_hint(.Views,false,true).starts_with("This search only")
+    if std.os.macos() {assert option_hint(.Views,false,false).contains("⌘")}
+    s.up()
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    assert s.active().display is .Gallery && s.active().order.by is .Size
 }
 
 test "narrow details, lists and search results preserve distinguishing endings and original targets" {

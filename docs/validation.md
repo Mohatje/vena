@@ -4,12 +4,12 @@ Vena is an early desktop application. Use a disposable folder for your first tra
 
 ## What we exercised
 
-The Windows candidate passed 126 Blood tests in release mode. The Windows suite also runs 12 native probes. The separate desktop test resizes a live window 100 times, moves the pointer through 30 caption transitions and checks the result at four zoom levels. The [CI runs](https://github.com/Mohatje/vena/actions/workflows/build.yml) record the checks on Windows, Ubuntu and Apple silicon macOS. See [the build guide](build.md) for what each runner tests.
+The Windows candidate passed 126 Blood tests in development, release and AddressSanitizer builds. The Windows suite also runs 12 native probes. The separate desktop test resizes a live window 100 times, moves the pointer through 30 caption transitions and checks the result at four zoom levels. The [CI runs](https://github.com/Mohatje/vena/actions/workflows/build.yml) record the checks on Windows, Ubuntu and Apple silicon macOS. See [the build guide](build.md) for what each runner tests.
 
 - **Browsing** · Reload old settings, use independent sort orders in different folders, change views, navigate back, check a failed read and return from a recursive search. Check that long names show their endings and that opening a shortened result uses the complete path.
 - **Tabs and panes** · Reopen individual splits and multi-pane tabs, restore nested layouts, filter duplicate names by parent and preserve the focused tab when the strip overflows.
 - **Files** · Make real copies with a mixture of conflicts, errors and skipped paths. Cancel at the decision screen before any write, reopen reports, check the results on disk, then exercise undo after replacing a destination. Separate file-operation probes check a directory tree, 96 individual files, a 32 MiB file and 1,000 occupied destination names.
-- **Terminal** · A test child checks its working directory with spaces, Unicode and punctuation in the path. This tests the launch boundary. A user’s terminal profile can still change its own directory.
+- **Terminal** · A test child checks its working directory with spaces, Unicode and punctuation in the path. A separate local check launched both Windows Terminal and Windows PowerShell with a directory-reporting process. Each started in the requested folder. A user’s terminal profile can still change its own directory.
 
 The [walkthroughs](demos.md) use the actual renderer with controlled input and file fixtures. Automated capture and installation tests do not cover every desktop environment, shell extension, network drive, filesystem or accessibility setup.
 

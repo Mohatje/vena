@@ -48,7 +48,7 @@ Use **Ctrl+1** for Details, **Ctrl+2** for Tiles, **Ctrl+3** for a multi-column 
 
 On Windows the tab strip doubles as the title bar. Right-click files, empty space, drives, pins and breadcrumbs for the classic shell menu, with a **Vena** submenu. The **…** button keeps Vena’s own folder actions close at hand. App and shortcut icons load for visible items. You can turn them off under Appearance.
 
-Each folder remembers the most recent view and sorting choice made there. Click a heading once to sort and again to reverse. To return to name order, choose **Reset folder sort** from the view menu. This preserves the view choice. Sorting a recursive search changes that search only. Search results show a relative **Location** by default. A dot means the search root. Hide this column in a search without changing the columns in regular folders.
+Each folder remembers the most recent view and sorting choice made there. Click a heading once to sort and again to reverse. To return to name order, choose **Reset folder sort** from the view menu. This preserves the view choice. View and sort changes in a recursive search last for that search. **Make this the default** changes the app default and keeps the folder’s own saved view. Search results show a relative **Location** by default. A dot means the search root. Hide this column in a search without changing the columns in regular folders.
 
 ## Terminals
 

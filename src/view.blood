@@ -96,7 +96,7 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
         v.space()
         if s.width>900.0 {
             let bg = v.style(ui.Style{radius:2.0,hover_bg:.Some(k.hover)})
-            v.row("command",ui.Box{w:.Fixed(126.0),h:.Fixed(23.0),align:.Center,gap:7.0,pad:ui.Insets.xy(9.0,0.0),style:bg}) { mut v =>
+            v.row("command",ui.Box{w:.Fixed(command_width()),h:.Fixed(23.0),align:.Center,gap:7.0,pad:ui.Insets.xy(9.0,0.0),style:bg}) { mut v =>
                 v.on_click(.Do(.Commands))
                 txt(mut v,"label","Commands",k.muted,12.5)
                 keycap(mut v,"mod",if std.os.macos() { "⌘ P" } else { "Ctrl P" },k)
@@ -660,7 +660,7 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             txt(mut v,"exit","Esc   Clear",k.quiet,11.5)
         }
         else if s.mode is .Menu && s.popup.kind is .Views | .Columns | .Appearance | .Panes | .CopyTo | .MoveTo | .SwitchTo {
-            line_text(mut v,"options",option_hint(s.popup.kind,s.width<850.0),.Fill,k.muted,11.5)
+            line_text(mut v,"options",option_hint(s.popup.kind,s.width<850.0,p.search!=""),.Fill,k.muted,11.5)
         }
         else if s.mode is .Find {
             line_text(mut v,"finding",if s.width>=770.0 {"Enter   Keep highlights       ↑ ↓   Previous / next       Esc   Cancel"} else {"Enter   Accept     ↑ ↓   Cycle     Esc   Cancel"},.Fill,k.muted,12.0)
