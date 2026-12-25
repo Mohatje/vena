@@ -29,10 +29,35 @@ def populate(count):
             pass
     print(folder, flush=True)
 
+def populate_tree():
+    root = workspace() / "project-tree"
+    if root.resolve() != root:
+        raise SystemExit("fixture tree must stay in the workspace")
+    root.mkdir(exist_ok=True)
+    for project in range(16):
+        for part in range(16):
+            folder = root / f"Project {project}" / f"Day {part:02}"
+            if folder.resolve() != folder:
+                raise SystemExit("unexpected path in fixture tree")
+            folder.mkdir(parents=True,exist_ok=True)
+            for i in range(128):
+                prefix = "Phase" if i % 8 == 0 else "sample"
+                ext = ("PNG", "jpg", "md")[i % 3]
+                path = folder / f"{prefix}-{i}-caf\u00e9.{ext}"
+                try:
+                    path.open("xb").close()
+                except FileExistsError:
+                    pass
+    print(root,flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--large", action="store_true")
+    parser.add_argument("--tree",action="store_true",help="also create 32,768 files across 273 directories")
     args = parser.parse_args()
+    if args.tree:
+        populate_tree()
     populate(1000)
     if args.large:
         populate(100000)

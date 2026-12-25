@@ -1,0 +1,101 @@
+namespace vena
+
+// Search siblings in small batches. Each reader lends at most one page of
+// entries and one open directory to the scanner. Merge in breadth-first order
+// so cancellation, early results and the result cap have predictable behavior.
+struct SearchPage {
+    handle:u64 = 0
+    found:Vec<Entry> = []
+    folders:Vec<str> = []
+    error:u32 = 0
+    invalid:u64 = 0
+}
+
+fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
+             slot:std.sync.Atomic<u64>,scanners:Scanners) -> SearchPage needs {Native} {
+    let page=SearchPage {handle}
+    let m=Meta {}
+    if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return page}
+    if page.handle==0 {
+        page.handle=Native.dir_open(path_in(job.path,rel),mut m)
+        if page.handle==0 {page.error=m.error;return page}
+    }
+    let bytes=std.buf.filled<u8>(4096,0)
+    for i in 0..1024u64 {
+        if i%128==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {break}
+        let n=Native.dir_next(page.handle,mut m,mut std.buf.slice_u8_mut(mut bytes,0,4096))
+        if n==0 {
+            Native.dir_close(page.handle)
+            page.handle=0
+            page.error=m.error
+            break
+        }
+        if !job.hidden && (m.flags&2)!=0 {continue}
+        let name=std.text.from_utf8_slice(std.buf.slice_u8(bytes,0,n)) ?? ""
+        if name=="" {page.invalid+=1;continue}
+        if (m.flags&13)==1 {page.folders.push(join(rel,name))}
+        let key=lower(name)
+        if !matches_query(terms,key) {continue}
+        if rel!="" {name=join(rel,name);key=lower(name)}
+        page.found.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})
+        if job.early && rel=="" && handle==0 && page.found.len()==64 {break}
+    }
+    page
+}
+
+fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
+                  output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
+    let reply=Reply {id:job.id,listing:Listing {},order:job.order}
+    let terms=std.text.split_whitespace(lower(job.search))
+    let width=std.tasks.Tasks.width()
+    let count=if width>=4 && std.tasks.Tasks.carrier_limit()>=32 {std.num.min(6u64,width/2)}else{1u64}
+    let queue:Vec<str>=[""]
+    let index=0u64
+    let missed=0u64
+    let invalid=0u64
+    let capped=false
+    let early=job.early
+    while index<queue.len() && !capped {
+        if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return reply}
+        let base=index
+        let end=std.num.min(index+count,queue.len())
+        let dirs:Vec<str>=[]
+        for i in index..end {dirs.push(std.mem.replace(mut queue[i],""))}
+        let pages=std.tasks.par_map(dirs) {dir=>read_page(job,terms,dir,0,slot,scanners)}
+        for page in move pages {
+            let rel=dirs[index-base]
+            while !capped && slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
+                if page.error!=0 {
+                    if index==0 {reply.listing.error=os_error(page.error)}
+                    else {missed+=1}
+                }
+                invalid+=page.invalid
+                for folder in move page.folders {
+                    if queue.len()<150000 {queue.push(move folder)}else{missed+=1}
+                }
+                for file in move page.found {
+                    reply.listing.files.push(move file)
+                    if early && reply.listing.files.len()==64 {
+                        send_early(job,reply.listing.files,output,host.load(.Acquire))
+                        early=false
+                    }
+                    if reply.listing.files.len()==25000 {capped=true;break}
+                }
+                if capped || page.handle==0 {break}
+                page=read_page(job,terms,rel,page.handle,slot,scanners)
+            }
+            if page.handle!=0 {Native.dir_close(page.handle)}
+            index+=1
+        }
+    }
+    if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) || reply.listing.error!="" {return reply}
+    if capped {reply.note="Showing the first 25,000 matches · narrow your search"}
+    else {
+        let skipped=if missed>0 { " · ${count_label(missed)} folders skipped" } else {""}
+        reply.note="Searched ${count_label(index)} folders$skipped"
+    }
+    if invalid>0 {reply.note.push(" · $invalid names skipped (invalid UTF-8)")}
+    arrange(mut reply.listing.files,Sort {})
+    reply.listing.index=order_index(reply.listing.files,job.order.by)
+    reply
+}

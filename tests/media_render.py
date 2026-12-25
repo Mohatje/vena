@@ -99,6 +99,26 @@ def test_orientation(exe,temp):
     print("verified all eight EXIF orientations",flush=True)
 
 
+def test_reduction(exe,temp):
+    # A one-pixel sample can turn a fine texture into spurious high-contrast
+    # patterns. Probe the actual rendered GPU cells, away from their edges.
+    from PIL import ImageStat
+    folder=temp/"Fine detail"
+    folder.mkdir()
+    width,height=3840,2160
+    for n,period in enumerate([3,5,9,11]):
+        lines=[bytes(28+198*((x//period+phase)%2) for x in range(width)) for phase in (0,1)]
+        data=b"".join(lines[y//period%2] for y in range(height))
+        sample=Image.frombytes("L",(width,height),data).convert("RGB")
+        for ext in ["jpg","png"]:
+            sample.save(folder/f"detail-{n}.{ext}",quality=95,compress_level=1)
+    im=capture(exe,temp,folder)
+    for (x,y),i in cells(im,8,"grid"):
+        stats=ImageStat.Stat(im.crop((x-36,y-19,x+37,y+20)))
+        assert 115 < stats.mean[0] < 141 and stats.stddev[0] < 9,(i,stats.mean,stats.stddev)
+    print("verified high-frequency JPEG and PNG reductions",flush=True)
+
+
 def test_platform(exe,temp):
     folder=temp/"Platform codecs"
     folder.mkdir()
@@ -164,6 +184,8 @@ def checks(exe,full,videos,formats):
         test_grids(exe,temp,full)
         test_orientation(exe,temp)
         test_damaged(exe,temp)
+        if os.name=="nt":
+            test_reduction(exe,temp)
         if formats:
             test_platform(exe,temp)
         if videos:

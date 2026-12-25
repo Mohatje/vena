@@ -39,7 +39,7 @@ CASES = {
     "open1": ("--bench-navigation", 1000), "open100": ("--bench-navigation", 100000),
 }
 EXTRA = ("scroll1","scroll100","scroll4k","scroll_warp","idle1","idle100")
-DIAGNOSTIC = {"model1":"", "model100":"", "keys":"-keys", "operations":"-ops"}
+DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "keys":"-keys", "operations":"-ops"}
 DEFAULT = [*CASES,"scroll100","mixed"]
 
 
@@ -119,10 +119,18 @@ def record(exe, case):
         from operations import exercise
         return exercise(exe,run),[]
     n=1000 if case.endswith("1") else 100000
-    if case.startswith("model"):
-        data,_=run(exe,[FIXTURES/str(n),str(n)])
+    if case.startswith("model") or case=="tree":
+        args=[FIXTURES/str(n),str(n)]
+        required={"search_ns","open_ns","complete_ns","sort_kind_ns","batch_roots_ns"}
+        if case=="model_media":
+            args=[FIXTURES/MIXED,"50000"]
+            required={"open_ns","sort_kind_ns","sort_size_ns","sort_modified_ns","sort_name_ns"}
+        elif case=="tree":
+            args=[FIXTURES/"project-tree","tree"]
+            required={"many_ns","specific_ns","none_ns"}
+        data,_=run(exe,args)
         values = {k+"_ns":int(v) for k,v in re.findall(r"^(\w+),(\d+),\d+\r?$",data,re.M)}
-        if not {"search_ns","open_ns","complete_ns","sort_kind_ns","batch_roots_ns"}<=values.keys():
+        if not required<=values.keys():
             raise ValueError(data)
         return values,[]
     idle=case.startswith("idle")

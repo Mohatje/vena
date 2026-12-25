@@ -124,7 +124,7 @@ fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent)
     if !sh.route_event(e,mut scene,mut s) {s.quitting=true}
 }
 fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
-    needs { ui.WindowHost, Native, std.sys.Stdio, std.sys.Fs } {
+    needs { ui.WindowHost, Native, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } {
     let scene = ui.Scene.open<Msg>(512,s.width,s.height)
     scene.prefer(.Instant)
     let empty = ui.engine.HostEvent {kind:0, mods:0, a:0, b:0, t_ns:0}

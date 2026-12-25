@@ -3,7 +3,7 @@ namespace vena
 // A standalone driver linked to the actual model and worker code in either
 // checkout. A single-threaded queue lets the caller time the completed action
 // even when the normal UI sends work to a background worker.
-fn pump(mut s:State,q:Pipeline) -> bool needs {Native} {
+fn pump(mut s:State,q:Pipeline) -> bool needs {Native,std.tasks.Tasks} {
     for _i in 0..10u64 {
         let _=watch_visible(mut s)
         submit(mut s,q.jobs,q.scans)
@@ -29,7 +29,7 @@ fn timing(label:str,begin:u64,count:u64) needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln("$label,$duration,$count")
 }
 
-fn models(path:str,n:u64) -> u8 needs {Native,std.sys.Stdio} {
+fn models(path:str,n:u64) -> u8 needs {Native,std.tasks.Tasks,std.sys.Stdio} {
     let s=State {peek:false}
     defer close_watches(mut s)
     let q=Pipeline.new(true)
@@ -69,6 +69,8 @@ fn models(path:str,n:u64) -> u8 needs {Native,std.sys.Stdio} {
         if !valid_order(s.active()) || s.active().name()!=selected || s.active().marked.len()!=3 {return 7}
         if s.active().rows.len()!=n {return 8}
     }
+    // The media fixture has genuinely heterogeneous sizes and types.
+    if n==50000 {return 0}
     start=std.perf.now_ns()
     s.tabs[0].panes[0].select_all()
     timing("mark_all",start,s.active().marked.len())
@@ -77,6 +79,10 @@ fn models(path:str,n:u64) -> u8 needs {Native,std.sys.Stdio} {
     let paths=s.active().selection()
     timing("all_paths",start,paths.len())
     if paths.len()!=n {return 10}
+    start=std.perf.now_ns()
+    let full=s.active().file_job(.Copy)
+    timing("all_copy_plan",start,full.paths.len())
+    if full.listed.len()!=n || full.paths!=paths {return 36}
     start=std.perf.now_ns()
     let roots=selected_roots(paths)
     timing("batch_roots",start,roots.len())
@@ -144,13 +150,48 @@ fn models(path:str,n:u64) -> u8 needs {Native,std.sys.Stdio} {
     if !pump(mut s,q) {return 26}
     timing("complete",start,s.completion.choices.len())
     if s.completion.choices.is_empty() {return 27}
+    if n==100000 {
+        s.mode=.Browse
+        start=std.perf.now_ns()
+        s.go(Spot {path:path.clone(),search:"sample"})
+        if !pump(mut s,q) {return 34}
+        timing("search_limit",start,s.active().rows.len())
+        if s.active().rows.len()!=25000 || !valid_order(s.active()) {return 35}
+    }
+    0
+}
+
+fn nested_queries(path:str) -> u8 needs {Native,std.tasks.Tasks,std.sys.Stdio} {
+    let s=State {peek:false}
+    defer close_watches(mut s)
+    let q=Pipeline.new(true)
+    defer q.release()
+    defer q.close()
+    s.visit(path.clone())
+    if !pump(mut s,q) || s.active().rows.len()!=16 {return 28}
+    for terms in ["phase *.png","*.jpg","nomatch *.md"] {
+        let start=std.perf.now_ns()
+        s.go(Spot {path:path.clone(),search:terms.clone()})
+        if !pump(mut s,q) {return 29}
+        let n=s.active().rows.len()
+        timing(if terms=="*.jpg" {"many"} else if terms=="phase *.png" {"specific"} else {"none"},start,n)
+        let expected=if terms=="*.jpg" {11008u64}else if terms=="phase *.png" {1536u64}else{0u64}
+        if n!=expected || !valid_order(s.active()) {return 30}
+        for id in s.active().rows {
+            let item=s.active().files[id]
+            if !item.name.starts_with("Project ") || parent(parent(item.name))=="" {return 31}
+            if terms=="phase *.png" && (!item.key.contains("phase") || !item.key.ends_with(".png")) {return 32}
+            if terms=="*.jpg" && !item.key.ends_with(".jpg") {return 33}
+        }
+    }
     0
 }
 
 pub fn main() -> u8 {
-    provide { Native,std.sys.Host } {
+    provide { Native,std.sys.Host,std.tasks.Tasks=std.tasks.PoolTasks } {
         let args=std.os.args()
         if args.len()!=2 {return 1}
+        if args[1]=="tree" {return nested_queries(args[0])}
         let n=std.num.parse_u64(args[1]) ?? 0
         models(args[0],n)
     }

@@ -2,7 +2,7 @@ namespace vena
 
 // Drive the same bounded channels, file adapter and reply application as the
 // desktop loop. The synchronous scheduler makes each step deterministic.
-fn drain(mut s:State,q:Pipeline) needs {Native} {
+fn drain(mut s:State,q:Pipeline) needs {Native,std.tasks.Tasks} {
     for _i in 0..24u64 {
         q.service(s)
         let _=transfers(mut s,q.writes,q.done)
@@ -16,7 +16,7 @@ fn drain(mut s:State,q:Pipeline) needs {Native} {
     assert false
 }
 test "keyboard to worker to both panes on a real directory" {
-    provide { Native,ui.WindowHost,std.sys.SystemFs,std.sys.SystemEnv } {
+    provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,ui.WindowHost,std.sys.SystemFs,std.sys.SystemEnv } {
         let temp=std.r#test.TempDir.with_prefix("vena")?
         let dir=temp.path()
         defer temp.close_quiet()

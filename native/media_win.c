@@ -70,7 +70,9 @@ uint32_t vena_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
     IWICBitmapSource *source=(IWICBitmapSource*)frame;
     if (SUCCEEDED(hr) && (w!=width || h!=height)) {
         hr=IWICImagingFactory_CreateBitmapScaler(f,&scaler);
-        if (SUCCEEDED(hr)) hr=IWICBitmapScaler_Initialize(scaler,source,w,h,WICBitmapInterpolationModeLinear);
+        // Area filtering prevents high-frequency patterns folding into false
+        // details in the thumbnails and inspector when reducing large images.
+        if (SUCCEEDED(hr)) hr=IWICBitmapScaler_Initialize(scaler,source,w,h,WICBitmapInterpolationModeFant);
         source=(IWICBitmapSource*)scaler;
     }
     if (SUCCEEDED(hr)) {

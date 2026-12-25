@@ -155,3 +155,41 @@ test "collision lookup still checks aliases and chooses the first unoccupied slo
         assert std.sys.Fs.read_text(join(dest,"Test (43).txt"))?==""
     }
 }
+
+// Exercise the same fork -> command channel -> parallel copy path as the
+// desktop. A 1-carrier runtime services the queue synchronously.
+test "the file worker can finish and join after a nested batch of small copies" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-writer")?
+        defer temp.close_quiet()
+        let source=join(temp.path(),"Sources")
+        let target=join(temp.path(),"Dest")
+        assert Native.create(source,1)==0 && Native.create(target,1)==0
+        for i in 0..18u64 {std.sys.write_text(join(source,"$i.bin"),"sample $i")?}
+        let p=Pane {path:source.clone(),files:read_folder(source,Sort {}).files}
+        p.rescan(false)
+        p.select_all()
+        Native.start()
+        let result=Outcome {kind:.Copy}
+        if std.tasks.Tasks.width()>=2 && std.tasks.Tasks.carrier_limit()>=5 {
+            let input=std.sync.Channel.new<Job>(1)
+            let output=std.sync.Channel.new<Outcome>(1)
+            let host=std.sync.Atomic.new<u64>(0)
+            scope(max_concurrency=2) {
+                let writer=fork {change_worker(input,output,host)}
+                let _=input.send(p.file_job(.Copy,target.clone()))
+                input.close()
+                if output.recv_timeout(10000000000) is .Ok(done) {result=move done}
+                output.close()
+                let _=writer.join()
+            }
+            input.release()
+            output.release()
+        } else {result=execute(p.file_job(.Copy,target.clone()))}
+        assert result.completed==18 && result.undo.items.len()==18 && result.skipped==0
+        for i in 0..18u64 {
+            assert std.sys.Fs.read_text(join(target,"$i.bin"))?=="sample $i"
+            assert std.sys.Fs.read_text(join(source,"$i.bin"))?=="sample $i"
+        }
+    }
+}

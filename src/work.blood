@@ -12,7 +12,7 @@ struct Work {
     completion: bool = false
     prefix: str = ""
     // Populated only for an in-memory sort of an existing listing.
-    snapshot:Vec<Entry> = []
+    sort:Option<SortInput> = .None
 }
 struct Reply {
     id: u64
@@ -63,108 +63,75 @@ fn matches_query(terms:Vec<str>,key:str) -> bool {
     true
 }
 
-fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native} {
+fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
     let reply=Reply {id:job.id,listing:Listing {},order:job.order}
-    if !job.snapshot.is_empty() {
+    if job.sort is .Some(data) {
         if slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
-            reply.listing.index=order_index(job.snapshot,job.order.by)
+            reply.listing.index=data.order()
         }
         return reply
     }
-    let recursive=job.search!=""
-    let terms=std.text.split_whitespace(lower(job.search))
-    let queue:Vec<str>=[""]
-    let dir_index=0u64
-    let missed=0u64
+    if job.search!="" {
+        return search_folders(job,slot,scanners,output,host)
+    }
+    if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return reply}
     let invalid=0u64
     let count=0u64
-    let first=if recursive {64u64}else{384u64}
-    let early=job.early
     let bufname=std.buf.filled<u8>(4096,0)
-    while dir_index<queue.len() {
-        if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) { return reply }
-        let rel=std.mem.replace(mut queue[dir_index],"")
-        let path=path_in(job.path,rel)
-        dir_index+=1
-        let m=Meta {}
-        let dir=Native.dir_open(path,mut m)
-        if dir==0 {
-            if m.error!=0 && dir_index==1 {
-                if !recursive && !job.completion && Native.is_file(job.path)!=0 {
-                    reply.target=leaf(job.path)
-                    reply.listing=read_folder(parent(job.path),Sort {})
-                    reply.listing.index=order_index(reply.listing.files,job.order.by)
-                    // FindFirstFile returns the on-disk spelling. A typed
-                    // path may have different casing on Windows.
-                    let folded=lower(reply.target)
-                    let actual=""
-                    for entry in reply.listing.files {
-                        if entry.name==reply.target {actual=entry.name.clone();break}
-                        if std.os.windows() && actual=="" && entry.key==folded {actual=entry.name.clone()}
-                    }
-                    if actual!="" { reply.target=move actual }
-                    else if reply.listing.error=="" { reply.listing.error="File no longer listed in its folder" }
-                } else { reply.listing.error=os_error(m.error) }
-                return reply
-            }
-            if m.error!=0 { missed+=1 }
-            continue
-        }
-        let capped=false
-        loop {
-            let n=Native.dir_next(dir,mut m,mut std.buf.slice_u8_mut(mut bufname,0,4096))
-            if n==0 {break}
-            count+=1
-            if count%128==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {
-                Native.dir_close(dir)
-                return reply
-            }
-            let name=std.text.from_utf8_slice(std.buf.slice_u8(bufname,0,n)) ?? ""
-            if name=="" {invalid+=1;continue}
-            if recursive {
-                if !job.hidden && (m.flags&2)!=0 {continue}
-                if (m.flags&13)==1 {
-                    if queue.len()<150000 {queue.push(join(rel,name))}else{missed+=1}
-                }
-                if !matches_query(terms,lower(name)) {continue}
-                if rel!="" {name=join(rel,name)}
-            }
-            if job.completion && !job.hidden && (m.flags&2)!=0 {continue}
-            let key=lower(name)
-            if job.completion && !key.starts_with(job.prefix) {continue}
-            reply.listing.files.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})
-            if job.completion && reply.listing.files.len()>=256 {
-                reply.note="More names available"
-                break
-            }
-            if early && reply.listing.files.len()==first {
-                send_early(job,reply.listing.files,output,host.load(.Acquire))
-                early=false
-            }
-            if recursive && reply.listing.files.len()>=25000 {capped=true;break}
-        }
-        Native.dir_close(dir)
-        if capped {reply.note="Showing the first 25,000 matches · narrow your search";break}
+    let m=Meta {}
+    let dir=Native.dir_open(job.path,mut m)
+    if dir==0 {
         if m.error!=0 {
-            if dir_index==1 { reply.listing.error=os_error(m.error);return reply }
-            missed+=1
+            if !job.completion && Native.is_file(job.path)!=0 {
+                reply.target=leaf(job.path)
+                reply.listing=read_folder(parent(job.path),Sort {})
+                reply.listing.index=order_index(reply.listing.files,job.order.by)
+                // FindFirstFile returns the on-disk spelling. A typed
+                // path may have different casing on Windows.
+                let folded=lower(reply.target)
+                let actual=""
+                for entry in reply.listing.files {
+                    if entry.name==reply.target {actual=entry.name.clone();break}
+                    if std.os.windows() && actual=="" && entry.key==folded {actual=entry.name.clone()}
+                }
+                if actual!="" { reply.target=move actual }
+                else if reply.listing.error=="" { reply.listing.error="File no longer listed in its folder" }
+            } else { reply.listing.error=os_error(m.error) }
+        }
+        return reply
+    }
+    loop {
+        let n=Native.dir_next(dir,mut m,mut std.buf.slice_u8_mut(mut bufname,0,4096))
+        if n==0 {break}
+        count+=1
+        if count%128==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {
+            Native.dir_close(dir)
+            return reply
+        }
+        let name=std.text.from_utf8_slice(std.buf.slice_u8(bufname,0,n)) ?? ""
+        if name=="" {invalid+=1;continue}
+        if job.completion && !job.hidden && (m.flags&2)!=0 {continue}
+        let key=lower(name)
+        if job.completion && !key.starts_with(job.prefix) {continue}
+        reply.listing.files.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})
+        if job.completion && reply.listing.files.len()>=256 {
+            reply.note="More names available"
+            break
+        }
+        if job.early && reply.listing.files.len()==384 {
+            send_early(job,reply.listing.files,output,host.load(.Acquire))
         }
     }
-    if recursive && reply.note=="" {
-        let skipped=if missed>0 { " · ${count_label(missed)} folders skipped" } else {""}
-        reply.note="Searched ${count_label(dir_index)} folders$skipped"
-    }
-    if invalid>0 {
-        if reply.note!="" {reply.note.push(" · ")}
-        reply.note.push("$invalid names skipped (invalid UTF-8)")
-    }
+    Native.dir_close(dir)
+    if m.error!=0 {reply.listing.error=os_error(m.error);return reply}
+    if invalid>0 {reply.note="$invalid names skipped (invalid UTF-8)"}
     if slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
         arrange(mut reply.listing.files,Sort {})
         reply.listing.index=order_index(reply.listing.files,job.order.by)
     }
     reply
 }
-fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>,slot:std.sync.Atomic<u64>,scanners:Scanners) needs {Native} {
+fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>,slot:std.sync.Atomic<u64>,scanners:Scanners) needs {Native,std.tasks.Tasks} {
     loop {
         let job=try {input.recv()?} catch {std.sync.ChannelClosed {}=>break}
         if scanners.stop.load(.Acquire) {break}
@@ -184,7 +151,7 @@ fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
             if req.id==0 || req.sent {continue}
             let work=Work {id:req.id,path:req.to.path.clone(),order:s.tabs[t].panes[i].order,
                 search:req.to.search.clone(),hidden:s.hidden,early:req.how is .Open && req.to.focus==""}
-            if req.sort_only {work.snapshot=s.tabs[t].panes[i].files.clone()}
+            if req.sort_only {work.sort=.Some(sort_input(s.tabs[t].panes[i].files,work.order.by))}
             if jobs.try_send(move work) is .Ok(_) { s.tabs[t].panes[i].pending.sent=true }
         }
     }

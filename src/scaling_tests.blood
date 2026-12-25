@@ -164,7 +164,7 @@ test "key prefix sorts like natural comparison with ties, padding and extreme di
 }
 
 test "a pending metadata sort can be replaced without corrupting the visible order" {
-    provide { Native } {
+    provide { Native,std.tasks.Tasks=std.tasks.PoolTasks } {
         let s=State {seq:1}
         let q=Pipeline.new(true)
         defer q.release()
@@ -244,7 +244,7 @@ test "sibling fast path preserves order, deduplication and parent coverage" {
 }
 
 test "Tab completes against a clean listing and reads new names after a notification" {
-    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
         let temp=std.r#test.TempDir.with_prefix("vena")?
         let dir=sys_path(9,temp.path())
         defer temp.close_quiet()

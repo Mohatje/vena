@@ -293,9 +293,9 @@ fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
             if p.top>=g.last_top+page/2 {1} else if g.last_top>=p.top+page/2 {-1} else {0}
         } else {0}
         // Two consecutive page moves on a watched local folder justify
-        // prefetching up to half a page, strictly behind all visible work.
+        // prefetching up to one more page, strictly behind all visible work.
         let margin=if direction!=0 && direction==g.direction {
-            std.num.clamp(page/2,m.cols,36u64)
+            std.num.max(m.cols,std.num.min(page,64u64))
         } else {m.cols}
         let before=if direction<0 {margin}else{m.cols}
         let after=if direction>0 {margin}else{m.cols}
@@ -429,7 +429,16 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
     if signature!=s.gallery.signature {
         let plan=std.mem.replace(mut s.gallery,Gallery {})
         plan.prepare(s,move signature)
-        q.generation.store(plan.epoch,.Release)
+        // A prefetched row is often the next visible row. Keep those
+        // decodes alive when every outstanding key is still wanted.
+        let carry= !plan.inflight.is_empty()
+        for key in plan.inflight.items_view() {
+            if !plan.wanted.contains(key) {carry=false;break}
+        }
+        if carry {
+            let epoch=q.generation.load(.Acquire)
+            for task in mut plan.order {task.epoch=epoch}
+        } else {q.generation.store(plan.epoch,.Release)}
         s.gallery=move plan
         changed=true
     }
@@ -444,7 +453,8 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         if q.pictures.try_recv() is .Ok(reply) {s.gallery.receive(move reply)}
         else {break}
     }
-    while s.gallery.next<s.gallery.order.len() && s.gallery.inflight.len()<TILE_QUEUE {
+    let limit=if s.gallery.order.len()>s.gallery.foreground+24 && q.readers>=8 {40u64} else {TILE_QUEUE}
+    while s.gallery.next<s.gallery.order.len() && s.gallery.inflight.len()<limit {
         let order=s.gallery.order[s.gallery.next]
         if s.gallery.cache.contains(order.key) || s.gallery.inflight.contains(order.key) {
             s.gallery.next+=1
