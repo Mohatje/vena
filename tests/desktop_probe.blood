@@ -41,6 +41,7 @@ fn trial_shot(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>,name:str)
     prepare_dates(mut s)
     let k=render_frame(mut s,mut sh,mut scene)
     let _=sh.present_offscreen(mut scene,k,false)
+    if sh.has_pending_offscreen() {std.sys.Stdio.eprintln("Pending frame $name");return false}
     std.sys.Stdio.eprintln("capture $name: ${s.width} x ${s.height} · ${s.window.applied}%")
     sh.screenshot("$name.png")
 }
@@ -64,6 +65,7 @@ fn trial() -> u8 needs {Trial,ui.WindowHost,Native,std.sys.Stdio} {
     s.window.custom=true
     sync_caption(mut s)
     if !trial_shot(mut s,mut sh,mut scene,"initial") {return 4}
+    let pass=0u64
     for scale in [100u64,125u64,80u64,160u64,100u64] {
         if !trial_drain(mut s,mut sh,mut scene,1210,740,0) {return 5}
         s.zoom=scale
@@ -74,13 +76,16 @@ fn trial() -> u8 needs {Trial,ui.WindowHost,Native,std.sys.Stdio} {
             let w=if step==0 {1040u32} else if step==1 {1560u32} else if step==2 {672u32} else {615u32+step*44}
             let h=if step<2 {820u32} else {365u32+step*17}
             if !trial_drain(mut s,mut sh,mut scene,w,h,0) {return 7}
-            if step<3 && !trial_shot(mut s,mut sh,mut scene,"scale-$scale-$step") {return 8}
+            if step<3 && !trial_shot(mut s,mut sh,mut scene,"scale-$pass-$step") {return 8}
         }
+        let number=0u64
         for button in [1u32,2u32,3u32,2u32,1u32,0u32] {
             if !trial_drain(mut s,mut sh,mut scene,0,0,button) {std.sys.Stdio.eprintln("Stuck button ${s.window.hot} wanted $button");return 9}
             if s.window.hot!=button || s.window.down || s.window.command!=0 {return 10}
-            if !trial_shot(mut s,mut sh,mut scene,"hot-$scale-$button") {return 11}
+            if !trial_shot(mut s,mut sh,mut scene,"hot-$pass-$number") {return 11}
+            number+=1
         }
+        pass+=1
     }
     0
 }

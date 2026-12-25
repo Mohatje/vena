@@ -26,18 +26,20 @@ def main():
 
 
 def verify(folder):
-    for scale in [100,125,80,160]:
+    for index,scale in enumerate([100,125,80,160,100]):
         samples=[]
-        for button in range(4):
-            with Image.open(folder/f"hot-{scale}-{button}.png") as im:
+        for frame in range(6):
+            with Image.open(folder/f"hot-{index}-{frame}.png") as im:
                 w,h=im.size
                 factor=w/(615+19*44)
                 samples.append([im.getpixel((round(w-factor*x),round(6*factor)))[:3] for x in (110,67,23)])
-        assert len(set(samples[0]))==1,samples
-        for button,pixels in enumerate(samples[1:]):
-            assert [i for i in range(3) if pixels[i]!=samples[0][i]]==[button],(scale,button,samples)
+        neutral=samples[-1]
+        assert len(set(neutral))==1,samples
+        for frame,button in enumerate((0,1,2,1,0)):
+            changed=[i for i in range(3) if samples[frame][i]!=neutral[i]]
+            assert changed==[button],(index,scale,frame,button,samples)
         for i,width in enumerate((1040,1560,672)):
-            with Image.open(folder/f"scale-{scale}-{i}.png") as im:
+            with Image.open(folder/f"scale-{index}-{i}.png") as im:
                 w,h=im.size
                 assert abs(w/width-factor)<.004
                 assert abs(h/(820 if i<2 else 365+i*17)-factor)<.004
