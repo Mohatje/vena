@@ -1,0 +1,12 @@
+namespace vena
+test "read working directory as typed entries" {
+    provide { Native } {
+        let cwd = sys_path(8)
+        assert cwd.len() > 0
+        let paths = read_folder(cwd, Sort {})
+        assert paths.error == "" && !paths.files.is_empty()
+        let missing = read_folder(join(cwd, "__vena_missing_e96f3d9d__"), Sort {})
+        assert missing.error.len() > 0
+        assert sys_path(0).len() > 0
+    }
+}

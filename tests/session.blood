@@ -1,0 +1,127 @@
+namespace vena
+
+// Intensive, opt-in GUI test. All entries live in memory.
+// Keep this independent of the desktop clipboard, settings and file operations.
+test "long desktop session with repeated split, tab, mark, filter and field cycles" {
+    if !std.os.windows() {return}
+    provide { Native, ui.WindowHost, std.sys.Host } {
+        let listing=Listing {}
+        for i in 0..1024u64 {
+            let name=if i%8==0 {"Design $i.md"}else{"Data $i.txt"}
+            listing.files.push(Entry {name:name.clone(),key:lower(name),bytes:i*17,stamp:133500000000000000})
+        }
+        arrange(mut listing.files,Sort {})
+        let s=State {now_ms:1000}
+        s.visit("fixture")
+        assert s.tabs[0].panes[0].finish(1,listing.clone(),false)
+        let sh=ui.Window.open(s.width,s.height,"Vena session test",.Dark,.Standard {start_hidden:true})
+        assert sh.is_open()
+        defer sh.close()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        let clock=Timing {begin:std.perf.now_ns(),navigate:false}
+        for cycle in 0..6400u64 {
+            let at=cycle*127%1022
+            type_in(mut s,sh,mut scene,"${at+1}G")
+            assert s.active().cursor==at
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_SPACE)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_SPACE)
+            assert s.active().marked.len()==2 && s.active().cursor==at+2
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+            let selected=s.active().name()
+            type_in(mut s,sh,mut scene,"/des")
+            assert s.active().rows.len()==128
+            paint(mut s,mut sh,mut scene)
+            type_in(mut s,sh,mut scene,"ign")
+            assert s.active().rows.len()==128
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+            assert s.active().name()==selected
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_F2)
+            paint(mut s,mut sh,mut scene)
+            type_in(mut s,sh,mut scene,"Draft")
+            assert s.edit.value.starts_with("Draft")
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_F4)
+            assert s.split() && s.side()==1
+            let id=s.active().pending.id
+            assert s.tabs[0].panes[1].finish(id,listing.clone(),false)
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,50,1)
+            assert s.active().grid
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)
+            assert s.side()==0 && !s.active().grid
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_F4)
+            assert !s.split() && s.active().name()==selected
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,116,1)
+            let tab_id=s.active().pending.id
+            assert s.tabs.len()==2 && s.tabs[1].panes[0].finish(tab_id,listing.clone(),false)
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,112,1)
+            type_in(mut s,sh,mut scene,"sort")
+            assert s.mode is .Palette
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+            press(mut s,sh,mut scene,119,1)
+            assert s.active().name()==selected && s.tabs.len()==1
+            assert s.active().marked.len()==0 && s.active().rows.len()==1024
+            assert !s.quitting && !s.transfer.active && s.mode is .Browse
+            paint(mut s,mut sh,mut scene)
+            assert readback(mut clock,sh)
+            if (cycle+1)%640==0 {
+                std.sys.Stdio.eprintln("session_cycles=${cycle+1} readbacks=${clock.readbacks} elapsed_ms=${(std.perf.now_ns()-clock.begin)/1000000}")
+            }
+        }
+    }
+}
+// The close request reaches the normal loop while a real copy is pending.
+// Exercise the same worker join and delayed shutdown as the visible app.
+test "closing during a transfer finishes every file and joins the workers" {
+    if !std.os.windows() {return}
+    provide { Native, ui.WindowHost, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-session")?
+        let root=temp.path()
+        defer temp.close_quiet()
+        let paths:Vec<str>=[]
+        for i in 0..96u64 {
+            let path=join(root,"Résumé $i.txt")
+            std.sys.write_text(path,"record $i")?
+            paths.push(move path)
+        }
+        let sh=ui.Window.open(1200.0,750.0,"Vena close test",.Dark,.Standard {start_hidden:true})
+        assert sh.is_open()
+        defer sh.close()
+        let host=sh.host_handle()
+        assert host!=0
+        for pass in 0..2u64 {
+            let serial=pass==0
+            if !serial && (std.tasks.Tasks.width()<2 || std.tasks.Tasks.carrier_limit()<5) {continue}
+            let dest=join(root,"Copies $pass")
+            assert Native.create(dest,1)==0
+            let s=State {now_ms:1000}
+            s.visit(root.clone())
+            assert s.tabs[0].panes[0].finish(1,read_folder(root,Sort {}),false)
+            queue_job(mut s,Job {kind:.Copy,paths:paths.clone(),dest:dest.clone()})
+            assert s.transfer.queued && s.transfer.active
+            s.quitting=true
+            let q=Pipeline.new(serial)
+            let status=run_workers(mut s,mut sh,Options {},host,q,q.jobs,q.results,q.looks,q.looked,q.writes,q.done,q.scans,q.thumbs,q.pictures,q.generation,q.heavy)
+            q.release()
+            assert status==0 && s.quitting && !s.transfer.active && !s.transfer.closing
+            assert s.transfer.undo.len()==1 && s.transfer.undo[0].items.len()==96
+            for i in 0..paths.len() {
+                let name=leaf(paths[i])
+                assert std.sys.Fs.read_text(paths[i])?=="record $i"
+                assert std.sys.Fs.read_text(join(dest,name))?=="record $i"
+            }
+            std.sys.Stdio.eprintln("closed_after=96 serial=$serial")
+        }
+    }
+}

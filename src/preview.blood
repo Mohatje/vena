@@ -1,0 +1,77 @@
+namespace vena
+
+fn description(e:Entry) -> str {
+    if e.folder() { return if e.link() {"Folder link"} else {"Folder"} }
+    let ext=extension(e.name)
+    if ext.is_empty() || ext.len()>15 { return "File" }
+    "${std.text.upper(ext)} file"
+}
+fn pair(mut v:ui.View<Msg>,key:str,value:str,k:Ink) {
+    v.row(key,ui.Box{align:.Center,h:.Fixed(18.0),gap:8.0}) { mut v =>
+        txt(mut v,"key",key,k.quiet,12.0)
+        line_text(mut v,"value",value,.Fill,k.normal,12.0,ui.FACE_REGULAR,.Right)
+    }
+}
+fn preview_body(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    let a=s.inspect.view
+    if !s.inspect.texture.is_none() {
+        let scale=std.num.min(1.0f32,std.num.min((m.peek-22.0)/a.width.to_f32(),(m.body-164.0)/a.height.to_f32()))
+        let size=ui.Size {w:a.width.to_f32()*scale,h:a.height.to_f32()*scale}
+        v.row("image",ui.Box{align:.Center,justify:.Center,h:.Fixed(size.h+16.0)}) { mut v =>
+            v.image("frame",size,s.inspect.texture)
+        }
+    }
+    if a.note!="" {
+        v.row("note",ui.Box{h:.Fixed(23.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),style:v.style(ui.Style{bg:.Some(k.base)})}) { mut v =>
+            line_text(mut v,"label",a.note,.Fill,k.muted,11.5)
+        }
+    }
+    if a.children.is_empty() && a.lines.is_empty() { return }
+    // A separate scroll identity resets position whenever the cursor changes.
+    v.scroll("body${s.inspect.id}",ui.Box{h:.Fill,pad:ui.Insets.xy(7.0,4.0),style:v.style(ui.Style{clip_children:true})}) { mut v =>
+        for i in 0..a.children.len() {
+            let item=a.children[i]
+            v.row_ix(i,ui.Box{h:.Fixed(20.0),align:.Center,gap:7.0,pad:ui.Insets.xy(3.0,0.0),
+                style:v.style(ui.Style{hover_bg:.Some(k.hover),clip_children:true})}) { mut v =>
+                v.on_click(.Child(s.inspect.id,i))
+                entry_icon(mut v,item,k,14.0)
+                line_text(mut v,"file",item.name,.Fill,if item.hidden(){k.quiet}else{k.normal},12.0)
+                if !item.folder() { txt(mut v,"bytes",human_bytes(item.bytes),k.quiet,11.0,ui.FACE_MONO) }
+            }
+        }
+        for i in 0..a.lines.len() {
+            v.row_ix(i,ui.Box{align:.Center,h:.Fixed(17.0),gap:8.0,style:v.style(ui.Style{clip_children:true})}) { mut v =>
+                line_text(mut v,"number","${i+1}",.Fixed(22.0),k.quiet,10.5,ui.FACE_MONO,.Right)
+                let line=a.lines[i]
+                let color=if line.starts_with("//")||line.starts_with("#") {k.green}else{k.normal}
+                line_text(mut v,"text",line,.Fill,color,11.5,ui.FACE_MONO)
+            }
+        }
+    }
+}
+fn preview(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    let p=s.active()
+    let surface=tray(mut v,k,false)
+    v.col("preview",ui.Box{w:.Fixed(m.peek),h:.Fill,style:surface}) { mut v =>
+        v.row("title",ui.Box{h:.Fixed(PATH_H-1.0),gap:7.0,align:.Center,pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
+            if p.cursor<p.rows.len() {
+                let e=p.row(p.cursor)
+                entry_icon(mut v,e,k)
+                line_text(mut v,"title",leaf(e.name),.Fill,k.text,12.5,ui.FACE_SEMIBOLD)
+            } else { txt(mut v,"label","Preview",k.muted,12.0); v.space() }
+            tool(mut v,"close","close",.Do(.Preview),k,.Plain,20.0)
+        }
+        line_h(mut v,"rule",k.hair)
+        if p.cursor<p.rows.len() {
+            let e=p.row(p.cursor)
+            v.col("meta",ui.Box{pad:ui.Insets.xy(10.0,7.0),gap:2.0}) { mut v =>
+                pair(mut v,"Type",description(e),k)
+                if !e.folder() { pair(mut v,"Size","${human_bytes(e.bytes)}  ·  ${count_label(e.bytes)} B",k) }
+                if s.inspect.view.dimensions!="" { pair(mut v,"Dimensions",s.inspect.view.dimensions,k) }
+                pair(mut v,"Modified",s.dates.get(e.stamp) ?? "—",k)
+            }
+            line_h(mut v,"edge",k.hair)
+            if s.inspect.done { preview_body(s,mut v,k,m) }
+        }
+    }
+}

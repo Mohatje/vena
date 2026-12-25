@@ -1,0 +1,99 @@
+namespace vena
+test "a quiet reload preserves marks, selection, filter, and a scrolled viewport" {
+    let p=Pane {}
+    p.begin(1,Spot {path:"temp"},.Open)
+    assert p.finish(1,sample(),false)
+    p.mark(1)
+    p.top=2
+    let spot=p.spot()
+    p.begin(2,move spot,.Reload)
+    p.pending.quiet=true
+    let listing=sample()
+    listing.files.push(Entry {name:"more",key:"more"})
+    assert p.finish(2,move listing,false)
+    assert p.marked.len()==1 && p.selection()[0]==join("temp","readme.md")
+    assert p.top==2 && p.cursor==0
+}
+test "working directory notifications and recursive searches track real files" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let w=Native.watch(dir)
+        defer Native.unwatch(w)
+        let a=join(dir,"sub")
+        assert Native.create(a,1)==0
+        assert Native.create(join(a,"Needle.txt"),0)==0
+        assert Native.create(join(dir,".needle.txt"),0)==0
+        assert Native.create(join(dir,"Needle.md"),0)==0
+        if w!=0 {
+            let since=std.perf.now_ns()
+            let fired=false
+            while std.perf.now_ns()-since<250000000 {
+                if Native.changed(w)==1 { fired=true;break }
+            }
+            assert fired
+        }
+        let scans=Scanners {}
+        scans.left.store(1,.Release)
+        let replies=std.sync.Channel.new<Reply>(5)
+        let job=Work {id:1,path:dir.clone(),order:Sort {},search:"needle *.txt"}
+        let result=scan(job,scans.left,scans,replies,0)
+        assert result.listing.files.len()==1 && result.listing.files[0].name==join("sub","Needle.txt")
+        job.hidden=true
+        assert scan(job,scans.left,scans,replies,0).listing.files.len()==2
+        scans.left.store(0,.Release)
+        assert scan(job,scans.left,scans,replies,0).listing.files.is_empty()
+        replies.close()
+        replies.release()
+    }
+}
+test "a partial result commits history once and honours a changed cursor" {
+    let s=State {}
+    s.visit("one")
+    assert accept(mut s,Reply {id:1,listing:sample()})
+    s.visit("two")
+    assert accept(mut s,Reply {id:2,listing:sample(),early:true})
+    assert s.active().pending.streaming
+    move_cursor(mut s,2)
+    assert accept(mut s,Reply {id:2,listing:sample()})
+    assert s.active().pending.id==0 && s.active().name()=="todo.md"
+    assert s.active().back.len()==1
+}
+test "clicking the first item in an early batch pins it when the full sort arrives" {
+    let s=State {}
+    s.visit("partial")
+    let first=Listing {files:[Entry {name:"todo.md",key:"todo.md"}]}
+    assert accept(mut s,Reply {id:1,listing:first,early:true})
+    pick(mut s,0,0)
+    assert s.active().chosen
+    assert accept(mut s,Reply {id:1,listing:sample()})
+    assert s.active().name()=="todo.md" && s.active().cursor==2
+}
+test "direct paths reveal just the requested hidden file and preserve its spelling" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-dot")?
+        defer temp.close_quiet()
+        let dir=temp.path()
+        assert Native.create(join(dir,".Secrets"),0)==0
+        assert Native.create(join(dir,".More"),0)==0
+        assert Native.create(join(dir,"visible"),0)==0
+        let file=join(dir,if std.os.windows() {".secrets"}else{".Secrets"})
+        let s=State {}
+        s.visit(file.clone())
+        let scans=Scanners {}
+        scans.left.store(1,.Release)
+        let replies=std.sync.Channel.new<Reply>(1)
+        let job=Work {id:1,path:file.clone(),order:Sort {}}
+        let result=scan(job,scans.left,scans,replies,0)
+        replies.close()
+        replies.release()
+        assert accept(mut s,move result)
+        assert s.active().path==dir && s.active().name()==".Secrets" && !s.hidden
+        assert s.active().rows.len()==2
+        act(mut s,.Hide)
+        assert s.active().rows.len()==3
+        act(mut s,.Hide)
+        assert s.active().rows.len()==1 && s.active().name()=="visible"
+    }
+}

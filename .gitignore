@@ -1,0 +1,10 @@
+/.local/
+/.blood/
+/out/
+/build/
+/dist/
+/target/
+*.pdb
+__pycache__/
+*.pyc
+.DS_Store

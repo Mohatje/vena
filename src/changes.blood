@@ -1,0 +1,362 @@
+namespace vena
+
+@repr(C, nopad) @derive(Copy)
+struct FileStatus {
+    volume:u64 = 0
+    serial:u64 = 0
+    created:u64 = 0
+    modified:u64 = 0
+    bytes:u64 = 0
+    flags:u32 = 0
+    error:u32 = 0
+}
+fn status_of(path:str) -> FileStatus needs {Native} {
+    let info=FileStatus {}
+    Native.identify(path,mut info)
+    info
+}
+fn FileStatus.directory(st:FileStatus) -> bool { (st.flags&1)!=0 }
+fn FileStatus.same(a:FileStatus,b:FileStatus) -> bool {
+    a.error==0 && b.error==0 && a.serial!=0 && a.volume==b.volume && a.serial==b.serial &&
+        a.created==b.created && a.flags==b.flags
+}
+fn FileStatus.unchanged(a:FileStatus,b:FileStatus) -> bool {
+    a.same(b) && a.modified==b.modified && a.bytes==b.bytes
+}
+fn missing(err:u32) -> bool { err==2 || (std.os.windows() && err==3) }
+fn collision(err:u32) -> bool {
+    if std.os.windows() { err==80 || err==183 } else { err==17 }
+}
+fn cross_volume(err:u32) -> bool { err==(if std.os.windows() {17u32} else {18u32}) }
+
+@derive(Copy,Eq)
+enum Change { NewFile, NewFolder, Rename, Trash, Copy, Move, Undo }
+@derive(Copy,Eq)
+enum Recovery { Remove, Reverse, Restore, Across }
+struct Snapshot {
+    rel:str
+    source:FileStatus
+    dest:FileStatus = FileStatus {}
+    children:u64 = 0
+}
+struct Record {
+    how:Recovery
+    original:str = ""
+    current:str = ""
+    identity:FileStatus = FileStatus {}
+    token:Vec<u8> = []
+    contents:Vec<Snapshot> = []
+}
+struct Batch {
+    kind:Change = .Copy
+    items:Vec<Record> = []
+    weight:u64 = 0
+}
+// Capture the metadata shown when a local action begins. A confirmation
+// dialog or a long batch must never silently retarget a changed entry.
+@derive(Copy)
+struct Listed {
+    bytes:u64
+    modified:u64
+    flags:u32
+}
+fn Listed.matches(entry:Listed,now:FileStatus) -> bool {
+    // POSIX lists a symlink to a folder as enterable, but lstat reports
+    // the link itself. The comparison must use the link's own metadata.
+    if (entry.flags&4)!=(now.flags&4) {return false}
+    if (entry.flags&4)==0 && (entry.flags&1)!=(now.flags&1) {return false}
+    entry.modified==now.modified && (now.directory() || entry.bytes==now.bytes)
+}
+struct Job {
+    kind:Change = .Copy
+    paths:Vec<str> = []
+    listed:Map<str,Listed> = Map.new()
+    dest:str = ""
+    undo:Batch = Batch {}
+    sequence:u64 = 0
+}
+struct Outcome {
+    kind:Change
+    undo:Batch = Batch {}
+    completed:u64 = 0
+    skipped:u64 = 0
+    kept:u64 = 0
+    cancelled:bool = false
+    issue:str = ""
+    file:str = ""
+    sequence:u64 = 0
+}
+fn Outcome.record(mut result:Outcome,move item:Record) {
+    result.undo.weight+=1+item.contents.len()+item.token.len()/96
+    result.undo.items.push(move item)
+}
+fn Outcome.problem(mut result:Outcome,path:str,why:str) {
+    if result.issue=="" { result.issue="${leaf(path)} · $why" }
+    result.skipped+=1
+}
+fn empty_path_error(path:str) -> str needs {Native} {
+    let code=status_of(path).error
+    if missing(code) { return "" }
+    if code==0 {return "The destination already exists"}
+    os_error(code)
+}
+fn sibling(name:str,directory:bool,n:u64) -> str {
+    if n<=1 { return name.clone() }
+    let dot=std.text.rfind(name,".") ?? 0
+    if directory || dot==0 {return "$name ($n)"}
+    "${name[0..dot]} ($n)${name[dot..name.len()]}"
+}
+fn path_in(root:str,rel:str) -> str { if rel=="" {root.clone()} else {join(root,rel)} }
+
+struct Trashed {token:Vec<u8> = [],error:str = ""}
+fn recycle(path:str) -> Trashed needs {Native} {
+    let result=Trashed {}
+    let m=Meta {}
+    let bytes=std.buf.filled<u8>(65536,0)
+    let n=Native.trash(path,mut std.buf.slice_u8_mut(mut bytes,0,65536),mut m)
+    if m.error!=0 {result.error=os_error(m.error);return result}
+    let view=std.buf.slice_u8(bytes,0,n)
+    for x in view { result.token.push(x) }
+    result
+}
+
+// Validate every original entry before a cross-volume move is recycled and
+// every copy before undo. Checking folder counts detects newly added children.
+fn check_tree(path:str,contents:Vec<Snapshot>,source:bool) -> str needs {Native} {
+    if contents.is_empty() {return "No file identity was recorded"}
+    for node in contents {
+        if Native.stopped()!=0 {return "Cancelled"}
+        let want=if source {node.source}else{node.dest}
+        let at=path_in(path,node.rel)
+        let found=status_of(at)
+        if !found.unchanged(want) { return "Changed since the operation · ${leaf(at)}" }
+        if want.directory() {
+            let listing=read_folder(at,Sort {},node.children+1)
+            if listing.error!="" {return listing.error.clone()}
+            if listing.files.len()!=node.children {return "Contents changed · ${leaf(at)}"}
+        }
+    }
+    ""
+}
+
+// All writes use CREATE_NEW or an equivalent no-replace OS primitive. A failed
+// copy leaves the source untouched. Never recursively delete a partial tree.
+fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record) -> str needs {Native} {
+    record.contents.push(Snapshot {rel:"",source:info})
+    let i=0u64
+    while i<record.contents.len() {
+        if Native.stopped()!=0 {return "Cancelled"}
+        let rel=record.contents[i].rel.clone()
+        let st=record.contents[i].source
+        let a=path_in(source,rel)
+        let b=path_in(dest,rel)
+        if st.error!=0 {return os_error(st.error)}
+        if (st.flags&4)!=0 {return "Copy stopped at link · ${leaf(a)}"}
+        if st.directory() {
+            let listing=read_folder(a,Sort {})
+            if listing.error!="" {return listing.error.clone()}
+            let code=Native.create(b,1)
+            if code!=0 {return os_error(code)}
+            record.contents[i].children=listing.files.len()
+            for item in listing.files {
+                if Native.stopped()!=0 {return "Cancelled"}
+                if !valid_name(item.name) {return "Unsupported name · ${item.name}"}
+                let name=join(rel,item.name)
+                let before=status_of(join(source,name))
+                record.contents.push(Snapshot {rel:name,source:before})
+            }
+        } else {
+            let code=Native.copy_file(a,b)
+            if code!=0 {return os_error(code)}
+            if !status_of(a).unchanged(st) {return "Source changed while copying · ${leaf(a)}"}
+        }
+        let created=status_of(b)
+        if created.error!=0 {return os_error(created.error)}
+        if !st.directory() && st.bytes!=created.bytes {return "Size mismatch · ${leaf(a)}"}
+        record.contents[i].dest=created
+        i+=1
+    }
+    // A folder's modified time changes as its children arrive.
+    for entry in mut record.contents {
+        if entry.dest.directory() {
+            let now=status_of(path_in(dest,entry.rel))
+            if !now.same(entry.dest) {return "Destination changed during the copy"}
+            entry.dest=now
+        }
+    }
+    record.identity=record.contents[0].dest
+    ""
+}
+
+fn undo_one(item:Record) -> str needs {Native} {
+    if item.how is .Restore | .Reverse | .Across {
+        let conflict=empty_path_error(item.original)
+        if conflict!="" {
+            let case_only=item.how is .Reverse && lower(item.original)==lower(item.current) && status_of(item.original).same(item.identity)
+            if !case_only {return conflict}
+        }
+    }
+    if item.how is .Reverse {
+        if !status_of(item.current).same(item.identity) {return "The original item moved or was replaced"}
+        let code=Native.relocate(item.current,item.original)
+        if code!=0 {return os_error(code)}
+        return ""
+    }
+    if item.how is .Remove | .Across {
+        let changed=check_tree(item.current,item.contents,false)
+        if changed!="" {return changed}
+    }
+    if item.how is .Restore | .Across {
+        if item.token.is_empty() {return "Use the system trash to restore this item"}
+        let code=Native.restore(item.original,item.token.view_of())
+        if code!=0 {return os_error(code)}
+        if !status_of(item.original).same(if item.how is .Across {item.contents[0].source}else{item.identity}) {
+            return "Check the restored file in its original folder"
+        }
+    }
+    if item.how is .Remove | .Across {
+        let gone=recycle(item.current)
+        if gone.error!="" {return gone.error.clone()}
+    }
+    ""
+}
+
+fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native} {
+    let kind=job.kind
+    let dest=job.dest
+    if kind is .NewFile | .NewFolder {
+        let code=Native.create(dest,if kind is .NewFolder {1u32}else{0u32})
+        if code!=0 {return os_error(code)}
+        let info=status_of(dest)
+        r.file=dest.clone()
+        r.record(Record {how:.Remove,current:dest.clone(),identity:info,contents:[Snapshot {rel:"",source:info,dest:info}]})
+        return ""
+    }
+    if source=="" || root_len(source)>=source.len() || !valid_name(leaf(source)) {
+        return "Select a file or subfolder"
+    }
+    let before=status_of(source)
+    if before.error!=0 {return os_error(before.error)}
+    if (try job.listed.get(source)).ok() is .Some(entry) && !entry.matches(before) {
+        return "Item changed since selection · refresh and try again"
+    }
+    if kind is .Trash {
+        let trash=recycle(source)
+        if trash.error!="" {return trash.error.clone()}
+        if trash.token.is_empty() {
+            if status_of(source).error==0 {return "The system left this item in place"}
+        } else {r.record(Record {how:.Restore,original:source.clone(),token:move trash.token,identity:before})}
+        return ""
+    }
+    let name=leaf(source)
+    if before.directory() && !(kind is .Rename) {
+        let nested=Native.nested(source,dest)
+        if nested==1 {return "A folder cannot go inside itself"}
+        if nested!=0 {return "Could not verify the destination"}
+    }
+    let index=1u64
+    let to=if kind is .Rename {dest.clone()} else {join(dest,name)}
+    if (kind is .Rename | .Move) && to==source {return "Already in this folder"}
+    if !(kind is .Rename) {
+        while status_of(to).error==0 {
+            if Native.stopped()!=0 {return "Cancelled"}
+            index+=1
+            if index>10000 {return "Too many files with the same name"}
+            to=join(dest,sibling(name,before.directory(),index))
+        }
+    }
+    if kind is .Rename | .Move {
+        let code=Native.relocate(source,to)
+        if code==0 {
+            if index>1 {r.kept+=1}
+            r.file=to.clone()
+            r.record(Record {how:.Reverse,original:source.clone(),current:to,identity:before})
+            return ""
+        }
+        if kind is .Rename || !cross_volume(code) {return os_error(code)}
+    }
+    if (before.flags&4)!=0 {return "Cannot copy a link safely"}
+    let item=Record {how:.Remove,current:to.clone(),original:source.clone()}
+    let why=copy_tree(source,to,before,mut item)
+    if why!="" {return "$why · the original was kept"}
+    if index>1 {r.kept+=1}
+    r.file=to.clone()
+    if kind is .Move {
+        let checked=check_tree(source,item.contents,true)
+        if checked!="" {r.record(move item);return "Copied, original kept · $checked"}
+        let verified=check_tree(to,item.contents,false)
+        if verified!="" {r.record(move item);return "Copied, original kept · $verified"}
+        let trash=recycle(source)
+        if trash.error!="" {r.record(move item);return "Copied, original kept · ${trash.error}"}
+        item.how=.Across
+        item.token=move trash.token
+    }
+    r.record(move item)
+    ""
+}
+
+// Explicitly selected parents cover all their descendants in recursive results.
+fn selected_roots(paths:Vec<str>) -> Vec<str> {
+    let all:Set<str>=Set.new()
+    let roots:Vec<str>=[]
+    let seen:Set<str>=Set.new()
+    for path in paths {let _=all.insert(path.clone())}
+    for path in paths {
+        if seen.contains(path) { continue }
+        let _=seen.insert(path.clone())
+        let dir=parent(path)
+        let covered=false
+        while dir!="" {
+            if all.contains(dir) {covered=true;break}
+            let up=parent(dir)
+            if up==dir {break}
+            dir=move up
+        }
+        if !covered {roots.push(path.clone())}
+    }
+    roots
+}
+
+fn execute(move job:Job) -> Outcome needs {Native} {
+    let r=Outcome {kind:job.kind,sequence:job.sequence,undo:Batch {kind:job.kind}}
+    if job.kind is .Undo {
+        r.undo.kind=job.undo.kind
+        while !job.undo.items.is_empty() {
+            let item=job.undo.items.pop() ?? Record {how:.Remove}
+            if Native.stopped()!=0 { r.cancelled=true; r.record(move item);continue }
+            let why=undo_one(item)
+            if why=="" {
+                r.file=item.original.clone()
+                r.completed+=1
+            } else {
+                let name=if item.current!="" {item.current.clone()} else {item.original.clone()}
+                r.problem(name,why)
+                r.record(move item)
+            }
+            Native.checkpoint(r.completed+r.skipped)
+        }
+        r.undo.items.reverse()
+    } else if job.kind is .NewFile | .NewFolder {
+        let why=apply_one(job,"",mut r)
+        if why=="" {r.completed=1} else {r.problem(job.dest,why)}
+    } else {
+        let paths=if job.paths.len()>1 {selected_roots(job.paths)} else {std.mem.replace(mut job.paths,[])}
+        for path in paths {
+            if Native.stopped()!=0 {r.cancelled=true;break}
+            let issue=apply_one(job,path,mut r)
+            if issue=="" {r.completed+=1}
+            else if Native.stopped()==0 {r.problem(path,issue)}
+            Native.checkpoint(r.completed+r.skipped)
+        }
+    }
+    if Native.stopped()!=0 {r.cancelled=true}
+    r
+}
+fn change_worker(jobs:std.sync.Channel<Job>,done:std.sync.Channel<Outcome>,host:u64) needs {Native} {
+    loop {
+        let job=try {jobs.recv()?} catch {std.sync.ChannelClosed {}=>break}
+        let result=execute(move job)
+        if done.send(move result) is .Err(_) {break}
+        wake(host)
+    }
+}

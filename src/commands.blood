@@ -1,0 +1,376 @@
+namespace vena
+
+@derive(Copy,Eq)
+enum Action {
+    Up, Back, Forward, Reload, Open, Path, Filter, Search, Commands, Hide
+    Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme
+    NewTab, CloseTab, NextTab, PreviousTab, OtherSide, NewTabHere
+    SortName, SortType, SortDate, SortSize, SelectAll, Clear, Mark, Pin, CopyPath
+    Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, CopyOther, MoveOther, Reveal
+}
+
+struct Choice { label: str, keys: str, act: Action, icon: str = "chev" }
+fn commands() -> Vec<Choice> {
+    [
+        Choice { label:"Go to path", keys:"Ctrl L", act:.Path, icon:"folder" },
+        Choice { label:"Filter this folder", keys:"/", act:.Filter, icon:"filter" },
+        Choice { label:"Search subfolders", keys:"Ctrl F", act:.Search, icon:"search" },
+        Choice { label:"New folder", keys:"Ctrl Shift N", act:.Create, icon:"add" },
+        Choice { label:"New file", keys:"a", act:.CreateFile, icon:"document" },
+        Choice { label:"Toggle split panes", keys:"Ctrl \\", act:.Split, icon:"split" },
+        Choice { label:"Toggle preview", keys:"F3", act:.Preview, icon:"peek" },
+        Choice { label:"Pin or unpin this folder", keys:"Ctrl D", act:.Pin, icon:"pin" },
+        Choice { label:"Toggle hidden items", keys:".", act:.Hide },
+        Choice { label:"Switch grid / details", keys:"Ctrl 2 / 1", act:.Grid, icon:"grid" },
+        Choice { label:"Toggle compact rows", keys:"", act:.Compact, icon:"list" },
+        Choice { label:"Toggle sidebar", keys:"Ctrl B", act:.Sidebar, icon:"sidebar" },
+        Choice { label:"Switch light / dark", keys:"", act:.Theme },
+        Choice { label:"Follow system theme", keys:"", act:.SystemTheme },
+        Choice { label:"Sort by name", keys:", n", act:.SortName },
+        Choice { label:"Sort by type", keys:", t", act:.SortType },
+        Choice { label:"Sort by date modified", keys:", m", act:.SortDate },
+        Choice { label:"Sort by size", keys:", s", act:.SortSize },
+        Choice { label:"New tab", keys:"Ctrl T", act:.NewTab, icon:"add" },
+        Choice { label:"Open folder in new tab", keys:"Ctrl Enter", act:.NewTabHere },
+        Choice { label:"Close tab", keys:"Ctrl W", act:.CloseTab },
+        Choice { label:"Refresh", keys:"F5", act:.Reload,icon:"refresh" },
+        Choice { label:"Parent folder", keys:"h", act:.Up, icon:"up" },
+        Choice { label:"Open selection", keys:"Enter", act:.Open,icon:"right" },
+        Choice { label:"Rename", keys:"F2", act:.Rename,icon:"rename" },
+        Choice { label:"Copy file paths", keys:"Ctrl Shift C", act:.CopyPath,icon:"copy" },
+        Choice { label:"Copy", keys:"Ctrl C", act:.Copy,icon:"copy" },
+        Choice { label:"Cut", keys:"Ctrl X", act:.Cut,icon:"cut" },
+        Choice { label:"Paste", keys:"Ctrl V", act:.Paste,icon:"paste" },
+        Choice { label:"Undo last operation", keys:"Ctrl Z", act:.Undo },
+        Choice { label:"Move to trash", keys:"Delete", act:.Trash,icon:"trash" },
+        Choice { label:"Show in containing folder", keys:"Alt Enter", act:.Reveal,icon:"folder" },
+        Choice { label:"Copy to other pane", keys:"Shift F5", act:.CopyOther },
+        Choice { label:"Move to other pane", keys:"Shift F6", act:.MoveOther },
+        Choice { label:"Select all", keys:"Ctrl A", act:.SelectAll },
+        Choice { label:"Context menu", keys:"Shift F10", act:.Context },
+        Choice { label:"Next tab", keys:"Ctrl Tab", act:.NextTab },
+        Choice { label:"Previous tab", keys:"Ctrl Shift Tab", act:.PreviousTab },
+        Choice { label:"Back", keys:"Alt Left", act:.Back, icon:"left" },
+        Choice { label:"Forward", keys:"Alt Right", act:.Forward, icon:"right" }
+    ]
+}
+
+fn filtered_commands(q:str) -> Vec<Choice> {
+    let list = commands()
+    let result: Vec<Choice> = []
+    let parts = std.text.split_whitespace(lower(q))
+    for c in list {
+        let label = lower(c.label)
+        let fits = for part in parts { if !label.contains(part) { break false } } else { true }
+        if fits { result.push(c.clone()) }
+    }
+    result
+}
+
+enum Msg {
+    Do(Action)
+    Hover(str)
+    InPane(u64,Action)
+    Place(u64)
+    SelectTab(u64)
+    RemoveTab(u64)
+    Crumb(u64,str)
+    Pick(u64,u64)
+    Child(u64,u64)
+    Edited(ui.FieldChange)
+    Choose(u64)
+    Cancel
+    Confirm
+    Scroll(u64,i64)
+}
+
+fn set_mode(mut s:State, mode:Mode, value:str="") {
+    s.intent=Job {}
+    s.intent_dir=""
+    if mode is .Trash | .Rename | .NewFile | .NewDir {
+        s.intent_dir=s.active().path.clone()
+        if mode is .Trash {s.intent=s.active().file_job(.Trash)}
+        if mode is .Rename {s.intent=s.active().file_job(.Rename)}
+    }
+    s.completion=Completion {}
+    s.hover_note=""
+    s.mode = mode
+    s.choice = 0
+    s.edit.set(value)
+    s.edit.select_all()
+    s.need_focus = !(mode is .Browse | .Trash | .Menu)
+    s.prompt_error = ""
+    s.prefix = ""
+    s.last_click = 0
+    if mode is .Filter {
+        s.previous_filter = s.active().filter.clone()
+        s.previous_focus = s.active().name()
+    }
+    if mode is .Rename && !s.active().row(s.active().cursor).folder() {
+        let i = std.text.rfind(value,".") ?? 0
+        if i > 0 { s.edit.select(0,i) }
+    }
+}
+
+fn update_filter(mut s:State,move value:str, focus:str="") {
+    let t=s.tab
+    let i=s.side()
+    s.tabs[t].panes[i].filter = move value
+    s.tabs[t].panes[i].top = 0
+    s.tabs[t].panes[i].rescan(s.hidden,focus)
+    reveal(mut s,t,i)
+}
+fn cancel_mode(mut s:State) {
+    if s.mode is .Filter {
+        let old = s.previous_filter.clone()
+        let focus = s.previous_focus.clone()
+        update_filter(mut s,move old,focus)
+    }
+    set_mode(mut s,.Browse)
+}
+fn submit_mode(mut s:State) {
+    let mode = s.mode
+    let value = s.edit.value.clone()
+    if mode is .Palette | .Menu {
+        let cmds=if mode is .Menu {context_choices(s)}else{filtered_commands(value)}
+        if s.choice < cmds.len() {
+            let item = cmds[s.choice].act
+            set_mode(mut s,.Browse)
+            act(mut s,item)
+        }
+    } else if mode is .Path {
+        if value.trim()=="" { return }
+        s.location = value.trim()
+        set_mode(mut s,.Browse)
+    } else if mode is .Filter {
+        set_mode(mut s,.Browse)
+        s.open_selected()
+    } else if mode is .Search {
+        let q = value.trim()
+        if q=="" { return }
+        let p=s.active().path.clone()
+        set_mode(mut s,.Browse)
+        s.go(Spot {path:p,search:q})
+    } else if mode is .Rename | .NewDir | .NewFile | .Trash {
+        confirm_change(mut s,mode,value)
+    }
+}
+
+fn switch_tab(mut s:State,t:u64) {
+    if t >= s.tabs.len() { return }
+    s.tab=t
+    s.on_focus=true
+    s.last_click=0
+    s.prefix=""
+    s.notice=""
+}
+fn do_sort(mut s:State,col:Column) {
+    let t = s.tab
+    let side = s.side()
+    if s.active().files.len()>32768 && !s.active().leaving() {
+        // Sorting the entire folder can exceed the frame budget. Keep the
+        // visible list and cursor interactive until the worker responds.
+        let spot=s.active().spot()
+        s.tabs[t].panes[side].sort_by(col)
+        s.go(move spot,.Reload)
+        s.tabs[t].panes[side].pending.quiet=true
+        return
+    }
+    s.tabs[t].panes[side].reorder(col,s.hidden)
+    reveal(mut s,t,side)
+}
+fn clear_selection(mut s:State) {
+    let t=s.tab
+    let i=s.side()
+    if s.transfer.active { s.transfer.cancel=true;return }
+    if s.active().pending.id!=0 && !s.active().pending.quiet {
+        if s.active().pending.streaming {
+            if s.active().back.len()>0 {
+                s.history(true)
+                return
+            }
+            s.say("Partial listing · F5 to reload",true)
+        }
+        s.tabs[t].panes[i].pending=Request {}
+    } else if s.prefix!="" { s.prefix="" }
+    else if s.active().marked.len()>0 { s.tabs[t].panes[i].unmark_all() }
+    else if s.active().filter!="" {
+        let here=s.active().name()
+        update_filter(mut s,"",here)
+    } else if s.active().search!="" { s.history(true) }
+    else { s.notice=""; s.tabs[t].panes[i].fault="" }
+}
+fn toggle_pin(mut s:State) {
+    let path=s.active().path.clone()
+    if path=="" { return }
+    for i in 0..s.places.len() {
+        if s.places[i].path==path {
+            if s.places[i].pinned {
+                let _ = s.places.remove(i) ?? Place {name:"",path:""}
+                s.say("Unpinned ${leaf(path)}")
+            } else { s.say("This folder is already in Places") }
+            return
+        }
+    }
+    s.places.push(Place {name:leaf(path),path:path.clone(),icon:"pin",pinned:true})
+    s.say("Pinned ${leaf(path)}")
+}
+
+fn act(mut s:State,a:Action) {
+    let t=s.tab
+    let i=s.side()
+    let n=s.tabs.len()
+    if s.active().leaving() && a is .Create | .CreateFile | .Rename | .Trash | .Copy | .Paste | .Cut | .CopyOther | .MoveOther | .Shell {
+        s.say("Reading the destination · Esc to cancel",true)
+        return
+    }
+    match a {
+        .Up => s.up()
+        .Back => s.history(true)
+        .Forward => s.history(false)
+        .Reload => {
+            // Explicit refresh also retries codec failures and same-size edits
+            // that preserved mtime. Automatic folder watches keep the cache.
+            s.gallery.refresh+=1
+            let spot=s.active().spot()
+            s.go(move spot,.Reload)
+        }
+        .Open => s.open_selected()
+        .Path => { let path=s.active().path.clone(); set_mode(mut s,.Path,path) }
+        .Filter => { let q=s.active().filter.clone(); set_mode(mut s,.Filter,q) }
+        .Search => { let q=s.active().search.clone(); set_mode(mut s,.Search,q) }
+        .Commands => set_mode(mut s,.Palette)
+        .Hide => {
+            s.hidden=!s.hidden
+            for tab in mut s.tabs {
+                for j in 0..2u64 {
+                    let focus = tab.panes[j].name()
+                    tab.panes[j].revealed=""
+                    tab.panes[j].rescan(s.hidden,focus)
+                    if tab.panes[j].search!="" {tab.panes[j].refresh=true}
+                }
+            }
+            s.say(if s.hidden { "Showing hidden items" } else { "Hidden items off" })
+        }
+        .Sidebar => s.bar=!s.bar
+        .Split => s.toggle_split()
+        .Preview => { if s.split() { s.toggle_split(); s.peek=true } else { s.peek=!s.peek } }
+        .Grid => { s.tabs[t].panes[i].grid=!s.tabs[t].panes[i].grid; reveal(mut s,t,i) }
+        .Compact => { s.compact=!s.compact; reveal(mut s,t,i) }
+        .Theme => {s.dark=!s.dark;s.theme=if s.dark {"dark"}else{"light"}}
+        .SystemTheme => {s.theme="system";s.refresh_theme=true}
+        .NewTab | .NewTabHere => {
+            let dir = if a is .NewTabHere && s.active().cursor < s.active().rows.len() && s.active().row(s.active().cursor).folder() { s.active().target() }
+                else if s.active().path != "" { s.active().path.clone() } else { s.home.clone() }
+            s.add_tab(move dir)
+        }
+        .CloseTab => s.close_tab(t)
+        .NextTab => switch_tab(mut s,(t+1)%n)
+        .PreviousTab => switch_tab(mut s,(t+n-1)%n)
+        .OtherSide => { if s.split() { s.tabs[t].side=1-i } else { switch_tab(mut s,(t+1)%n) } }
+        .SortName => do_sort(mut s,.Name)
+        .SortType => do_sort(mut s,.Kind)
+        .SortSize => do_sort(mut s,.Size)
+        .SortDate => do_sort(mut s,.Modified)
+        .SelectAll => s.tabs[t].panes[i].select_all()
+        .Clear => clear_selection(mut s)
+        .Mark => {
+            let at=s.active().cursor
+            s.tabs[t].panes[i].mark(at)
+            move_cursor(mut s,1,.Keep)
+        }
+        .Pin => toggle_pin(mut s)
+        .CopyPath => {
+            let items=s.active().selection()
+            s.copy_text=if items.is_empty() { s.active().path.clone() } else { std.text.join(items,"\n") }
+        }
+        .Rename => {
+            if s.active().marked.len()>1 {s.say("Choose one file or folder to rename",true);return}
+            if s.active().marked.len()==1 {
+                for row in 0..s.active().rows.len() {
+                    if s.active().marked.contains(s.active().rows[row]) {
+                        s.tabs[t].panes[i].cursor=row
+                        reveal(mut s,t,i)
+                        break
+                    }
+                }
+            }
+            let name=s.active().name()
+            if name!="" {
+                let short=leaf(name)
+                set_mode(mut s,.Rename,short)
+            }
+        }
+        .Create => set_mode(mut s,.NewDir)
+        .CreateFile => set_mode(mut s,.NewFile)
+        .Trash => { if !s.active().rows.is_empty() { set_mode(mut s,.Trash) } }
+        .Reveal => {
+            let item=s.active().target()
+            if item!="" {s.visit(parent(item),leaf(item))}
+        }
+        .CopyOther | .MoveOther => {
+            if !s.split() {s.say("Open the second pane with F4");return}
+            if s.tabs[t].panes[1-i].leaving() {s.say("The other pane is still loading",true);return}
+            let dest=s.tabs[t].panes[1-i].path.clone()
+            if dest=="" {return}
+            let job=s.active().file_job(if a is .CopyOther {.Copy}else{.Move},move dest)
+            if !job.paths.is_empty() {queue_job(mut s,move job)}
+        }
+        .FolderMenu => {
+            open_menu(mut s,.Folder,true)
+            s.pointer.menu_x=s.pointer_x-233.0
+            s.pointer.menu_y=TOP+PATH_H
+        }
+        .Context => open_menu(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
+        .Shell | .Copy | .Paste | .Cut | .Undo => file_action(mut s,a)
+    }
+    if a is .Grid {s.default_grid=s.active().grid}
+    if a is .Grid | .Compact | .Hide | .Preview | .Sidebar | .Pin | .Theme | .SystemTheme {schedule_save(mut s)}
+}
+
+fn pick(mut s:State,side:u64,at:u64) {
+    if side>1 || at>=s.tabs[s.tab].panes[side].rows.len() { return }
+    let double = s.last_click!=0 && s.last_side==side && s.last_row==at && s.now_ms>=s.last_click &&
+        s.now_ms-s.last_click < 435 && !s.mods.shift && !s.mods.cmd
+    let t=s.tab
+    s.tabs[t].side=side
+    s.tabs[t].panes[side].point(at,if s.mods.shift {.Extend}else if s.mods.cmd {.Toggle}else{.Replace})
+    s.last_click=s.now_ms
+    s.last_side=side
+    s.last_row=at
+    s.notice=""
+    if double { s.last_click=0; s.open_selected() }
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s:State,mut v:ui.View<Msg>) { draw_app(s, mut v) }
+    fn on(mut s:State,msg:Msg,mut _cmds:ui.Cmds<Msg>) {
+        match msg {
+            .Do(a) => act(mut s,a)
+            .Hover(label) => s.hover_note=label.clone()
+            .InPane(side,a) => { let t=s.tab; s.tabs[t].side=side; act(mut s,a) }
+            .Place(i) => {
+                if i < s.places.len() {
+                    let p=s.places[i].path.clone()
+                    if s.mods.cmd { s.add_tab(move p) } else { s.visit(move p) }
+                }
+            }
+            .SelectTab(t) => switch_tab(mut s,t)
+            .RemoveTab(t) => s.close_tab(t)
+            .Crumb(side,path) => { let t=s.tab; s.tabs[t].side=side; s.visit(path.clone()) }
+            .Child(id,i) => {
+                if id==s.inspect.id && i<s.inspect.view.children.len() {
+                    let child=s.inspect.view.children[i]
+                    if child.folder() { let path=join(s.inspect.path,child.name);s.visit(move path) }
+                    else { let path=s.inspect.path.clone(); let focus=child.name.clone();s.visit(move path,move focus) }
+                }
+            }
+            .Pick(side,i) => pick(mut s,side,i)
+            .Edited(c) => { if s.edit.apply_change(c) is .Changed { field_change(mut s) } }
+            .Choose(i) => { s.choice=i; submit_mode(mut s) }
+            .Confirm => submit_mode(mut s)
+            .Cancel => cancel_mode(mut s)
+            .Scroll(side,steps) => scroll_pane(mut s,side,steps)
+        }
+    }
+}

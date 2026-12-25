@@ -1,0 +1,196 @@
+namespace vena
+
+struct Pointer {
+    menu_x:f32 = 0.0
+    menu_y:f32 = 0.0
+    start_x:f32 = 0.0
+    start_y:f32 = 0.0
+    row:u64 = 0
+    side:u64 = 0
+    armed:bool = false
+    thumb:bool = false
+    offset:f32 = 0.0
+    drop:str = ""
+    drop_move:bool = false
+    internal:Job = Job {}
+    local_only:bool = false
+}
+fn in_body(m:Layout,x:f32,y:f32,side:u64) -> bool {
+    let left=m.start+(m.pane+EDGE)*side.to_f32()
+    x>=left && x<left+m.pane && y>=TOP+PATH_H+LABEL_H && y<TOP+m.body
+}
+fn drag_thumb(mut s:State) {
+    let side=s.pointer.side
+    let p=s.tabs[s.tab].panes[side]
+    let m=layout(s,p.grid)
+    let rows=(p.rows.len()+m.cols-1)/m.cols
+    if rows<=m.lines {return}
+    let thumb=std.num.max(25.0f32,m.listing*m.lines.to_f32()/rows.to_f32())
+    let shift=s.pointer_y-TOP-PATH_H-LABEL_H-1.0-s.pointer.offset
+    let fraction=std.num.clamp(shift/(m.listing-thumb),0.0f32,1.0f32)
+    let index=(fraction*(rows-m.lines).to_f32()+0.5).to_u64()
+    let t=s.tab
+    s.tabs[t].panes[side].top=index*m.cols
+}
+fn handle_pointer(mut s:State,kind:u32) -> bool {
+    if !s.pointer.internal.paths.is_empty() {
+        let side=pane_side(s,s.pointer_x)
+        let dest=drop_path(s,side,s.pointer_x,s.pointer_y)
+        let moving=s.mods.shift
+        if kind==ui.engine.EV_UP {
+            let job=std.mem.replace(mut s.pointer.internal,Job {})
+            s.pointer.drop=""
+            if dest!="" && parent(job.paths[0])!=dest {
+                job.kind=if moving {.Move}else{.Copy}
+                job.dest=move dest
+                queue_job(mut s,move job)
+            }
+        } else {
+            s.pointer.drop=move dest
+            s.pointer.drop_move=moving
+        }
+        return true
+    }
+    if kind==ui.engine.EV_UP {
+        s.pointer.armed=false
+        if s.pointer.thumb {s.pointer.thumb=false;return true}
+        return false
+    }
+    if !(s.mode is .Browse | .Filter) {return false}
+    let x=s.pointer_x
+    let y=s.pointer_y
+    let t=s.tab
+    if kind==ui.engine.EV_MOVE {
+        if s.pointer.thumb {drag_thumb(mut s);return true}
+        if s.pointer.armed {
+            let dx=x-s.pointer.start_x
+            let dy=y-s.pointer.start_y
+            if dx*dx+dy*dy>=36.0 {
+                s.pointer.armed=false
+                let side=s.pointer.side
+                let at=s.pointer.row
+                let p=s.tabs[t].panes[side]
+                if p.leaving() || at>=p.rows.len() {return false}
+                let keep=p.marked.contains(p.rows[at])
+                s.tabs[t].side=side
+                if !keep {s.tabs[t].panes[side].point(at)}
+                if s.pointer.local_only || !(std.os.windows() || std.os.macos()) {
+                    s.pointer.internal=s.active().file_job(.Copy)
+                    let _=handle_pointer(mut s,kind)
+                } else {s.transfer.drag=s.active().selection()}
+                s.last_click=0
+                return true
+            }
+        }
+        return false
+    }
+    let side=pane_side(s,x)
+    let m=layout(s,s.tabs[t].panes[side].grid)
+    s.pointer.armed=false
+    if !in_body(m,x,y,side) {return false}
+    s.tabs[t].side=side
+    s.pointer.side=side
+    let right=m.start+(m.pane+EDGE)*side.to_f32()+m.pane
+    if x>=right-8.0 {
+        let p=s.tabs[t].panes[side]
+        let rows=(p.rows.len()+m.cols-1)/m.cols
+        if rows>m.lines {
+            let thumb=std.num.max(25.0f32,m.listing*m.lines.to_f32()/rows.to_f32())
+            let top=(m.listing-thumb)*(p.top/m.cols).to_f32()/(rows-m.lines).to_f32()
+            let track=y-TOP-PATH_H-LABEL_H-1.0
+            s.pointer.offset=if track>=top && track<top+thumb {track-top}else{thumb/2.0}
+            s.pointer.thumb=true
+            drag_thumb(mut s)
+            return true
+        }
+    }
+    if row_at(s,side,x,y) is .Some(i) {
+        s.pointer.start_x=x
+        s.pointer.start_y=y
+        s.pointer.row=i
+        s.pointer.armed=!s.mods.shift && !s.mods.cmd
+    } else {s.tabs[t].panes[side].unmark_all();s.last_click=0}
+    false
+}
+fn drop_path(s:State,side:u64,x:f32,y:f32) -> str {
+    let p=s.tabs[s.tab].panes[side]
+    let m=layout(s,p.grid)
+    if p.leaving() || !in_body(m,x,y,side) {return ""}
+    if row_at(s,side,x,y) is .Some(i) {
+        if p.row(i).folder() {return join(p.path,p.row(i).name)}
+    }
+    p.path.clone()
+}
+fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
+    if e.kind==201 {return}
+    if e.kind==208 {s.pointer.drop="";return}
+    if !(s.mode is .Browse | .Filter) {return}
+    if s.mode is .Filter {set_mode(mut s,.Browse)}
+    if e.kind==204 {s.history(true);return}
+    if e.kind==205 {s.history(false);return}
+    if e.kind==209 {if e.a>=0 {switch_tab(mut s,e.a.to_u64())};return}
+    if e.kind==210 {act(mut s,.Context);return}
+    let x=e.a.to_f32()/16.0
+    let y=e.b.to_f32()/16.0
+    let side=pane_side(s,x)
+    let t=s.tab
+    if e.kind==206 || e.kind==207 {
+        let path=drop_path(s,side,x,y)
+        if e.kind==207 {s.pointer.drop=move path;s.pointer.drop_move=e.mods!=0}
+        else if path!="" && !s.transfer.active {
+            s.transfer.paste=move path
+            s.transfer.drop=true
+            s.tabs[t].side=side
+        } else {s.say("Drop onto a folder or file list",true)}
+        return
+    }
+    let m=layout(s,s.tabs[t].panes[side].grid)
+    s.pointer_x=x
+    s.pointer_y=y
+    if e.kind==203 && y<TOP {
+        let cap=tab_capacity(s,m)
+        let first=if t<cap {0u64}else{t+1-cap}
+        let start=if m.side>0.0 {m.side+EDGE}else{26.0f32}
+        let w=tab_width(s,m)+2.0
+        if x>=start {
+            let offset=((x-start)/w).to_u64()
+            if offset<cap && first+offset<s.tabs.len() {s.close_tab(first+offset)}
+        }
+        return
+    }
+    if !in_body(m,x,y,side) {return}
+    s.tabs[t].side=side
+    s.last_click=0
+    if row_at(s,side,x,y) is .Some(i) {
+        let p=s.tabs[t].panes[side]
+        if e.kind==203 {
+            if p.row(i).folder() {let path=join(p.path,p.row(i).name);s.add_tab(move path)}
+            return
+        }
+        let keep=p.marked.contains(p.rows[i])
+        if !keep {s.tabs[t].panes[side].point(i)}else{s.tabs[t].panes[side].cursor=i}
+        open_menu(mut s,.Item,false)
+    } else if e.kind==202 {open_menu(mut s,.Folder,false)}
+}
+fn shell_requests(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -> bool needs {Native,ui.WindowHost} {
+    let changed=false
+    if s.transfer.context {
+        s.transfer.context=false
+        let paths=s.active().selection()
+        let err=Native.menu(std.text.join(paths,"\0"))
+        if err!=0 {s.say(os_error(err),true)}
+        s.on_focus=true
+        changed=true
+    }
+    if !s.transfer.drag.is_empty() {
+        let packed=std.text.join(s.transfer.drag,"\0")
+        s.transfer.drag.clear()
+        let code=Native.drag(packed)
+        if code!=0 && code!=1223 {s.say(os_error(code),true)}
+        let e=ui.engine.HostEvent {kind:ui.engine.EV_UP,mods:0,a:-16,b:-16,t_ns:std.perf.now_ns()}
+        let _=sh.route_event(e,mut scene,mut s)
+        s.on_focus=true
+        changed=true
+    }
+    changed
+}

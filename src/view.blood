@@ -1,0 +1,439 @@
+namespace vena
+
+@derive(Copy,Eq) enum ToolTone { Plain, Active, Dim }
+fn active_tone(on:bool) -> ToolTone {if on {.Active}else{.Plain}}
+fn tool_hint(key:str,shape:str) -> str {
+    let mod=if std.os.macos() {"⌘"}else{"Ctrl"}
+    if key=="side" {return "Places     $mod B"}
+    if key=="new" {return "New tab     $mod T"}
+    if key=="remove" {return "Close tab"}
+    if key=="command" {return "Commands     $mod P"}
+    if key=="split" {return "Split panes     F4"}
+    if key=="peek" {return "Preview     F3"}
+    if key=="back" {return "Back     Alt ←"}
+    if key=="forward" {return "Forward     Alt →"}
+    if key=="up" {return "Parent folder     h"}
+    if key=="filter" {return "Filter names     /"}
+    if key=="search" {return "Search subfolders     $mod F"}
+    if key=="unfilter" || key=="exit" {return "Clear filter     Esc"}
+    if key=="view" {return if shape=="list" {"Details     $mod 1"}else{"Grid     $mod 2"}}
+    if key=="more" {return "Folder actions"}
+    if shape=="close" {return "Close preview     F3"}
+    ""
+}
+fn tool_input(key:str,shape:str,ev:ui.InputEvent) -> ui.Reply<Msg> {
+    match ev.kind {
+        .Move => .Send(.Hover(tool_hint(key,shape)))
+        .Leave | .Cancel => .Send(.Hover(""))
+        _ => .Pass
+    }
+}
+fn tool(mut v:ui.View<Msg>,key:str,shape:str,move click:Msg,k:Ink,tone:ToolTone = .Plain,size:f32=23.0) {
+    let on=tone is .Active
+    let dim=tone is .Dim
+    let spot=ui.Style { radius:2.0,bg:if on { .Some(k.cursor) } else { .None },
+        hover_bg:.Some(k.hover),pressed_bg:.Some(k.cursor) }
+    v.row(key,ui.Box{w:.Fixed(size),h:.Fixed(size),align:.Center,justify:.Center,style:v.style(spot)}) { mut v =>
+        v.on_click(move click)
+        icon(mut v,"glyph",shape,if dim { k.quiet } else if on { k.text } else { k.muted },if size<22.0 { 13.0 } else { 15.0 })
+    }
+    v.on_input(|move e| tool_input(key,shape,e))
+}
+
+fn tab_space(s:State,m:Layout) -> f32 {s.width-m.side-(if s.width>900.0 {288.0}else{215.0})}
+fn tab_capacity(s:State,m:Layout) -> u64 {std.num.max(1u64,(tab_space(s,m)/106.0).to_u64())}
+fn tab_width(s:State,m:Layout) -> f32 {
+    let count=std.num.min(tab_capacity(s,m),s.tabs.len())
+    std.num.clamp(tab_space(s,m)/count.to_f32()-4.0,94.0f32,156.0f32)
+}
+fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    v.row("top",ui.Box{h:.Fixed(TOP),pad:ui.Insets.xy(EDGE,0.0),gap:2.0,align:.Center}) { mut v =>
+        if m.side>0.0 {
+            v.row("brand",ui.Box{w:.Fixed(m.side-2.0),align:.Center,gap:8.0,pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
+                icon(mut v,"logo","vena",k.accent,17.0)
+                txt(mut v,"brand","Vena",k.text,13.0,ui.FACE_SEMIBOLD)
+                v.space()
+                tool(mut v,"side","sidebar",.Do(.Sidebar),k)
+            }
+        } else { tool(mut v,"side","sidebar",.Do(.Sidebar),k) }
+        let cap=tab_capacity(s,m)
+        let visible=std.num.min(cap,s.tabs.len())
+        let first = if s.tab<cap { 0u64 } else { s.tab+1-cap }
+        let tw=tab_width(s,m)
+        for t in first..(first+visible) {
+            let active=t==s.tab
+            let tab=ui.Style {bg:if active { .Some(k.tool) } else { .None },
+                hover_bg:.Some(k.hover),clip_children:true}
+            v.col_ix(t,ui.Box{w:.Fixed(tw),h:.Fixed(TOP),style:v.style(tab)}) { mut v =>
+                v.on_click(.SelectTab(t))
+                v.row("contents",ui.Box{h:.Fixed(TOP-2.0),align:.Center,gap:5.0,pad:ui.Insets.xy(6.0,0.0)}) { mut v =>
+                let which=s.tabs[t].side
+                let p=s.tabs[t].panes[which]
+                if s.tabs[t].split { icon(mut v,"split","split",k.accent,15.0) }
+                else { line_text(mut v,"idx","${t+1}",.Fixed(15.0),if active {k.accent} else {k.quiet},12.0,ui.FACE_MONO,.Center) }
+                line_text(mut v,"where",p.title(),.Fill,if active {k.text} else {k.muted},12.5,if active {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR})
+                if s.tabs.len()>1 { tool(mut v,"remove","close",.RemoveTab(t),k,.Plain,18.0) }
+                }
+                if active { v.rect("active",ui.Box{h:.Fixed(2.0),style:v.style(ui.Style{bg:.Some(k.accent)})}) }
+            }
+        }
+        tool(mut v,"new","add",.Do(.NewTab),k)
+        if s.tabs.len()>cap { txt(mut v,"extra","${s.tab+1}/${s.tabs.len()}",k.quiet,12.0) }
+        v.space()
+        if s.width>900.0 {
+            let bg = v.style(ui.Style{radius:2.0,hover_bg:.Some(k.hover)})
+            v.row("command",ui.Box{w:.Hug,h:.Fixed(23.0),align:.Center,gap:7.0,pad:ui.Insets.xy(9.0,0.0),style:bg}) { mut v =>
+                v.on_click(.Do(.Commands))
+                txt(mut v,"label","Commands",k.muted,12.5)
+                keycap(mut v,"mod",if std.os.macos() { "⌘ P" } else { "Ctrl P" },k)
+            }
+        } else { tool(mut v,"command","more",.Do(.Commands),k) }
+        tool(mut v,"split","split",.Do(.Split),k,active_tone(s.split()))
+        tool(mut v,"peek","peek",.Do(.Preview),k,active_tone(m.peek>0.0))
+    }
+}
+
+fn keycap(mut v:ui.View<Msg>,key:str,label:str,k:Ink) {
+    let style = ui.Style{bg:.Some(k.tool),border_w:1.0,border:.Some(k.rim),radius:2.0}
+    v.row(key,ui.Box{w:.Hug,h:.Fixed(17.0),align:.Center,pad:ui.Insets.xy(4.0,0.0),style:v.style(style)}) { mut v =>
+        txt(mut v,"key",label,k.muted,11.0,ui.FACE_MEDIUM)
+    }
+}
+fn section_label(mut v:ui.View<Msg>,key:str,title:str,k:Ink) {
+    v.row(key,ui.Box{h:.Fixed(28.0),pad:ui.Insets.xy(10.0,0.0),align:.Center}) { mut v =>
+        txt(mut v,"header",std.text.upper(title),k.quiet,10.5,ui.FACE_MEDIUM)
+    }
+}
+fn places(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    if m.side<=0.0 { return }
+    v.col("places",ui.Box{w:.Fixed(m.side-EDGE),h:.Fill,gap:4.0}) { mut v =>
+        v.scroll("items",ui.Box{h:.Fill,gap:0.0,style:v.style(ui.Style{clip_children:true})}) { mut v =>
+            for group in 0..3u64 {
+                let started=false
+                let pin_index=0u64
+                for i in 0..s.places.len() {
+                    let p=s.places[i]
+                    if (if p.pinned {1u64} else if p.icon=="drive" {2u64} else {0u64})!=group { continue }
+                    if !started {
+                        if group>0 { v.spacer("gap$group",.Fill,.Fixed(5.0)) }
+                        section_label(mut v,"header$group",if group==0 {"Places"} else if group==1 {"Pinned"} else {"Drives"},k)
+                        started=true
+                    }
+                    let active=s.active().path==p.path
+                    let style=ui.Style{bg:if active { .Some(k.tool) } else { .None },
+                        hover_bg:.Some(k.hover),pressed_bg:.Some(k.cursor),radius:2.0,clip_children:true}
+                    v.row_ix(i,ui.Box{h:.Fixed(22.0),pad:ui.Insets.xy(10.0,0.0),align:.Center,gap:7.0,style:v.style(style)}) { mut v =>
+                        v.on_click(.Place(i))
+                        icon(mut v,"location",p.icon,if active {k.accent} else {k.muted},14.0)
+                        line_text(mut v,"name",p.name,.Fill,if active{k.text}else{k.normal},12.5,if active{ui.FACE_MEDIUM}else{ui.FACE_REGULAR})
+                        if p.pinned {pin_index+=1}
+                        let hint=if p.pinned && pin_index<=9 {"g $pin_index"} else if p.icon=="home" {"g h"} else if p.icon=="download" {"g d"} else if p.icon=="desktop" {"g e"} else {""}
+                        if hint!="" { txt(mut v,"key",hint,k.quiet,11.0,ui.FACE_MONO) }
+                    }
+                }
+            }
+        }
+        let pinned = is_pinned(s)
+        v.row("pin",ui.Box{h:.Fixed(24.0),align:.Center,gap:7.0,pad:ui.Insets.xy(10.0,0.0),
+                style:v.style(ui.Style{radius:2.0,hover_bg:.Some(k.hover)})}) { mut v =>
+            v.on_click(.Do(.Pin))
+            icon(mut v,"icon",if pinned {"close"} else {"pin"},k.quiet,15.0)
+            txt(mut v,"act",if pinned {"Unpin folder"} else {"Pin folder"},k.muted,12.0)
+            v.space()
+            txt(mut v,"shortcut",if std.os.macos() {"⌘ D"} else {"Ctrl D"},k.quiet,11.0)
+        }
+    }
+}
+fn is_pinned(s:State) -> bool {
+    for p in s.places { if p.path==s.active().path && p.pinned { return true } }
+    false
+}
+fn crumbs(p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    let busy=p.pending.id!=0 && !p.pending.quiet
+    let dest=if busy { p.pending.to.path.clone() } else { p.path.clone() }
+    let here=leaf(dest)
+    let upper=parent(dest)
+    let grand=parent(upper)
+    let w=m.pane-204.0
+    v.row("path",ui.Box{w:.Fill,h:.Fixed(24.0),gap:2.0,align:.Center,style:v.style(ui.Style{radius:2.0,clip_children:true,hover_bg:.Some(k.hover)})}) { mut v =>
+        v.on_click(.InPane(i,.Path))
+        if p.search!="" { icon(mut v,"search","search",k.accent,15.0) }
+        else if dest!=upper && w>190.0 {
+            if w>405.0 && grand!=upper {
+                crumb(mut v,"grand",i,grand,k,104.0)
+                icon(mut v,"next","chev",k.quiet,11.0)
+            }
+            crumb(mut v,"parent",i,upper,k,if w>350.0 {130.0} else {80.0})
+            icon(mut v,"next2","chev",k.quiet,11.0)
+        }
+        let label=if busy && p.pending.to.search!="" { "Searching · ${p.pending.to.search}…" } else if p.search!="" { p.search.clone() } else if busy { "Reading $here…" } else if p.filter!="" { "$here   /${p.filter}" } else { here.clone() }
+        line_text(mut v,"folder",label,.Fill,k.text,13.0,ui.FACE_SEMIBOLD)
+    }
+}
+fn crumb(mut v:ui.View<Msg>,key:str,i:u64,path:str,k:Ink,max:f32) {
+    let label=leaf(path)
+    let width=std.num.min(max,v.measure_text(label,ui.Font.sized(13.0,ui.FACE_REGULAR))+11.0)
+    v.row(key,ui.Box{w:.Fixed(width),h:.Fixed(23.0),align:.Center,pad:ui.Insets.xy(4.0,0.0),
+        style:v.style(ui.Style{radius:2.0,hover_bg:.Some(k.cursor),clip_children:true})}) { mut v =>
+        v.on_click(.Crumb(i,path.clone()))
+        line_text(mut v,"label",label,.Fill,k.muted)
+    }
+}
+
+fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    v.row("address",ui.Box{h:.Fixed(PATH_H-1.0),align:.Center,gap:1.0,pad:ui.Insets.xy(6.0,0.0)}) { mut v =>
+        if s.mode is .Filter && s.side()==i {
+            icon(mut v,"filtering","filter",k.accent,18.0)
+            field(mut v,s,"Filter names",k,12.5)
+            txt(mut v,"count",count_label(p.rows.len()),k.muted,12.5)
+            tool(mut v,"exit","close",.Cancel,k)
+        } else {
+            if m.pane>365.0 {
+                tool(mut v,"back","left",.InPane(i,.Back),k,if p.back.is_empty() && p.pending.id==0 {.Dim}else{.Plain})
+                tool(mut v,"forward","right",.InPane(i,.Forward),k,if p.forward.is_empty() {.Dim}else{.Plain})
+            }
+            tool(mut v,"up","up",.InPane(i,.Up),k)
+            v.spacer("g",.Fixed(3.0),.Fixed(1.0))
+            crumbs(p,i,mut v,k,m)
+            if p.filter!="" { tool(mut v,"unfilter","close",.InPane(i,.Clear),k) }
+            tool(mut v,"filter","filter",.InPane(i,.Filter),k,active_tone(p.filter!=""))
+            if m.pane>400.0 { tool(mut v,"search","search",.InPane(i,.Search),k,active_tone(p.search!="")) }
+            tool(mut v,"view",if p.grid {"list"} else {"grid"},.InPane(i,.Grid),k)
+            tool(mut v,"more","more",.InPane(i,.FolderMenu),k)
+        }
+    }
+    line_h(mut v,"line",k.hair)
+}
+
+fn heading(mut v:ui.View<Msg>,k:Ink,i:u64,title:str,w:ui.Sizing,order:Sort,col:Column,act:Action) {
+    let active=order.by==col
+    v.row(title,ui.Box{w,h:.Fixed(21.0),align:.Center,justify:if col is .Size {.End}else{.Start},
+        gap:5.0,style:v.style(ui.Style{hover_bg:.Some(k.hover),radius:2.0})}) { mut v =>
+        v.on_click(.InPane(i,act))
+        if active && col is .Size { icon(mut v,"dir",if order.desc {"desc"} else {"asc"},k.accent,12.0) }
+        txt(mut v,"title",title,if active{k.normal}else{k.quiet},11.5,ui.FACE_MEDIUM)
+        if active && !(col is .Size) { icon(mut v,"dir",if order.desc {"desc"} else {"asc"},k.accent,12.0) }
+    }
+}
+fn columns(p:Pane,side:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    v.row("labels",ui.Box{h:.Fixed(LABEL_H-1.0),align:.Center,pad:ui.Insets.xy(12.0,0.0),gap:8.0,style:v.style(ui.Style{bg:.Some(k.base)})}) { mut v =>
+        if !p.grid && m.pane>400.0 { line_text(mut v,"index","#",.Fixed(number_width(p)),k.quiet,11.0,ui.FACE_MONO,.Right) }
+        heading(mut v,k,side,"Name",.Fill,p.order,.Name,.SortName)
+        if m.pane>615.0 && !p.grid { heading(mut v,k,side,"Type",.Fixed(86.0),p.order,.Kind,.SortType) }
+        if m.time { heading(mut v,k,side,"Modified",.Fixed(138.0),p.order,.Modified,.SortDate) }
+        if m.sizes { heading(mut v,k,side,"Size",.Fixed(78.0),p.order,.Size,.SortSize) }
+    }
+    line_h(mut v,"bottom",k.hair)
+}
+fn number_width(p:Pane) -> f32 { std.num.max(22.0f32,"${p.rows.len()}".len().to_f32()*6.7) }
+fn row_style(p:Pane,i:u64,active:bool,k:Ink) -> ui.Style {
+    let selected=p.marked.contains(p.rows[i])
+    let here=p.cursor==i
+    let bg=if selected {k.selected} else if here { if active {k.cursor} else {k.tool} } else {k.sheet}
+    ui.Style {bg:.Some(bg),hover_bg:.Some(if selected||here { bg } else {k.hover}),pressed_bg:.Some(k.cursor),
+        radius:0.0,clip_children:true}
+}
+fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    let e=p.row(i)
+    let st=row_style(p,i,s.side()==side,k)
+    if s.pointer.drop!="" && e.folder() && join(p.path,e.name)==s.pointer.drop {st.bg=.Some(k.selected)}
+    let text=if p.cursor==i { k.text } else if e.hidden() { k.muted } else { k.normal }
+    v.row_ix(i,ui.Box{h:.Fixed(m.row),gap:8.0,align:.Center,pad:ui.Insets.xy(5.0,0.0),style:v.style(st)}) { mut v =>
+        v.on_click(.Pick(side,i))
+        if m.pane>400.0 {
+            line_text(mut v,"index","${i+1}",.Fixed(number_width(p)),if p.cursor==i && s.side()==side { k.accent } else { k.quiet },11.0,ui.FACE_MONO,.Right)
+        }
+        if p.marked.contains(p.rows[i]) { icon(mut v,"check","check",k.accent,15.0) }
+        else { entry_icon(mut v,e,k) }
+        line_text(mut v,"name",e.name,.Fill,text,if s.compact{12.5}else{13.0},if p.cursor==i {ui.FACE_MEDIUM}else{ui.FACE_REGULAR})
+        if e.link() { txt(mut v,"link","↗",k.quiet,12.0) }
+        if m.pane>615.0 { line_text(mut v,"type",description(e),.Fixed(86.0),k.quiet,11.5) }
+        if m.time {
+            let stamp=s.dates.get(e.stamp) ?? "—"
+            line_text(mut v,"date",stamp,.Fixed(138.0),k.muted,11.5,ui.FACE_MONO)
+        }
+        if m.sizes {
+            let bytes=if e.folder() { "—" } else { human_bytes(e.bytes) }
+            line_text(mut v,"size",bytes,.Fixed(78.0),if e.folder(){k.quiet}else{k.muted},11.5,ui.FACE_MONO,.Right)
+        }
+    }
+}
+
+// Camera roll names often differ only at the end. Preserve the sequence
+// number and extension by shortening the middle at UTF-8 boundaries.
+fn tile_label(mut v:ui.View<Msg>,name:str,room:f32) -> str {
+    let font=ui.Font.sized(12.0,ui.FACE_REGULAR)
+    if name.len()<7 || v.measure_text(name,font)<=room {return name.clone()}
+    let low=1u64
+    let high=std.num.min(name.len()-1,72u64)
+    let best=""
+    while low<=high {
+        let n=(low+high)/2
+        let a=std.text.floor_char_boundary(name,n/2)
+        let b=std.text.floor_char_boundary(name,name.len()-(n-n/2))
+        if a>=b {high=n-1;continue}
+        let text="${name[0..a]}…${name[b..name.len()]}"
+        if v.measure_text(text,font)<=room {best=move text;low=n+1} else {high=n-1}
+    }
+    if best=="" {name.clone()}else{best}
+}
+
+fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    let have=line<s.gallery.rows[side].len()
+    let width=m.pane-14.0
+    v.stack_ix(line,ui.Box{h:.Fixed(m.row)}) { mut v =>
+        v.row("tiles",ui.Box{h:.Fill}) { mut v =>
+            for col in 0..m.cols {
+                let i=p.top+line*m.cols+col
+                if i>=p.rows.len() {break}
+                let e=p.row(i)
+                let st=row_style(p,i,s.side()==side,k)
+                let marked=p.marked.contains(p.rows[i])
+                let loaded=false
+                if have && col<s.gallery.rows[side][line].painted.len() {
+                    loaded=s.gallery.rows[side][line].painted[col]
+                }
+                v.col_ix(col,ui.Box{w:.Fixed(width/m.cols.to_f32()),h:.Fill,align:.Center,gap:0.0,
+                    pad:ui.Insets.xy(1.0,3.0),style:v.style(st)}) { mut v =>
+                    v.on_click(.Pick(side,i))
+                    v.row("icon",ui.Box{h:.Fixed(56.0),align:.Center,justify:if loaded {.Start}else{.Center}}) {mut v =>
+                        if !loaded {entry_icon(mut v,e,k,33.0)}
+                        else if marked {icon(mut v,"check","check",k.accent,11.0)}
+                        else if media_type(e.name) is .Video {icon(mut v,"video","video",k.accent,11.0)}
+                    }
+                    v.row("caption",ui.Box{h:.Fixed(18.0),pad:ui.Insets.xy(3.0,0.0),gap:3.0,align:.Center,justify:.Center}) {mut v =>
+                        if marked && !loaded {icon(mut v,"check","check",k.accent,13.0)}
+                        let room=width/m.cols.to_f32()-9.0-(if marked && !loaded {16.0}else{0.0})
+                        let label=tile_label(mut v,leaf(e.name),room)
+                        line_text(mut v,"name",label,.Fill,if marked {k.accent}else{k.normal},12.0,ui.FACE_REGULAR,.Center)
+                    }
+                }
+            }
+        }
+        if have && !s.gallery.rows[side][line].texture.is_none() {
+            v.col("pictures",ui.Box{h:.Fill,pad:ui.Insets.xy(0.0,3.0)}) {mut v =>
+                v.image("strip",ui.Size {w:width,h:56.0},s.gallery.rows[side][line].texture)
+            }
+        }
+    }
+}
+
+fn tray(mut v:ui.View<Msg>,k:Ink,active:bool) -> ui.StyleId {
+    v.style(ui.Style {bg:.Some(k.sheet),radius:0.0,border:.Some(if active {k.accent}else{k.hair}),border_w:1.0,clip_children:true})
+}
+
+fn pane_view(s:State,side:u64,mut v:ui.View<Msg>,k:Ink) {
+    let p=s.tabs[s.tab].panes[side]
+    let m=layout(s,p.grid)
+    let surface=tray(mut v,k,s.split() && side==s.side())
+    v.col_ix(side,ui.Box{w:.Fixed(m.pane),h:.Fill,style:surface}) { mut v =>
+        address(s,p,side,mut v,k,m)
+        columns(p,side,mut v,k,m)
+        v.row("body",ui.Box{h:.Fill,pad:ui.Insets.xy(0.0,1.0)}) { mut v =>
+            v.spacer("inset",.Fixed(7.0),.Fill)
+            v.col("list",ui.Box{h:.Fill}) { mut v =>
+                if p.rows.is_empty() {
+                    v.col("empty",ui.Box{h:.Fill,align:.Center,justify:.Center,gap:10.0}) { mut v =>
+                        icon(mut v,"symbol",if p.filter!=""{"filter"}else{"folder"},k.quiet,29.0)
+                        let hint=if p.pending.id!=0 { "Reading folder…" } else if p.fault!="" { "Could not open folder" } else if p.filter!="" || p.search!="" { "No matches" } else { "This folder is empty" }
+                        txt(mut v,"message",hint,k.muted,14.0)
+                    }
+                } else if p.grid {
+                    for line in 0..m.lines {
+                        if p.top+line*m.cols>=p.rows.len() { break }
+                        tiles(s,p,side,line,mut v,k,m)
+                    }
+                } else {
+                    let end=std.num.min(p.rows.len(),p.top+m.lines)
+                    for i in p.top..end { detail(s,p,side,i,mut v,k,m) }
+                }
+            }
+            scrollbar(p,side,mut v,k,m)
+        }
+    }
+}
+
+fn scrollbar(p:Pane,side:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
+    let rows=(p.rows.len()+m.cols-1)/m.cols
+    v.col("track",ui.Box{w:.Fixed(7.0),h:.Fill,align:.Center}) { mut v =>
+        if rows>m.lines {
+            let thumb=std.num.max(25.0f32,m.listing*m.lines.to_f32()/rows.to_f32())
+            let top=(m.listing-thumb)*(p.top/m.cols).to_f32()/(rows-m.lines).to_f32()
+            v.spacer("before",.Fill,.Fixed(top))
+            v.on_click(.Scroll(side,-m.lines.to_i64()))
+            v.rect("thumb",ui.Box{w:.Fixed(3.0),h:.Fixed(thumb),style:v.style(ui.Style{bg:.Some(k.muted),radius:2.0})})
+            v.spacer("after",.Fill,.Fill)
+            v.on_click(.Scroll(side,m.lines.to_i64()))
+        }
+    }
+}
+
+fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
+    let p=s.active()
+    let count=count_label(p.rows.len())
+    let label = if p.marked.len()>0 {"${count_label(p.marked.len())} selected"}
+        else if p.filter!="" { "$count matches" }
+        else if p.rows.len()==1 {"1 item"} else {"$count items"}
+    v.row("status",ui.Box{h:.Fixed(BOTTOM),align:.Center,gap:11.0,pad:ui.Insets.xy(7.0,0.0)}) { mut v =>
+        let mode = if p.marked.len()>0 {"SELECT"} else if s.mode is .Filter {"FILTER"} else if p.search!="" {"SEARCH"} else {"NORMAL"}
+        v.row("mode",ui.Box{h:.Fixed(BOTTOM-4.0),w:.Hug,align:.Center,pad:ui.Insets.xy(5.0,0.0),
+                style:v.style(ui.Style{bg:.Some(if p.marked.len()>0 {k.gold}else{k.accent})})}) { mut v =>
+            txt(mut v,"label",mode,k.base,10.0,ui.FACE_BOLD)
+        }
+        if s.count>0 { txt(mut v,"count","${s.count}",k.accent,12.0,ui.FACE_MONO) }
+        txt(mut v,"items",label,if p.marked.len()>0{k.accent}else{k.muted},12.0,ui.FACE_MEDIUM)
+        if p.marked_files>0 && s.width>760.0 && !s.transfer.active && s.notice=="" {
+            let amount=human_bytes(p.marked_bytes)
+            txt(mut v,"bytes",if p.marked_files<p.marked.len() {"$amount in files"}else{amount},k.muted,11.5,ui.FACE_MONO)
+        }
+        if s.pointer.drop!="" {
+            let effect=if s.pointer.drop_move {"Move to"}else{"Copy to"}
+            line_text(mut v,"drop","$effect  ${s.pointer.drop}",.Fill,k.accent,12.0)
+        } else if s.transfer.active {
+            line_text(mut v,"progress",s.transfer.label,.Fill,k.normal,12.0,ui.FACE_MONO)
+            txt(mut v,"abort","Esc   Cancel",k.accent,11.5,ui.FACE_MEDIUM)
+            v.on_click(.Do(.Clear))
+        }
+        else if s.notice!="" { line_text(mut v,"notice",s.notice,.Fill,if s.problem{k.accent}else{k.normal},12.5) }
+        else if s.prefix!="" { line_text(mut v,"prefix",if s.prefix=="g" {"g    Top      h    Home      d    Downloads      e    Desktop"}else{"n    Name       t    Type       m    Modified       s    Size"},.Fill,k.accent,12.0) }
+        else if s.hover_note!="" && s.mode is .Browse {line_text(mut v,"shortcut",s.hover_note,.Fill,k.normal,12.0)}
+        else {
+            let progress=if p.rows.is_empty(){""}else{"${count_label(p.cursor+1)} / $count"}
+            txt(mut v,"pos",progress,k.quiet,11.5,ui.FACE_MONO)
+            if s.hidden { txt(mut v,"dot","Hidden shown",k.muted,12.0) }
+            if p.cursor<p.rows.len() && s.width>720.0 {
+                let room=if s.width>=850.0 {s.width-555.0}else{s.width-340.0}
+                let spare=if p.marked_files>0 {room-126.0}else{room}
+                let budget=(spare/6.6).to_u64()
+                line_text(mut v,"path",display_path(p.target(),s.home,budget),.Fill,k.quiet,11.0,ui.FACE_MONO)
+            } else { v.space() }
+            if s.width>=850.0 {
+                txt(mut v,"mark","Space   Mark",k.quiet,12.0)
+                txt(mut v,"filter","/   Filter",k.quiet,12.0)
+                txt(mut v,"jump","g   Go",k.quiet,12.0)
+            }
+            txt(mut v,"help","?   Commands",k.muted,11.5)
+            v.on_click(.Do(.Commands))
+        }
+    }
+}
+
+fn draw_app(s:State,mut v:ui.View<Msg>) {
+    let k=colors(s.dark)
+    let m=layout(s,false)
+    let ground=v.style(ui.Style{bg:.Some(k.base),clip_children:true})
+    v.stack("window",ui.Box{h:.Fill,style:ground}) { mut v =>
+        v.col("workspace",ui.Box{h:.Fill}) { mut v =>
+            tab_strip(s,mut v,k,m)
+            v.row("body",ui.Box{h:.Fill,pad:ui.Insets.xy(EDGE,0.0),gap:EDGE}) { mut v =>
+                places(s,mut v,k,m)
+                pane_view(s,0,mut v,k)
+                if s.split() { pane_view(s,1,mut v,k) }
+                else if m.peek>0.0 { preview(s,mut v,k,m) }
+            }
+            status(s,mut v,k)
+        }
+        if s.mode is .Menu { context_view(s,mut v,k) }
+        else if !(s.mode is .Browse | .Filter) { prompt(s,mut v,k) }
+    }
+}

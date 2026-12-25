@@ -1,0 +1,34 @@
+namespace vena
+// A/B test in a disposable build using the exact same input bytes on both paths.
+fn decoder_trial() -> u8 needs {Native, std.sys.Stdio,std.sys.Env} {
+    let args=std.os.args()
+    if args.len()!=2 {return 1}
+    let path=args[0].clone()
+    let count=std.num.parse_u64(args[1]) ?? 0
+    let list=read_folder(path,Sort {})
+    if list.error!="" || count>list.files.len() {return 2}
+    std.sys.Stdio.eprintln("index,bytes,box,codec,us,width,height,success")
+    for i in 0..count {
+        let item=list.files[i]
+        if extension(item.name)!="jpg" || item.bytes>IMAGE_BYTES {continue}
+        let m=Meta {}
+        let buf=std.buf.filled<u8>(item.bytes,0)
+        let n=Native.read(join(path,item.name),mut std.buf.slice_u8_mut(mut buf,0,item.bytes),mut m)
+        if n!=item.bytes || m.error!=0 {return 3}
+        for bx in [192u64,768u64] {
+            for j in 0..2u64 {
+                let native=j==i%2
+                let t=std.perf.now_ns()
+                let result=decode_raster(std.buf.slice_u8(buf,0,n),bx,if bx==192 {112u64}else{768u64},if native {.System}else{.Portable}) ?? Raster {}
+                let elapsed=(std.perf.now_ns()-t)/1000
+                let codec=if native {"wic"}else{"blood"}
+                let ok=if result.pixels.is_empty() {0u64}else{1u64}
+                std.sys.Stdio.eprintln("$i,${item.bytes},$bx,$codec,$elapsed,${result.w},${result.h},$ok")
+            }
+        }
+    }
+    0
+}
+pub fn main() -> u8 {
+    provide { Native,std.sys.Host } { decoder_trial() }
+}

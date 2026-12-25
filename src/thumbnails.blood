@@ -1,0 +1,408 @@
+namespace vena
+
+// A plan covers only the visible rows and a short lookahead. Neither the
+// worker queue nor the decoded cache scales with the number of files on disk.
+const TILE_CACHE:u64 = 512
+const TILE_QUEUE:u64 = 12
+const TILE_HEAVY:u64 = 4
+
+struct Thumbnail {
+    key:str
+    path:str
+    bytes:u64
+    stamp:u64
+    kind:Media
+    epoch:u64
+}
+struct Produced {
+    key:str
+    frame:Raster = Raster {}
+    skipped:bool = false
+    elapsed:u64 = 0
+    kind:Media = .Other
+}
+struct TileSlot {
+    key:str
+    touch:u64
+    frame:Raster
+}
+struct Strip {
+    keys:Vec<str> = []
+    texture:ui.ImageId = ui.ImageId.none()
+    cell:u64 = 0
+    drawn:u64 = 0
+    since:u64 = 0
+    painted:Vec<bool> = []
+}
+struct Gallery {
+    epoch:u64 = 0
+    refresh:u64 = 0
+    signature:str = ""
+    // Room for both grid panes. A strip is one packed GPU image per row.
+    rows:[Vec<Strip>;2] = [[],[]]
+    spare:Vec<ui.ImageId> = []
+    parked_until:u64 = 0
+    order:Vec<Thumbnail> = []
+    wanted:Set<str> = Set.new()
+    inflight:Set<str> = Set.new()
+    cache:Map<str,u64> = Map.new()
+    slots:Vec<TileSlot> = []
+    next:u64 = 0
+    foreground:u64 = 0
+    visible:u64 = 0
+    drawn:u64 = 0
+    failed:u64 = 0
+    dirty:bool = false
+    // Counters for the repeatable, in-process workload. No path logging.
+    decoded:u64 = 0
+    misses:u64 = 0
+    dropped:u64 = 0
+    evicted:u64 = 0
+    uploads:u64 = 0
+    memory:u64 = 0
+    decode_us:u64 = 0
+    video_us:u64 = 0
+    videos:u64 = 0
+    hits:u64 = 0
+}
+fn Gallery.ready(g:Gallery) -> bool {g.drawn+g.failed>=g.visible && !g.dirty}
+fn Gallery.busy(g:Gallery) -> bool {g.dirty || g.next<g.order.len() || !g.inflight.is_empty()}
+
+// Each sender holds one slot until the large scratch buffers are gone.
+// Waiting workers check cancellation again before starting a costly decode.
+fn leave_heavy(heavy:std.sync.Channel<u64>) {
+    let _=heavy.recv() ?? 0
+}
+
+fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Raster needs {Native} {
+    if task.kind is .Video | .SystemImage {
+        if heavy.send(0) is .Err(_) {return Raster {}}
+        defer leave_heavy(heavy)
+        if generation.load(.Acquire)!=task.epoch {return Raster {}}
+        return poster(task.path,TILE_W_PX,TILE_H_PX,task.kind is .SystemImage)
+    }
+    if task.bytes==0 || task.bytes>IMAGE_BYTES {return Raster {}}
+    let bytes=std.buf.filled<u8>(task.bytes,0)
+    let m=Meta {}
+    let n=Native.read(task.path,mut std.buf.slice_u8_mut(mut bytes,0,task.bytes),mut m)
+    if n!=task.bytes || m.error!=0 || m.bytes!=task.bytes || m.stamp!=task.stamp {return Raster {}}
+    let data=std.buf.slice_u8(bytes,0,n)
+    let head=raster_header(data) ?? return Raster {}
+    let pixels=head.w.to_u64()*head.h.to_u64()
+    let large=if head.format is .Jpeg {n>5242880 || pixels>24000000}else{pixels>4000000}
+    if large {
+        if heavy.send(0) is .Err(_) {return Raster {}}
+        defer leave_heavy(heavy)
+        if generation.load(.Acquire)!=task.epoch {return Raster {}}
+        return decode_checked(data,head,TILE_W_PX,TILE_H_PX) ?? Raster {}
+    }
+    decode_checked(data,head,TILE_W_PX,TILE_H_PX) ?? Raster {}
+}
+fn produce(move task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Produced needs {Native} {
+    if task.epoch!=generation.load(.Acquire) {return Produced {key:move task.key,skipped:true}}
+    let start=std.perf.now_ns()
+    let frame=render_thumbnail(task,generation,heavy)
+    if frame.pixels.is_empty() && task.epoch!=generation.load(.Acquire) {
+        return Produced {key:move task.key,skipped:true}
+    }
+    Produced {key:move task.key,kind:task.kind,frame,elapsed:(std.perf.now_ns()-start)/1000}
+}
+fn thumbnail_worker(input:std.sync.Channel<Thumbnail>,output:std.sync.Channel<Produced>,
+                    generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,host:u64) needs {Native} {
+    loop {
+        let task=try {input.recv()?} catch {std.sync.ChannelClosed {}=>break}
+        let current=generation.load(.Acquire)
+        if current==0 {break}
+        let reply=produce(move task,generation,heavy)
+        if output.send(move reply) is .Err(_) {break}
+        wake(host)
+    }
+}
+
+// A completion can only satisfy the exact requested file version. A job that
+// overlapped a scroll is still useful if its file remains on screen.
+fn Gallery.receive(mut g:Gallery,move reply:Produced) {
+    let _=g.inflight.remove(reply.key)
+    if reply.skipped {
+        g.dropped+=1
+        if g.wanted.contains(reply.key) {g.next=0}
+        return
+    }
+    g.decoded+=1
+    g.decode_us+=reply.elapsed
+    if reply.kind is .Video {g.videos+=1;g.video_us+=reply.elapsed}
+    if reply.frame.pixels.is_empty() {g.misses+=1}
+    if !g.wanted.contains(reply.key) || g.cache.contains(reply.key) {g.dropped+=1;return}
+    let index=g.slots.len()
+    let limit=std.num.max(TILE_CACHE,g.order.len())
+    if index>=limit {
+        let cold=g.epoch
+        for i in 0..g.slots.len() {
+            if g.slots[i].touch<cold {cold=g.slots[i].touch;index=i}
+        }
+        if index==g.slots.len() {g.next=0;return}
+        let _=g.cache.remove(g.slots[index].key)
+        g.memory-=g.slots[index].frame.pixels.len()
+        g.evicted+=1
+    }
+    g.memory+=reply.frame.pixels.len()
+    let _=g.cache.insert(reply.key.clone(),index)
+    let slot=TileSlot {key:move reply.key,touch:g.epoch,frame:move reply.frame}
+    if index==g.slots.len() {g.slots.push(move slot)} else {g.slots[index]=move slot}
+    g.dirty=true
+}
+
+fn Gallery.enqueue(mut g:Gallery,p:Pane,i:u64,visible:bool) -> str {
+    if i>=p.rows.len() {return ""}
+    let e=p.row(i)
+    if e.folder() || e.offline() || e.link() || e.bytes==0 {return ""}
+    let kind=media_type(e.name)
+    if kind is .Other || (kind is .Picture && e.bytes>IMAGE_BYTES) {return ""}
+    let path=join(p.path,e.name)
+    let key="$path\0${e.bytes}\0${e.stamp}\0${g.refresh}"
+    if visible {g.visible+=1}
+    if g.wanted.insert(key.clone()) {
+        if g.cache.lookup(key) is .Some(index) {
+            g.slots[index].touch=g.epoch
+            if visible && !g.slots[index].frame.pixels.is_empty() {g.hits+=1}
+        }
+        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch})
+    }
+    key
+}
+fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
+    g.signature=move signature
+    g.epoch+=1
+    g.wanted.clear()
+    g.order.clear()
+    g.visible=0
+    g.drawn=0
+    g.failed=0
+    g.hits=0
+    g.next=0
+    g.foreground=0
+    // Reuse a single screen on quick view switches. Large screens release
+    // their extra GPU memory after a short grace period in details.
+    g.parked_until=0
+    if g.signature=="" {
+        let bytes=0u64
+        for sheet in g.rows {
+            for band in sheet {bytes+=band.keys.len()*band.cell*TILE_H_PX*4}
+        }
+        if bytes<=100663296 {
+            if bytes>12582912 {g.parked_until=std.perf.now_ns()+3000000000}
+            g.dirty=false
+            return
+        }
+    }
+    g.dirty=true
+    for side in 0..2u64 {
+        let previous=std.mem.replace(mut g.rows[side],[])
+        let p=s.tabs[s.tab].panes[side]
+        if (side==0 || s.split()) && p.grid {
+            let m=layout(s,true)
+            let cell=((m.pane-14.0)*2.0/m.cols.to_f32()+0.5).to_u64()
+            for line in 0..m.lines {
+                let start=p.top+line*m.cols
+                if start>=p.rows.len() {break}
+                let band=Strip {cell}
+                for col in 0..m.cols {
+                    let key=g.enqueue(p,start+col,true)
+                    band.keys.push(move key)
+                }
+                // A one-row scroll reuses every strip that stayed visible.
+                for old in mut previous {
+                    if !old.texture.is_none() && old.cell==cell && old.keys==band.keys {
+                        band.texture=old.texture
+                        band.drawn=old.drawn
+                        band.painted=std.mem.replace(mut old.painted,[])
+                        band.since=old.since
+                        old.texture=ui.ImageId.none()
+                        break
+                    }
+                }
+                g.rows[side].push(move band)
+            }
+        }
+        for band in previous {
+            if !band.texture.is_none() {g.spare.push(band.texture)}
+        }
+    }
+    g.foreground=g.order.len()
+    // Start the first visible clip alongside the first photo. Windows can
+    // initialize the video decoder while the remaining pictures are loading.
+    for i in 0..g.foreground {
+        if g.order[i].kind is .Video {
+            if i>1 {
+                let first=g.order[1].clone()
+                g.order[1]=g.order[i].clone()
+                g.order[i]=move first
+            }
+            break
+        }
+    }
+    for side in 0..(if s.split() {2u64}else{1u64}) {
+        let p=s.tabs[s.tab].panes[side]
+        if !p.grid {continue}
+        let m=layout(s,true)
+        for i in 0..m.cols {
+            let _=g.enqueue(p,p.top+m.lines*m.cols+i,false)
+            if p.top>=m.cols {let _=g.enqueue(p,p.top-m.cols+i,false)}
+        }
+    }
+    // When a large external display is disconnected, release the expanded
+    // working set immediately. Preserve tiles still used by either pane.
+    // A view change alone leaves the CPU copies available for reuse.
+    if g.signature!="" && g.slots.len()>std.num.max(TILE_CACHE,g.order.len()) {
+        g.cache.clear()
+        let old=std.mem.replace(mut g.slots,[])
+        for slot in move old {
+            if slot.touch==g.epoch {
+                let _=g.cache.insert(slot.key.clone(),g.slots.len())
+                g.slots.push(move slot)
+            } else {
+                g.memory-=slot.frame.pixels.len()
+                g.evicted+=1
+            }
+        }
+    }
+}
+
+fn grid_signature(s:State) -> str {
+    let key=""
+    for side in 0..(if s.split() {2u64}else{1u64}) {
+        let p=s.tabs[s.tab].panes[side]
+        if !p.grid {continue}
+        let m=layout(s,true)
+        key.push("$side/${p.snapshot}/${p.revision}/${p.top}/${m.cols}/${m.lines}/${m.pane}/${p.path}\0")
+    }
+    key
+}
+
+fn strip_pixels(g:Gallery,band:Strip) -> Vec<u8> {
+    let width=band.cell*band.keys.len()
+    let pixels=Vec.filled<u8>(width*TILE_H_PX*4,0)
+    for col in 0..band.keys.len() {
+        let key=band.keys[col]
+        if key=="" {continue}
+        if g.cache.lookup(key) is .Some(i) {
+            let r=g.slots[i].frame
+            if r.w>band.cell || r.h>TILE_H_PX || r.pixels.len()!=r.w*r.h*4 {continue}
+            let x=col*band.cell+(band.cell-r.w)/2
+            let y=(TILE_H_PX-r.h)/2
+            for line in 0..r.h {
+                std.buf.copy_from_slice(mut pixels.items,((line+y)*width+x)*4,r.pixels.view_of(),line*r.w*4,r.w*4)
+            }
+        }
+    }
+    pixels
+}
+
+// GPU slots are owned exclusively by the window thread. Replace a recycled
+// strip directly, avoiding a GPU synchronization per individual picture.
+fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
+    if !g.dirty {return false}
+    g.dirty=false
+    g.drawn=0
+    g.failed=0
+    let changed=false
+    let start=std.perf.now_ns()
+    for side in 0..2u64 {
+        for line in 0..g.rows[side].len() {
+            let band=g.rows[side][line]
+            let count=0u64
+            let missing=false
+            for key in band.keys {
+                if key=="" {continue}
+                if g.cache.lookup(key) is .Some(i) {
+                    if g.slots[i].frame.pixels.is_empty() {g.failed+=1}else{count+=1}
+                } else {missing=true}
+            }
+            if count!=band.drawn {
+                // Show the first picture immediately. Give the rest of each
+                // row 6 ms to arrive together, then draw whatever is ready.
+                if missing && (g.drawn>0 || band.drawn>0 || changed) &&
+                    (band.since==0 || start-band.since<6000000) {
+                    if band.since==0 {g.rows[side][line].since=start}
+                    g.dirty=true
+                    continue
+                }
+                if changed && std.perf.now_ns()-start>3000000 {g.dirty=true;continue}
+                let width=band.cell*band.keys.len()
+                let old=band.texture
+                let pixels=strip_pixels(g,band)
+                let reuse=if old.is_none() {g.spare.pop() ?? ui.ImageId.none()}else{old}
+                let id=sh.replace_image(reuse,pixels.view_of(),width,TILE_H_PX)
+                if id.is_none() {
+                    if old.is_none() && !reuse.is_none() {g.spare.push(reuse)}
+                    g.failed+=count
+                    continue
+                }
+                let mask:Vec<bool>=[]
+                for key in band.keys {
+                    let visible=false
+                    if g.cache.lookup(key) is .Some(i) {visible= !g.slots[i].frame.pixels.is_empty()}
+                    mask.push(visible)
+                }
+                g.rows[side][line].painted=move mask
+                g.rows[side][line].since=0
+                g.rows[side][line].texture=id
+                g.rows[side][line].drawn=count
+                g.uploads+=1
+                changed=true
+            }
+            g.drawn+=count
+        }
+    }
+    // Hold only a few spare strips across resize and navigation.
+    while g.spare.len()>4 {sh.release_image(g.spare.pop() ?? ui.ImageId.none())}
+    changed
+}
+fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.WindowHost} {
+    let signature=grid_signature(s)
+    let changed=false
+    if signature!=s.gallery.signature {
+        let plan=std.mem.replace(mut s.gallery,Gallery {})
+        plan.prepare(s,move signature)
+        q.generation.store(plan.epoch,.Release)
+        s.gallery=move plan
+        changed=true
+    }
+    if s.gallery.parked_until!=0 && std.perf.now_ns()>=s.gallery.parked_until {
+        free_strips(s.gallery,mut sh)
+        s.gallery.rows=[[],[]]
+        s.gallery.spare.clear()
+        s.gallery.parked_until=0
+    }
+    if !s.gallery.busy() {return changed}
+    for _i in 0..TILE_QUEUE {
+        if q.pictures.try_recv() is .Ok(reply) {s.gallery.receive(move reply)}
+        else {break}
+    }
+    while s.gallery.next<s.gallery.order.len() && s.gallery.inflight.len()<TILE_QUEUE {
+        let order=s.gallery.order[s.gallery.next]
+        if s.gallery.cache.contains(order.key) || s.gallery.inflight.contains(order.key) {
+            s.gallery.next+=1
+            continue
+        }
+        if q.readers==0 {
+            let result=produce(order.clone(),q.generation,q.heavy)
+            s.gallery.next+=1
+            s.gallery.receive(move result)
+            break
+        }
+        if q.thumbs.try_send(order.clone()) is .Err(_) {break}
+        let _=s.gallery.inflight.insert(order.key.clone())
+        s.gallery.next+=1
+    }
+    if compose(mut s.gallery,mut sh) {changed=true}
+    changed
+}
+fn free_strips(g:Gallery,mut sh:ui.Window) needs {ui.WindowHost} {
+    for sheet in g.rows {
+        for strip in sheet {
+            if !strip.texture.is_none() {sh.release_image(strip.texture)}
+        }
+    }
+    for texture in g.spare {sh.release_image(texture)}
+}

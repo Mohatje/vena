@@ -1,0 +1,122 @@
+namespace vena
+
+// Diagnostic-only. A synchronous GPU readback includes rendering as well as dispatch,
+// filtering and layout. Each result comes from a fresh process and window.
+struct Timing {
+    begin:u64
+    pixels:buf<u8> = std.buf.new<u8>()
+    first_us:u64 = 0
+    first_submit:u64 = 0
+    worst_submit:u64 = 0
+    full_us:u64 = 0
+    navigate:bool
+    first_count:u64 = 0
+    key_begin:u64 = 0
+    key_index:u64 = 0
+    worst_us:u64 = 0
+    readbacks:u64 = 0
+    scroll:bool = false
+    idle:bool = false
+    frames:u64 = 0
+    steady:u64 = 0
+    over_budget:u64 = 0
+    measure_media:bool = false
+    walk:bool = false
+    media:MediaSample = MediaSample {}
+}
+fn readback(mut stats:Timing,sh:ui.Window) -> bool needs {ui.WindowHost} {
+    let px=sh.pixel_size()
+    let n=px.w.to_u64()*px.h.to_u64()*4
+    if n==0 || n>268435456 {return false}
+    if stats.pixels.len()!=n {stats.pixels=std.buf.filled<u8>(n,0)}
+    let got=sh.read_pixels(mut std.buf.slice_u8_mut(mut stats.pixels,0,n))
+    if got==n {stats.readbacks+=1}
+    got==n
+}
+// 0 waits for further I/O, 1 immediately schedules a frame, 2 finishes and 3 fails.
+fn sample_frame(mut stats:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -> u8
+        needs {ui.WindowHost,std.sys.Stdio} {
+    if std.perf.now_ns()-stats.begin>(if stats.walk {3600000000000u64} else {60000000000u64}) || s.active().fault!="" {return 3}
+    if s.active().path=="" {return 0}
+    if stats.navigate {
+        if s.active().pending.id!=0 {return 0}
+        if !readback(mut stats,sh) {return 3}
+        stats.navigate=false
+        let path=s.launch.clone()
+        stats.begin=std.perf.now_ns()
+        if stats.measure_media {act(mut s,.Grid)}
+        s.visit(move path)
+        scene.invalidate()
+        return 1
+    }
+    if s.active().path!=s.launch {return 0}
+    if stats.measure_media {return sample_media(mut stats,mut s,sh,mut scene)}
+    if stats.first_us==0 {
+        stats.first_submit=(std.perf.now_ns()-stats.begin)/1000
+        if !readback(mut stats,sh) {return 3}
+        stats.first_us=(std.perf.now_ns()-stats.begin)/1000
+        stats.first_count=s.active().rows.len()
+    }
+    if s.active().pending.id!=0 {return 0}
+    if stats.full_us==0 {
+        if !readback(mut stats,sh) {return 3}
+        stats.full_us=(std.perf.now_ns()-stats.begin)/1000
+    }
+    if stats.idle {
+        if !s.inspect.done {return 0}
+        if stats.steady==0 {
+            stats.frames=0
+            stats.steady=std.perf.now_ns()
+            std.sys.Stdio.eprintln("steady_begin=1")
+        }
+        let elapsed=(std.perf.now_ns()-stats.steady)/1000
+        if elapsed<6000000 {return 0}
+        std.sys.Stdio.eprintln("idle_us=$elapsed idle_frames=${stats.frames} entries=${s.active().rows.len()}")
+        return 2
+    }
+    if stats.scroll {
+        if stats.steady==0 {
+            if !s.inspect.done {return 0}
+            s.pointer_x=300.0
+            s.pointer_y=182.0
+            stats.steady=std.perf.now_ns()
+        }
+        if stats.key_begin!=0 {
+            if !readback(mut stats,sh) {return 3}
+            let length=(std.perf.now_ns()-stats.key_begin)/1000
+            stats.worst_us=std.num.max(stats.worst_us,length)
+            if length>16667 {stats.over_budget+=1}
+        }
+        if stats.key_index>=120 {
+            let duration=(std.perf.now_ns()-stats.steady)/1000
+            std.sys.Stdio.eprintln("scroll_us=$duration frames=${stats.key_index} over_16ms=${stats.over_budget} worst_us=${stats.worst_us} top=${s.active().top} pixels=${stats.pixels.len() / 4}")
+            if s.active().top!=360 {return 3}
+            return 2
+        }
+        stats.key_index+=1
+        stats.key_begin=std.perf.now_ns()
+        route(mut s,sh,mut scene,ui.engine.HostEvent {kind:ui.engine.EV_SCROLL,mods:0,a:0,b:-120,t_ns:stats.key_begin})
+        return 1
+    }
+    if stats.key_begin!=0 {
+        stats.worst_submit=std.num.max(stats.worst_submit,(std.perf.now_ns()-stats.key_begin)/1000)
+        if !readback(mut stats,sh) {return 3}
+        stats.worst_us=std.num.max(stats.worst_us,(std.perf.now_ns()-stats.key_begin)/1000)
+    }
+    let input="/test"
+    if stats.key_index>=input.len() {
+        let p=s.active()
+        if p.filter!="test" {return 3}
+        for i in 1..p.files.len() {
+            if compare_entries(p.files[i-1],p.files[i],p.order) is .Greater {return 3}
+        }
+        let count=p.rows.len()
+        std.sys.Stdio.eprintln("first_submit_us=${stats.first_submit} key_submit_us=${stats.worst_submit} first_us=${stats.first_us} full_us=${stats.full_us} slowest_key_us=${stats.worst_us} first_count=${stats.first_count} files=${p.files.len()} matches=$count readbacks=${stats.readbacks}")
+        return 2
+    }
+    let ch=input.byte(stats.key_index)
+    stats.key_index+=1
+    stats.key_begin=std.perf.now_ns()
+    route(mut s,sh,mut scene,ui.engine.HostEvent {kind:ui.engine.EV_TEXT,mods:0,a:0,b:ch.to_i32(),t_ns:stats.key_begin})
+    1
+}

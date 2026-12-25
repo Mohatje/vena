@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File explorer concept and Blood benchmarks</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--ink:var(--foreground,light-dark(#19202a,#e5e9f1));--paper:var(--card,light-dark(#fff,#1a1e26));--sub:color-mix(in srgb,var(--ink) 66%,var(--paper));--edge:color-mix(in srgb,var(--ink) 14%,var(--paper));--soft:color-mix(in srgb,var(--ink) 4%,var(--paper));--hover:color-mix(in srgb,var(--ink) 7%,var(--paper));--blue:light-dark(#1d60c1,#89bcff);--pick:color-mix(in srgb,var(--blue) 14%,var(--paper));--round:var(--radius,11px)}
+body{margin:0;color:var(--ink);font:13px/1.45 var(--font-sans,"Segoe UI",system-ui,sans-serif);-webkit-font-smoothing:antialiased}
+main{max-width:950px;margin:auto}
+button,input{font:inherit;color:inherit;background:transparent;border:none;min-width:0}
+button{cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 6px;border-radius:5px;line-height:1.35}
+button:hover:not(:disabled){background:var(--hover)}
+button:disabled{opacity:.32;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+svg{width:17px;height:17px;flex-shrink:0;vertical-align:middle}
+[hidden]{display:none!important}
+nav,header,footer,.crumbs,.find,.top,.line{display:flex;align-items:center}
+nav{gap:4px;margin:0 0 12px;flex-wrap:wrap}
+nav button{font-size:12px;padding:6px 10px;font-weight:550;color:var(--sub)}
+nav button[aria-pressed=true]{color:var(--ink);background:var(--hover)}
+nav small{margin-left:auto;font-size:11.5px;color:var(--sub)}
+.window{border:1px solid var(--edge);background:var(--paper);border-radius:var(--round);overflow:hidden;user-select:none;box-shadow:0 3px 8px #00000006}
+header{height:50px;border-bottom:1px solid var(--edge);padding:0 11px;gap:1px}
+header button{height:30px}
+#up{margin-right:7px}
+.crumbs{flex:1;overflow:hidden;font-weight:500;white-space:nowrap;gap:1px}
+.crumbs button{flex-shrink:0;max-width:160px;overflow:hidden;text-overflow:ellipsis}
+.crumbs>svg{color:var(--sub);width:13px}
+.crumbs b{overflow:hidden;text-overflow:ellipsis;padding:0 6px;font-weight:600}
+.find{position:relative;width:28%;min-width:124px;margin-left:10px}
+.find #glass{position:absolute;display:flex;align-items:center;left:8px;inset-block:0;pointer-events:none}.find svg{color:var(--sub);pointer-events:none;width:15px}
+.find input{width:100%;height:30px;border-radius:6px;padding:0 25px 0 30px;background:var(--soft);border:1px solid var(--edge);font-size:12px}
+.find input::placeholder{color:var(--sub)}
+kbd{font:11px/16px var(--font-mono,monospace);border:1px solid var(--edge);padding:0 4px;border-radius:4px;background:var(--paper)}
+.find kbd,#clear{position:absolute;right:6px;color:var(--sub)}
+#clear{height:22px;width:22px;right:4px}
+#clear svg{position:static}
+input:focus~kbd,input:not(:placeholder-shown)~kbd,input:placeholder-shown~button{display:none}
+.workspace{display:grid;grid-template-columns:154px minmax(0,1fr)}
+aside{background:var(--soft);border-right:1px solid var(--edge);padding:0 8px}
+aside h3{margin:15px 9px 6px;font-size:11px;font-weight:600;color:var(--sub)}
+aside h3:nth-of-type(2){margin-top:24px}
+aside button{gap:9px;justify-content:flex-start;padding:0 9px;width:100%;height:31px;margin:2px 0;font-size:12.5px}
+aside svg{color:var(--sub)}
+aside button[aria-current=true],aside button[aria-current=true]:hover{background:var(--pick);font-weight:550}
+aside button[aria-current=true] svg{color:var(--blue)}
+.sheet{min-width:0}
+.top,.row{display:grid;grid-template-columns:minmax(0,1fr) 123px 85px;align-items:center;padding:0 9px;gap:0}
+.top{border-bottom:1px solid var(--edge);height:34px}
+.top button{font-size:11.5px;color:var(--sub);font-weight:500;justify-content:flex-start;gap:3px;height:25px;padding:0 8px}
+.top button:last-child{justify-content:flex-end}
+.top svg{width:12px;color:var(--blue)}
+.top [aria-pressed=true]{color:var(--ink)}
+#files{height:312px;overflow:auto;padding:3px 0;scrollbar-width:thin;outline:none}
+.row{height:34px;margin:0 6px;padding:0 3px;border-radius:5px;cursor:default;line-height:1.3}
+.row:hover{background:var(--soft)}
+.row[aria-selected=true]{background:var(--pick)}
+#files:focus-visible .row[aria-selected=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 62%,transparent)}
+.row span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 8px}
+.row span:first-child{font-size:13px}
+.row svg{width:19px;height:19px;margin-right:9px;transform:translateY(-1px)}
+.row span+span{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.row span:last-child{text-align:right}
+.empty{display:grid;justify-items:center;align-content:center;gap:8px;height:100%;color:var(--sub);padding:18px;text-align:center}
+.empty svg{width:25px;height:25px}
+.empty b{color:var(--ink);font-weight:550}
+.empty button{padding:5px 12px;border:1px solid var(--edge);color:var(--ink)}
+footer{height:33px;padding:0 15px;justify-content:space-between;font-size:11.5px;color:var(--sub);border-top:1px solid var(--edge);gap:10px}
+footer span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#count{flex-shrink:0}
+#study{padding:6px 0 10px;min-height:427px}
+#study h2{font-size:17px;font-weight:600;letter-spacing:-.3px;margin:0 0 5px}
+#study p{margin:0 0 15px;color:var(--sub);max-width:75ch}
+#study a{color:var(--blue)}
+#study h3{font-weight:600;font-size:13px;margin:21px 0 7px}
+.line{display:grid;grid-template-columns:74px 1fr 64px;gap:8px;height:27px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.line i{display:block;width:var(--w);height:13px;background:var(--blue);border-radius:0 3px 3px 0}
+.line+.line i{background:var(--sub)}
+.line b{text-align:right;font-weight:550}
+#study .note{border-top:1px solid var(--edge);padding-top:13px;margin-top:22px;line-height:1.6;font-size:12px}
+@media(min-width:850px){.workspace{grid-template-columns:178px 1fr}.top,.row{grid-template-columns:minmax(0,1fr) 164px 95px}}
+@media(max-width:600px){
+.workspace{grid-template-columns:49px minmax(0,1fr)}aside{padding:7px 6px}aside h3{display:none}aside button{justify-content:center}aside button span{display:none}aside #drive{margin-top:22px}.row span:nth-child(2),#when{display:none}.row,.top{grid-template-columns:minmax(0,1fr) 75px}.row svg{margin-right:6px}.row span{padding:0 4px}.row span:first-child{font-size:12.5px}.crumbs button,.crumbs svg{display:none}.find{min-width:92px;margin-left:3px}.find kbd{display:none}.find input{padding-left:26px;padding-right:4px}.find input:not(:placeholder-shown){padding-right:22px}header{padding:0 6px}header button{padding:0 4px}#up{margin:0}footer{padding:0 9px}#hint{font-size:11px}nav button{padding:6px 7px}
+}
+@media(max-width:470px){nav small{display:none}.find{min-width:86px}.row,.top{grid-template-columns:minmax(0,1fr) 70px}.row span+span{font-size:11px}.row svg{width:17px}#hint{text-align:right}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="View">
+<button id="concept" aria-pressed="true">Explorer concept</button>
+<button id="evidence" aria-pressed="false">Speed comparison</button>
+<small id="caption">Sample files only</small>
+</nav>
+<section id="explorer" class="window" aria-label="Read-only file explorer mockup using sample files">
+<header>
+<button id="back" title="Back (Alt + Left)" aria-label="Back"></button>
+<button id="forward" title="Forward (Alt + Right)" aria-label="Forward"></button>
+<button id="up" title="Parent folder (Alt + Up)" aria-label="Parent folder"></button>
+<div class="crumbs" id="path"></div>
+<div class="find"><span id="glass"></span><input id="filter" placeholder="Filter" aria-label="Filter this folder" autocomplete="off" spellcheck="false"><kbd>/</kbd><button id="clear" title="Clear filter" aria-label="Clear filter"></button></div>
+</header>
+<div class="workspace">
+<aside id="places" aria-label="Locations"></aside>
+<div class="sheet">
+<div class="top">
+<button id="name">Name</button><button id="when">Modified</button><button id="size">Size</button>
+</div>
+<div id="files" role="listbox" aria-label="Files and folders" tabindex="0"></div>
+</div>
+</div>
+<footer><span id="count" aria-live="polite"></span><span id="hint"></span></footer>
+</section>
+<section id="study" hidden>
+<h2>How soon can you see the files?</h2>
+<p>Opah’s author tested 97,369 items on Fedora with a warm cache. Both charts span 0–350 ms. Shorter bars are faster.</p>
+<h3>Launch to visible rows · median of 3 runs</h3>
+<div class="line">Opah<i style="--w:83.714%"></i><b>293 ms</b></div>
+<div class="line">RustyFiles<i style="--w:98.286%"></i><b>344 ms</b></div>
+<h3>Read and sort the folder only · median of 7 runs</h3>
+<div class="line">Opah<i style="--w:12.057%"></i><b>42.2 ms</b></div>
+<div class="line">RustyFiles<i style="--w:52.114%"></i><b>182.4 ms</b></div>
+<p class="note">The visible difference was <strong>51 ms</strong>. The listing test used a separate harness. RustyFiles has since changed its UI library.</p>
+<p style="font-size:12px"><a target="_blank" rel="noopener noreferrer" href="https://github.com/regueiroangel/opah/blob/main/docs/benchmarks.md">Opah vs. RustyFiles 1.3.3</a> · <a target="_blank" rel="noopener noreferrer" href="https://github.com/gelenmedya/rustyfiles/releases/tag/v1.3.4">RustyFiles 1.3.4 release</a></p>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const paths={
+back:'M20 12H4m7-7-7 7 7 7',forward:'M4 12h16m-7-7 7 7-7 7',up:'M12 20V4m-7 7 7-7 7 7',
+chev:'M9 5l7 7-7 7',glass:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2.1 5 6 6',clear:'M6 6l12 12M6 18 18 6',
+home:'M3 10 12 3l9 7v10H15v-7H9v7H3Z',desktop:'M2 4H22V17H2ZM8 21h8m-4-4v4',
+download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',doc:'M6 2h8l5 5v15H6ZM14 2v6h5M9 12h7m-7 4h6',
+photo:'M3 4h18v16H3ZM3 17l5-5 4 4 4-5 5 6M10 8a1 1 0 1 0-2 0 1 1 0 1 0 2 0',
+work:'M3 7h18v13H3ZM8 7V4h8v3M3 12c6 2 12 2 18 0m-9 0v3',disk:'M2 14l3-9h14l3 9v5H2Zm0 0h20M6 16.5h1',
+down:'m6 9 6 6 6-6',asc:'m6 15 6-6 6 6',network:'M3 3h7v7H3Zm11 0h7v7h-7ZM8 16h8v5H8ZM6 10v3h12v-3m-6 3v3'
+};
+function icon(k){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'}
+function fileIcon(f){
+ let sym='<path fill="#3275c9" d="M1 6q0-2 2-2h6l2 2h10q2 0 2 2v10H1Z"/><path fill="#9ad4ff" d="M2 8h20v7H2Z"/><path fill="#58a7ec" d="M1 9h22v9q0 2-2 2H3q-2 0-2-2Z"/>';
+ if(!f.dir){
+ const ext=f.n.split('.').pop();
+ const [color,d]=({jpg:['#8861c7','M7 17l3-4 2 2 2-3 3 5ZM9 10h.2'],png:['#8861c7','M7 17l3-4 2 2 2-3 3 5ZM9 10h.2'],pdf:['#dc6057','M7 17l3-1 2-6 1 5 4 1-4-1-3 1'],xlsx:['#31966a','M8 11h8v7H8Zm0 3h8m-5-3v7'],zip:['#bd883d','M11 5h1m0 2h1m-2 2h1m0 2h1m-2 2h1m-1 2h2v3h-2Z'],wav:['#b365a5','M8 15v1m3-5v7m3-9v8m3-4v2']})[ext]||['#5480ae','M8 11h7m-7 3h8m-8 3h5'];
+ sym='<g stroke="'+color+'" stroke-width="1.55" stroke-linejoin="round"><path fill="'+color+'" fill-opacity=".09" d="M5 2h9l5 5v15H5Z"/><path fill="none" d="M14 2v5h5'+d+'" stroke-linecap="round"/></g>';
+ }
+ return '<svg viewBox="0 0 24 24" aria-hidden="true">'+sym+'</svg>'
+}
+for(const k of ['back','forward','up','clear','glass'])$(k).innerHTML=icon(k);
+const locations={Home:'home',Desktop:'desktop',Downloads:'download',Documents:'doc',Pictures:'photo',Projects:'work','Local disk':'disk','Studio NAS':'network'};
+const data={
+ 'Local disk':['Home','Shared'],
+ 'Home':['Desktop','Documents','Downloads','Pictures','Projects'],
+ 'Downloads':['Field recordings','Project Atlas','Type specimens',['Boarding pass.pdf',312],['Coastline.jpg',3891],['Expenses.xlsx',58],['Packing list.md',4],['Release 2.zip',7230],['Release 10.zip',13926]],
+ 'Field recordings':[['Dunes.wav',28300],['Harbour.wav',11500],['Session notes.md',3]],
+ 'Project Atlas':['Print',['Brief.pdf',489],['Grid.png',1590],['Map.jpg',4001]],
+ 'Print':[['Cover.pdf',1630],['Spread.pdf',3400]],
+ 'Type specimens':[['Grotesk.pdf',520],['Serif.pdf',399]],
+ 'Desktop':['Screenshots',['Ideas.md',5]],'Screenshots':[['Window.png',203],['Workspace.png',407]],
+ 'Documents':['Receipts',['Letters.pdf',124],['Reading list.md',7],['Travel.xlsx',173]],
+ 'Receipts':[['Camera.pdf',188],['Train.pdf',276]],
+ 'Pictures':['Scotland',['Portrait.jpg',2979],['Winter light.jpg',4329]],
+ 'Scotland':[['Cairngorms.jpg',7470],['Portree.jpg',5802]],
+ 'Projects':['Explorer',['Sketches.png',472]],'Explorer':[['Benchmarks.md',8],['Design.pdf',230]],
+ 'Shared':[['Schedule.xlsx',87]],'Studio NAS':[]
+};
+const parent={},dirs={};
+for(const [folder,items] of Object.entries(data))dirs[folder]=items.map((item,i)=>{
+ const dir=typeof item==='string',n=dir?item:item[0];
+ if(dir)parent[n]=folder;
+ return {n,dir,kb:dir?0:item[1],day:[24,18,21,24,16,19,23,9,12][i]}
+});
+const size=f=>f.dir?'—':f.kb>=1024?(f.kb/1024).toFixed(1)+' MB':f.kb+' KB';
+const collator=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
+let state,shown=[],previous=[],next=[],timer;
+function fresh(loc){return {loc,q:'',sort:'name',dir:1,sel:'',scroll:0}}
+function visit(loc){
+ if(state&&loc===state.loc)return;
+ if(state){state.scroll=$('files').scrollTop;previous.push(state)}
+ next=[];state=fresh(loc);refresh()
+}
+function step(from,to){if(from.length){state.scroll=$('files').scrollTop;to.push(state);state=from.pop();refresh()}}
+$('back').onclick=()=>step(previous,next);
+$('forward').onclick=()=>step(next,previous);
+$('up').onclick=()=>{if(parent[state.loc])visit(parent[state.loc])};
+function button(txt,action){let b=document.createElement('button');b.textContent=txt;b.onclick=action;return b}
+for(const [place,key] of Object.entries(locations)){
+ if(place==='Home'||place==='Local disk')$('places').insertAdjacentHTML('beforeend','<h3>'+(place==='Home'?'Places':'Drives')+'</h3>');
+ const b=button('',()=>visit(place));b.innerHTML=icon(key)+'<span>'+place+'</span>';b.title=place;b.dataset.loc=place;b.setAttribute('aria-label',place);if(key==='disk')b.id='drive';$('places').append(b)
+}
+function refresh(){
+ const loc=state.loc;
+ $('filter').value=state.q;$('filter').disabled=loc==='Studio NAS';
+ $('back').disabled=!previous.length;$('forward').disabled=!next.length;$('up').disabled=!parent[loc];
+ $('path').replaceChildren();const trail=[loc];
+ while(parent[trail[0]]&&trail.length<2)trail.unshift(parent[trail[0]]);
+ for(const place of trail){if(place!==loc){$('path').append(button(place,()=>visit(place)));$('path').insertAdjacentHTML('beforeend',icon('chev'))}else{const b=document.createElement('b');b.textContent=place;$('path').append(b)}}
+ document.querySelectorAll('aside button').forEach(b=>b.setAttribute('aria-current',b.dataset.loc===loc));
+ draw();$('files').scrollTop=state.scroll
+}
+const headings={name:'Name',when:'Modified',size:'Size'};
+for(const col of Object.keys(headings))$(col).onclick=()=>{state.dir=state.sort===col?-state.dir:col==='name'?1:-1;state.sort=col;draw()};
+function highlight(sel){
+ state.sel=sel;let choice;
+ [...$('files').querySelectorAll('.row')].forEach((el,i)=>{
+ const active=shown[i].n===sel;el.setAttribute('aria-selected',active);if(active)choice=shown[i]
+ });
+ $('hint').textContent=choice?(choice.dir?'Enter to open folder':choice.n+'  ·  '+size(choice)):state.q?'Esc to clear filter':matchMedia('(pointer:coarse)').matches?'Tap a folder':'Double-click a folder'
+}
+function draw(){
+ clearTimeout(timer);
+ const box=$('files'),all=dirs[state.loc];box.replaceChildren();
+ const offline=state.loc==='Studio NAS';
+ for(const [col,title] of Object.entries(headings)){
+ const b=$(col);b.disabled=offline;b.innerHTML=title+(col===state.sort?icon(state.dir===1?'asc':'down'):'');b.setAttribute('aria-pressed',col===state.sort)
+ }
+ if(offline){
+ shown=[];box.innerHTML='<div class="empty">'+icon('network')+'<b>Connecting to Studio NAS…</b></div>';
+ $('count').textContent='Simulated slow drive';$('hint').textContent='You can keep browsing';
+ const leave=button('Go back',()=>$('back').click());box.firstChild.append(leave);
+ timer=setTimeout(()=>{box.querySelector('b').textContent='Studio NAS is offline'},2400);return
+ }
+ const q=state.q.toLowerCase();
+ shown=all.filter(f=>f.n.toLowerCase().includes(q)).sort((a,b)=>b.dir-a.dir||state.dir*((state.sort==='size'?a.kb-b.kb:state.sort==='when'?a.day-b.day:0)||collator.compare(a.n,b.n)));
+ shown.forEach(f=>{
+ const row=document.createElement('div');row.className='row';row.setAttribute('role','option');row.title=f.n;
+ row.innerHTML='<span>'+fileIcon(f)+f.n+'</span><span>Dec '+f.day+', 2026</span><span>'+size(f)+'</span>';
+ row.onclick=e=>{box.focus({preventScroll:true});highlight(f.n);if(e.pointerType==='touch'&&f.dir)visit(f.n)};
+ row.ondblclick=()=>{if(f.dir)visit(f.n)};box.append(row)
+ });
+ if(!shown.length){box.innerHTML='<div class="empty">'+icon('glass')+'<b>No matching files</b></div>';box.firstChild.append(button('Clear filter',clearFilter))}
+ $('count').textContent=(q?shown.length+' of ':'')+all.length+(all.length===1?' item':' items');
+ highlight(shown.some(f=>f.n===state.sel)?state.sel:'')
+}
+function clearFilter(){state.q='';$('filter').value='';draw();$('files').focus({preventScroll:true})}
+$('clear').onclick=clearFilter;
+$('filter').oninput=e=>{state.q=e.target.value;draw()};
+document.addEventListener('keydown',e=>{
+ if($('explorer').hidden||e.ctrlKey||e.metaKey)return;
+ const key=e.key,editing=document.activeElement===$('filter');
+ if(e.altKey){const id={ArrowLeft:'back',ArrowRight:'forward',ArrowUp:'up'}[key];if(id){e.preventDefault();$(id).click()}return}
+ if(key==='Escape'&&(state.q||editing)){clearFilter();return}
+ if(key==='/'&&!editing){e.preventDefault();$('filter').focus();return}
+ if(key==='Backspace'&&!editing){e.preventDefault();$('up').click();return}
+ if(!shown.length)return;
+ if(key==='Enter'&&(editing||document.activeElement===$('files')||document.activeElement===document.body)){
+ const f=shown.find(f=>f.n===state.sel)||shown[0];e.preventDefault();$('files').focus({preventScroll:true});if(f.dir)visit(f.n);else highlight(f.n);return
+ }
+ if(key!=='ArrowDown'&&key!=='ArrowUp')return;
+ e.preventDefault();const i=shown.findIndex(f=>f.n===state.sel),j=Math.max(0,Math.min(shown.length-1,i+(key==='ArrowDown'?1:-1)));
+ $('files').focus({preventScroll:true});highlight(shown[j].n);$('files').children[j].scrollIntoView({block:'nearest'})
+});
+function view(study){
+ $('concept').setAttribute('aria-pressed',!study);$('evidence').setAttribute('aria-pressed',study);
+ $('study').hidden=!study;$('explorer').hidden=study;$('caption').textContent=study?'Published Linux tests':'Sample files only'
+}
+$('concept').onclick=()=>view(false);$('evidence').onclick=()=>view(true);
+visit('Home');visit('Downloads');highlight('Project Atlas');
+</script>
+</body>
+</html>

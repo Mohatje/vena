@@ -1,0 +1,146 @@
+namespace vena
+
+// Only the latest selection is interesting. The worker never owns a GPU handle.
+const SNIPPET: u64 = 16384
+const THUMBNAIL_EDGE: u64 = 768
+const CHILD_LIMIT: u64 = 96
+
+struct Inspector {
+    path: str = ""
+    revision: u64 = 0
+    id: u64 = 0
+    due: u64 = 0
+    sent: bool = false
+    done: bool = true
+    view: Preview = Preview {}
+    texture: ui.ImageId = ui.ImageId.none()
+}
+struct Preview {
+    children: Vec<Entry> = []
+    lines: Vec<str> = []
+    note: str = ""
+    dimensions: str = ""
+    width: u64 = 0
+    height: u64 = 0
+}
+struct Look { id:u64, path:str, file:Entry, hidden:bool }
+struct Looked { id:u64, body:Preview = Preview {}, pixels: Vec<u8> = [] }
+
+fn show_frame(mut result:Looked,move frame:Raster) {
+    if frame.sw!=0 {result.body.dimensions="${frame.sw} × ${frame.sh}"}
+    result.body.width=frame.w
+    result.body.height=frame.h
+    result.pixels=move frame.pixels
+}
+
+fn snippet(data:[u8],truncated:bool) -> Preview {
+    let view=Preview {}
+    if data.is_empty() { view.note="Empty file";return view }
+    for b in data {
+        if b<32 && b!=9 && b!=10 && b!=13 { view.note="Binary file";return view }
+    }
+    let text=""
+    let end=data.len()
+    loop {
+        text=std.text.from_utf8_slice(data[0..end]) ?? ""
+        if text!="" { break }
+        if !truncated || end==0 || end+3<=data.len() { view.note="No UTF-8 preview";return view }
+        end-=1
+    }
+    if text.starts_with("\u{feff}") { text=text[3..text.len()].clone() }
+    let clipped=truncated
+    for line in std.text.lines(text) {
+        if view.lines.len()>=160 { clipped=true;break }
+        let stop=std.text.floor_char_boundary(line,std.num.min(line.len(),512u64))
+        let cropped=line[0..stop].clone()
+        let part=cropped.replace("\t","    ")
+        if stop<line.len() { part.push("…") }
+        view.lines.push(move part)
+    }
+    if clipped { view.note="Partial preview" }
+    view
+}
+
+fn read_preview(job:Look) -> Looked needs {Native} {
+    let result=Looked {id:job.id}
+    if job.file.offline() { result.body.note="Stored online";return result }
+    if job.file.link() { result.body.note="Link · open to follow";return result }
+    if job.file.folder() {
+        let items=read_folder(job.path,Sort {},CHILD_LIMIT)
+        if items.error!="" { result.body.note=move items.error;return result }
+        for child in items.files {
+            if job.hidden || !child.hidden() { result.body.children.push(child.clone()) }
+        }
+        let n=result.body.children.len()
+        if items.files.len()==CHILD_LIMIT { result.body.note="Partial listing" }
+        else if n==0 { result.body.note="No visible items" }
+        else { result.body.note=if n==1 {"1 item"} else {"$n items"} }
+        return result
+    }
+    let kind=media_type(job.file.name)
+    if kind is .Video | .SystemImage {
+        let frame=poster(job.path,512,512,kind is .SystemImage)
+        if frame.pixels.is_empty() {result.body.note=if kind is .Video {"No video thumbnail"}else{"No system image preview"}}
+        else {show_frame(mut result,move frame)}
+        return result
+    }
+    let picture=kind is .Picture
+    if picture && job.file.bytes>IMAGE_BYTES {result.body.note="Image exceeds 24 MiB";return result}
+    let cap=if picture {job.file.bytes} else {std.num.min(SNIPPET,job.file.bytes)}
+    if cap==0 { result.body.note="Empty file";return result }
+    let m=Meta {}
+    let bytes=std.buf.filled<u8>(cap,0)
+    let n=Native.read(job.path,mut std.buf.slice_u8_mut(mut bytes,0,cap),mut m)
+    if m.error!=0 { result.body.note=os_error(m.error);return result }
+    let data=std.buf.slice_u8(bytes,0,n)
+    if picture {
+        try {
+            let frame=decode_raster(data,THUMBNAIL_EDGE,THUMBNAIL_EDGE)?
+            show_frame(mut result,move frame)
+        } catch {
+            image.Error.PixelLimit {w,h} => { result.body.dimensions="$w × $h"; result.body.note="Image exceeds preview limit" }
+            image.Error.Malformed => { result.body.note="Malformed image" }
+            image.Error.Unsupported => { result.body.note="Unsupported image format" }
+        }
+    } else { result.body=snippet(data,n<job.file.bytes) }
+    result
+}
+
+fn look_worker(input:std.sync.Channel<Look>,output:std.sync.Channel<Looked>,host:u64) needs { Native } {
+    loop {
+        let job=try { input.recv()? } catch { std.sync.ChannelClosed {} => break }
+        let reply=read_preview(job)
+        if output.send(move reply) is .Err(_) { break }
+        if host!=0 { let _=Native.wake(host,201,0,0,0) }
+    }
+}
+
+fn inspect(mut s:State,mut sh:ui.Window,send:std.sync.Channel<Look>,results:std.sync.Channel<Looked>,shot:bool) -> bool needs {ui.WindowHost} {
+    let path=if layout(s,false).peek>0.0 {s.active().target()}else{""}
+    let changed=false
+    if path!=s.inspect.path || s.active().revision!=s.inspect.revision {
+        if !s.inspect.texture.is_none() {sh.release_image(s.inspect.texture)}
+        let id=s.next_id()
+        let done=path==""
+        let revision=s.active().revision
+        s.inspect=Inspector {path,id,revision,due:s.now_ms+(if shot {0u64}else{65u64}),done}
+        changed=true
+    }
+    if !s.inspect.done && !s.inspect.sent && s.now_ms>=s.inspect.due {
+        let file=s.active().row(s.active().cursor).to_owned()
+        let job=Look {id:s.inspect.id,path:s.inspect.path.clone(),file,hidden:s.hidden}
+        if send.try_send(move job) is .Ok(_) { s.inspect.sent=true }
+    }
+    if results.try_recv() is .Ok(reply) {
+        if reply.id==s.inspect.id {
+            if !reply.pixels.is_empty() {
+                let id=sh.upload_image(reply.pixels.view_of(),reply.body.width,reply.body.height)
+                s.inspect.texture=id
+            }
+            s.inspect.view=move reply.body
+            s.inspect.done=true
+            changed=true
+        }
+    }
+    changed
+}

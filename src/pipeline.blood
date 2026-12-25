@@ -1,0 +1,74 @@
+namespace vena
+
+// Bounded queues give navigation, preview and file changes separate capacity.
+// All workers are joined before the window and their wake handle are released.
+linear struct Pipeline {
+    jobs:std.sync.Channel<Work>
+    results:std.sync.Channel<Reply>
+    looks:std.sync.Channel<Look>
+    looked:std.sync.Channel<Looked>
+    writes:std.sync.Channel<Job>
+    done:std.sync.Channel<Outcome>
+    thumbs:std.sync.Channel<Thumbnail>
+    pictures:std.sync.Channel<Produced>
+    generation:std.sync.Atomic<u64>
+    heavy:std.sync.Channel<u64>
+    readers:u64
+    scans:Scanners
+    serial:bool
+}
+fn Pipeline.new(serial:bool,readers:u64=0) -> Pipeline {
+    Pipeline {
+        jobs:std.sync.Channel.new<Work>(16),results:std.sync.Channel.new<Reply>(16),
+        looks:std.sync.Channel.new<Look>(1),looked:std.sync.Channel.new<Looked>(2),
+        writes:std.sync.Channel.new<Job>(1),done:std.sync.Channel.new<Outcome>(1),
+        thumbs:std.sync.Channel.new<Thumbnail>(TILE_QUEUE),
+        pictures:std.sync.Channel.new<Produced>(TILE_QUEUE),
+        generation:std.sync.Atomic.new<u64>(0),readers,
+        heavy:std.sync.Channel.new<u64>(TILE_HEAVY),
+        scans:Scanners {},serial
+    }
+}
+fn Pipeline.close(q:Pipeline) {
+    q.scans.stop.store(true,.Release)
+    q.generation.store(0,.Release)
+    q.heavy.close()
+    q.thumbs.close()
+    q.pictures.close()
+    q.writes.close()
+    q.done.close()
+    q.looks.close()
+    q.looked.close()
+    q.jobs.close()
+    q.results.close()
+}
+fn Pipeline.release(move q:Pipeline) {
+    let Pipeline {jobs,results,looks,looked,writes,done,thumbs,pictures,generation:_,heavy,readers:_,scans:_,serial:_}=move q
+    heavy.release()
+    thumbs.release()
+    pictures.release()
+    writes.release()
+    done.release()
+    looks.release()
+    looked.release()
+    jobs.release()
+    results.release()
+}
+fn Pipeline.service(q:Pipeline,s:State) needs {Native} {
+    if !q.serial {return}
+    if q.writes.try_recv() is .Ok(job) {
+        let _=q.done.try_send(execute(move job))
+    }
+    if q.looks.try_recv() is .Ok(job) {
+        let _=q.looked.try_send(read_preview(job))
+    }
+    for _i in 0..3u64 {
+        if q.jobs.try_recv() is .Ok(work) {
+            if !pending(s,work.id) {continue}
+            q.scans.left.store(work.id,.Release)
+            let listing=scan(work,q.scans.left,q.scans,q.results,0)
+            q.scans.left.store(0,.Release)
+            let _=q.results.try_send(move listing)
+        } else {break}
+    }
+}

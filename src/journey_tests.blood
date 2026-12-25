@@ -1,0 +1,179 @@
+namespace vena
+
+// Drive the same bounded channels, file adapter and reply application as the
+// desktop loop. The synchronous scheduler makes each step deterministic.
+fn drain(mut s:State,q:Pipeline) needs {Native} {
+    for _i in 0..24u64 {
+        q.service(s)
+        let _=transfers(mut s,q.writes,q.done)
+        submit_completion(mut s,q.jobs)
+        submit(mut s,q.jobs,q.scans)
+        while q.results.try_recv() is .Ok(r) {
+            let _=accept(mut s,move r)
+        }
+        if !any_pending(s) && s.completion.id==0 && !s.transfer.active {return}
+    }
+    assert false
+}
+test "keyboard to worker to both panes on a real directory" {
+    provide { Native,ui.WindowHost,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let s=State {now_ms:1000,peek:false}
+        let sh=ui.Window.open(s.width,s.height,"Vena journey",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        s.visit(dir.clone())
+        drain(mut s,q)
+        paint(mut s,mut sh,mut scene)
+        assert s.active().path==dir && s.active().rows.len()==0
+        press(mut s,sh,mut scene,110,3)
+        assert s.mode is .NewDir
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"../../unsafe")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert !s.transfer.active && s.prompt_error!=""
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        type_in(mut s,sh,mut scene,"AInbox")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert s.transfer.queued && s.transfer.pending.kind is .NewFolder
+        drain(mut s,q)
+        assert s.active().name()=="Inbox"
+        press(mut s,sh,mut scene,108,1)
+        type_in(mut s,sh,mut scene,"inb")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)
+        drain(mut s,q)
+        assert s.edit.value==join(join(dir,"Inbox"),"")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        let incoming=join(dir,"Inbox")
+        assert status_of(incoming).directory()
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F4)
+        drain(mut s,q)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        drain(mut s,q)
+        assert s.active().path==incoming
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"arésumé 101.txt")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        drain(mut s,q)
+        assert s.active().name()=="résumé 101.txt"
+        std.sys.write_text(s.active().target(),"same data")?
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F2)
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"project")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        drain(mut s,q)
+        // Our write occurred after the last listing. Reject the first
+        // rename and confirm the automatic refresh lets the user retry.
+        assert s.notice.contains("changed") && s.active().name()=="résumé 101.txt"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F2)
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"project")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        drain(mut s,q)
+        assert s.active().name()=="project.txt" && s.active().rows.len()==2
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F5,2)
+        drain(mut s,q)
+        assert s.tabs[0].panes[1].rows.len()==1
+        assert std.sys.Fs.read_text(join(incoming,"project.txt"))?=="same data"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F6,2)
+        drain(mut s,q)
+        assert s.tabs[0].panes[1].rows.len()==2
+        assert s.active().rows.len()==1
+        assert std.sys.Fs.read_text(join(incoming,"project (2).txt"))?=="same data"
+        press(mut s,sh,mut scene,122,1)
+        drain(mut s,q)
+        assert s.tabs[0].panes[1].rows.len()==1
+        assert std.sys.Fs.read_text(join(dir,"project.txt"))?=="same data"
+        assert s.active().name()=="project.txt"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_DELETE)
+        assert s.mode is .Trash && s.intent.paths.len()==1
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.mode is .Browse && !s.transfer.active
+        if std.os.windows() {
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_DELETE)
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+            drain(mut s,q)
+            assert s.active().rows.len()==1 && !s.transfer.undo.is_empty()
+            press(mut s,sh,mut scene,122,1)
+            drain(mut s,q)
+            assert s.active().name()=="project.txt"
+            assert std.sys.Fs.read_text(join(dir,"project.txt"))?=="same data"
+        }
+    }
+}
+test "go up restores a filter and stale reads do not target the previous folder" {
+    let dir=join("outer","inner")
+    let s=State {}
+    s.visit(dir.clone())
+    assert accept(mut s,Reply {id:1,listing:sample()})
+    update_filter(mut s,"alp")
+    s.open_selected()
+    assert s.active().leaving()
+    act(mut s,.Rename)
+    assert s.mode is .Browse && !s.transfer.queued
+    act(mut s,.Paste)
+    assert s.transfer.paste==""
+    assert accept(mut s,Reply {id:2,listing:sample()})
+    s.up()
+    assert accept(mut s,Reply {id:3,listing:sample()})
+    assert s.active().path==dir && s.active().filter=="alp" && s.active().name()=="alpha"
+    s.history(false)
+    assert accept(mut s,Reply {id:4,listing:sample(),early:true})
+    s.history(true)
+    assert accept(mut s,Reply {id:5,listing:sample()})
+    assert !accept(mut s,Reply {id:4,listing:sample()})
+    assert s.active().path==dir && s.active().filter=="alp"
+}
+
+
+test "pointer drag between two panes freezes the selection and observes Shift" {
+    let s=State {now_ms:1200}
+    s.pointer.local_only=true
+    s.visit("left")
+    assert accept(mut s,Reply {id:1,listing:sample()})
+    s.toggle_split()
+    s.visit("right")
+    assert accept(mut s,Reply {id:3,listing:sample()})
+    s.tabs[0].side=0
+    s.tabs[0].panes[0].mark(1)
+    s.tabs[0].panes[0].mark(2)
+    s.pointer_x=260.0
+    s.pointer_y=113.0
+    assert !handle_pointer(mut s,ui.engine.EV_DOWN)
+    s.pointer_x=876.0
+    assert handle_pointer(mut s,ui.engine.EV_MOVE)
+    assert s.pointer.drop=="right" && s.pointer.internal.paths.len()==2
+    s.mods.shift=true
+    s.pointer_y=93.0
+    assert handle_pointer(mut s,ui.engine.EV_UP)
+    assert s.transfer.pending.kind is .Move && s.transfer.pending.paths.len()==2
+    assert s.transfer.pending.dest==join("right","alpha") && s.pointer.drop==""
+}
+
+test "case only renames and their undo keep file identity" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        Native.start()
+        let old=join(dir,"Notes.txt")
+        let name=join(dir,"NOTES.txt")
+        std.sys.write_text(old,"notes")?
+        let before=status_of(old)
+        let result=execute(Job {kind:.Rename,dest:name.clone(),paths:[old.clone()]})
+        assert result.completed==1 && status_of(name).same(before)
+        let next=read_folder(dir,Sort {})
+        assert next.files.len()==1 && next.files[0].name=="NOTES.txt"
+        let undone=execute(Job {kind:.Undo,undo:move result.undo})
+        assert undone.completed==1 && status_of(old).same(before)
+        assert read_folder(dir,Sort {}).files[0].name=="Notes.txt"
+    }
+}

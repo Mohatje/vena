@@ -1,0 +1,79 @@
+namespace vena
+
+fn field(mut v:ui.View<Msg>,s:State,hint:str,k:Ink,size:f32) {
+    let style=v.style(ui.Style{color:.Some(if s.edit.value=="" {k.quiet}else{k.text}),bg:.Some(k.tool),
+        radius:3.0,caret_ink:.Some(k.accent),pad:ui.Insets.xy(9.0,0.0)})
+    v.text_field("edit",hint,s.edit,ui.FieldSpec {w:.Fill,h:.Fixed(if s.mode is .Filter { 23.0 } else { size+13.0 }),style,font:.Some(ui.Font.sized(size,ui.FACE_REGULAR))}) { move change => Msg.Edited(move change) }
+}
+fn max_choices(s:State) -> u64 { std.num.clamp(((s.height-165.0)/26.0).to_u64(),4u64,15u64) }
+fn prompt(s:State,mut v:ui.View<Msg>,k:Ink) {
+    let title=match s.mode {
+        .Palette => "Commands"
+        .Path => "Go to path"
+        .Search => "Search this folder and subfolders"
+        .Rename => "Rename"
+        .NewDir => "New folder"
+        .NewFile => "New file"
+        .Trash => if std.os.windows() { "Move to Recycle Bin?" } else { "Move to Trash?" }
+        _ => ""
+    }
+    let hint=match s.mode {
+        .Palette => "Find a command"
+        .Path => "Path or folder name"
+        .Search => "Part of a file name"
+        _ => "Name"
+    }
+    let shade=v.style(ui.Style{bg:.Some(ui.Color.srgb(0,0,0,if s.dark{0.38}else{0.16})),overlay:true})
+    v.col("shade",ui.Box{h:.Fill,align:.Center,style:shade}) { mut v =>
+        v.on_click(.Cancel)
+        v.spacer("opening",.Fill,.Fixed(std.num.min(100.0f32,s.height*0.12)))
+        let surface=v.style(ui.Style{bg:.Some(k.sheet),radius:3.0,border:.Some(k.rim),border_w:1.0,shadow_alpha:0.22,shadow_blur:14.0,shadow_dy:6.0})
+        v.col("dialog",ui.Box{w:.Fixed(std.num.min(590.0f32,s.width-64.0)),gap:7.0,pad:ui.Insets.all(10.0),style:surface}) { mut v =>
+            v.row("head",ui.Box{h:.Fixed(24.0),align:.Center}) { mut v =>
+                txt(mut v,"title",title,k.text,14.0,ui.FACE_SEMIBOLD)
+                v.space()
+                keycap(mut v,"exit","Esc",k)
+                v.on_click(.Cancel)
+            }
+            if s.mode is .Trash {
+                let paths=s.intent.paths
+                if paths.len()==1 { line_text(mut v,"item",leaf(paths[0]),.Fill,k.normal,14.0) }
+                else { txt(mut v,"items","${paths.len()} selected items",k.normal,14.0) }
+            } else {
+                field(mut v,s,hint,k,13.5)
+            }
+            if s.prompt_error!="" { line_text(mut v,"error",s.prompt_error,.Fill,k.accent,12.5) }
+            else if s.mode is .Path {txt(mut v,"completion",completion_hint(s),k.muted,11.5)}
+            else if s.mode is .Search {txt(mut v,"hint","Match words and extensions, e.g. report *.pdf",k.muted,11.5)}
+            if s.mode is .Palette {
+                let actions=filtered_commands(s.edit.value)
+                let n=max_choices(s)
+                let start=if s.choice>=n { s.choice+1-n } else {0u64}
+                v.col("options",ui.Box{}) { mut v =>
+                    if actions.is_empty() { txt(mut v,"empty","No matching commands",k.muted) }
+                    for i in start..std.num.min(actions.len(),start+n) {
+                        let c=actions[i]
+                        let row=v.style(ui.Style{radius:3.0,bg:if i==s.choice{.Some(k.cursor)}else{.None},hover_bg:.Some(k.hover)})
+                        v.row_ix(i,ui.Box{h:.Fixed(26.0),align:.Center,gap:10.0,pad:ui.Insets.xy(10.0,0.0),style:row}) { mut v =>
+                            v.on_click(.Choose(i))
+                            icon(mut v,"cmd",c.icon,if s.choice==i{k.accent}else{k.muted},16.0)
+                            line_text(mut v,"label",c.label,.Fill,k.normal,12.5)
+                            if c.keys!="" { txt(mut v,"keys",c.keys,k.muted,12.0,ui.FACE_MONO) }
+                        }
+                    }
+                }
+            } else {
+                v.row("submit",ui.Box{h:.Fixed(32.0),justify:.End,align:.Center,gap:12.0}) { mut v =>
+                    txt(mut v,"cancel","Cancel",k.muted,13.0)
+                    v.on_click(.Cancel)
+                    let style=v.style(ui.Style{bg:.Some(if s.mode is .Trash {k.accent}else{k.text}),radius:3.0})
+                    v.row("confirm",ui.Box{w:.Hug,h:.Fixed(30.0),align:.Center,pad:ui.Insets.xy(14.0,0.0),style}) { mut v =>
+                        v.on_click(.Confirm)
+                        let yes=match s.mode { .Trash=>if std.os.windows() {"Recycle"}else{"Move to trash"}, .Rename=>"Rename", .Path=>"Go", .Search=>"Search", _=>"Create" }
+                        txt(mut v,"yes",yes,k.sheet,13.0,ui.FACE_MEDIUM)
+                    }
+                }
+            }
+        }
+    }
+}

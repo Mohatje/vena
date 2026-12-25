@@ -1,0 +1,420 @@
+namespace vena
+
+// A history entry is deliberately small. Only live panes retain directory contents.
+struct Spot {
+    path: str = ""
+    filter: str = ""
+    search: str = ""
+    focus: str = ""
+    revealed: str = ""
+    top: u64 = 0
+}
+
+@derive(Copy, Eq) enum Delivery { Complete, Partial }
+@derive(Copy, Eq) enum Selection { Replace, Toggle, Extend, Keep }
+@derive(Copy, Eq) enum Travel { Open, Back, Forward, Reload }
+struct Request {
+    id: u64 = 0
+    sent: bool = false
+    to: Spot = Spot {}
+    quiet: bool = false
+    streaming: bool = false
+    how: Travel = .Open
+}
+
+struct Pane {
+    path: str = ""
+    // An explicitly opened hidden filename is visible only in its own
+    // folder. Other hidden rows and the user's preference are untouched.
+    revealed: str = ""
+    filter: str = ""
+    search: str = ""
+    order: Sort = Sort {}
+    grid: bool = false
+    files: Vec<Entry> = []
+    rows: Vec<u64> = []
+    marked: Set<u64> = Set.new()
+    marked_bytes:u64 = 0
+    marked_files:u64 = 0
+    cursor: u64 = 0
+    anchor: u64 = 0
+    chosen: bool = false
+    top: u64 = 0
+    back: Vec<Spot> = []
+    forward: Vec<Spot> = []
+    pending: Request = Request {}
+    fault: str = ""
+    revision: u64 = 0
+    snapshot:u64 = 0
+    refresh:bool = false
+}
+
+struct Tab {
+    panes: [Pane; 2] = [Pane {}, Pane {}]
+    side: u64 = 0
+    split: bool = false
+}
+
+struct Place { name: str, path: str, icon: str = "folder", pinned: bool = false }
+
+@derive(Copy, Eq)
+enum Mode { Browse, Path, Filter, Search, Palette, Rename, NewDir, NewFile, Trash, Menu }
+
+struct State {
+    tabs: Vec<Tab> = [Tab {}]
+    tab: u64 = 0
+    places: Vec<Place> = []
+    home: str = ""
+    width: f32 = 1200.0
+    height: f32 = 750.0
+    dark: bool = true
+    theme: str = "system"
+    refresh_theme:bool = false
+    watches:[Watch;2] = [Watch {},Watch {}]
+    on_focus:bool = false
+    next_watch:u64 = 0
+    settings_file:str = ""
+    save_at:u64 = 0
+    default_grid:bool = false
+    hidden: bool = false
+    bar: bool = true
+    peek: bool = true
+    inspect: Inspector = Inspector {}
+    gallery:Gallery = Gallery {}
+    mode: Mode = .Browse
+    pointer:Pointer = Pointer {}
+    transfer: Transfers = Transfers {}
+    intent: Job = Job {}
+    intent_dir:str = ""
+    edit: ui.TextField = ui.TextField {}
+    need_focus: bool = false
+    choice: u64 = 0
+    notice: str = ""
+    problem: bool = false
+    until_ms: u64 = 0
+    now_ms: u64 = 0
+    seq: u64 = 0
+    quitting: bool = false
+    launch: str = ""
+    open_target: str = ""
+    pointer_x: f32 = 0.0
+    pointer_y: f32 = 0.0
+    mods: ui.Mods = ui.Mods {}
+    last_row: u64 = 0
+    last_side: u64 = 0
+    last_click: u64 = 0
+    prefix: str = ""
+    prefix_until: u64 = 0
+    dates: Map<u64,str> = Map.new()
+    location: str = ""
+    completion: Completion = Completion {}
+    compact: bool = true
+    prompt_error: str = ""
+    copy_text: str = ""
+    hover_note: str = ""
+    previous_filter: str = ""
+    previous_focus: str = ""
+    sticky_marks: bool = false
+    count: u64 = 0
+    count_until: u64 = 0
+    sticky_last: u64 = 0
+}
+
+fn State.side(s: State) -> u64 { s.tabs[s.tab].side }
+fn State.split(s: State) -> bool { s.tabs[s.tab].split }
+fn State.active(s: State) -> view Pane from { s } { s.tabs[s.tab].panes[s.side()] }
+fn State.next_id(mut s: State) -> u64 { s.seq += 1; s.seq }
+fn State.say(mut s: State, move msg: str, problem: bool = false) {
+    s.notice = move msg
+    s.problem = problem
+    s.until_ms = s.now_ms + (if problem { 6500u64 } else { 2800u64 })
+}
+fn Pane.row(p: Pane, i: u64) -> view Entry from { p } { p.files[p.rows[i]] }
+fn Pane.name(p: Pane) -> str {
+    if p.cursor < p.rows.len() { p.row(p.cursor).name.clone() } else { "" }
+}
+fn Pane.target(p: Pane) -> str {
+    if p.cursor < p.rows.len() { join(p.path, p.row(p.cursor).name) } else { "" }
+}
+fn Pane.leaving(p: Pane) -> bool {
+    p.pending.id!=0 && !(p.pending.how is .Reload)
+}
+fn Pane.spot(p: Pane) -> Spot {
+    Spot { path: p.path.clone(), filter: p.filter.clone(), search: p.search.clone(), focus: p.name(), top: p.top, revealed:p.revealed.clone() }
+}
+fn Pane.title(p: Pane) -> str {
+    if p.search != "" { return "Find · ${p.search}" }
+    if p.path != "" { return leaf(p.path) }
+    leaf(p.pending.to.path)
+}
+
+fn Pane.selection(p: Pane) -> Vec<str> {
+    let paths: Vec<str> = []
+    if p.marked.len() == 0 {
+        if p.cursor < p.rows.len() { paths.push(p.target()) }
+    } else {
+        for id in p.rows {
+            if p.marked.contains(id) { paths.push(join(p.path, p.files[id].name)) }
+        }
+    }
+    paths
+}
+
+fn Job.add_row(mut job:Job,base:str,e:Entry) {
+    let path=join(base,e.name)
+    let _=job.listed.insert(path.clone(),Listed {bytes:e.bytes,modified:e.stamp,flags:e.flags})
+    job.paths.push(move path)
+}
+fn Pane.file_job(p:Pane,kind:Change,move dest:str="") -> Job {
+    let job=Job {kind,dest}
+    if p.marked.len()==0 || kind is .Rename {
+        if p.cursor<p.rows.len() {job.add_row(p.path,p.row(p.cursor))}
+    } else {
+        for id in p.rows {
+            if p.marked.contains(id) {job.add_row(p.path,p.files[id])}
+        }
+    }
+    job
+}
+
+fn Pane.rescan(mut p: Pane, hidden: bool, focus: str = "") {
+    let q = lower(p.filter.trim())
+    p.rows.clear()
+    p.unmark_all()
+    p.cursor = 0
+    p.chosen = false
+    for i in 0..p.files.len() {
+        if !hidden && p.files[i].hidden() && p.files[i].name!=p.revealed { continue }
+        if q != "" && !p.files[i].key.contains(q) { continue }
+        if p.files[i].name == focus { p.cursor = p.rows.len() }
+        p.rows.push(i)
+    }
+    p.anchor = p.cursor
+    p.top = std.num.min(p.cursor, p.top)
+    p.revision += 1
+}
+
+fn Pane.sort_by(mut p:Pane, col:Column) {
+    p.order.desc = if p.order.by == col { !p.order.desc } else { col is .Modified | .Size }
+    p.order.by = col
+}
+fn Pane.reorder(mut p: Pane, col: Column, hidden: bool) {
+    let focus = p.name()
+    let keep: Set<str> = Set.new()
+    for id in p.marked.items_view() { let _ = keep.insert(p.files[id].name.clone()) }
+    p.sort_by(col)
+    arrange(mut p.files, p.order)
+    p.rescan(hidden, focus)
+    for i in 0..p.rows.len() {
+        let id=p.rows[i]
+        if keep.contains(p.files[id].name) {p.include(id)}
+    }
+}
+
+fn remember(mut stack: Vec<Spot>, move spot: Spot) {
+    if spot.path.is_empty() { return }
+    if stack.len() >= 128 { let _ = stack.remove(0) ?? Spot {} }
+    stack.push(move spot)
+}
+
+fn Pane.begin(mut p: Pane, id: u64, move to: Spot, how: Travel) {
+    p.pending = Request { id, to, how }
+    p.fault = ""
+}
+
+// Navigation commits only after a successful read. Back or Esc can abandon a stalled
+// read without losing a selection or letting its eventual reply replace another path.
+fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, delivery: Delivery = .Complete) -> bool {
+    if id == 0 || p.pending.id != id { return false }
+    let req = std.mem.replace(mut p.pending, Request {})
+    if listed.error != "" {
+        p.fault = "${req.to.path}  ·  ${listed.error}"
+        return true
+    }
+    if !(req.how is .Reload) {
+        p.refresh=false
+        let prev = p.spot()
+        match req.how {
+            .Open => { remember(mut p.back, move prev); p.forward.clear() }
+            .Back => { let _ = p.back.pop() ?? Spot {}; remember(mut p.forward, move prev) }
+            .Forward => { let _ = p.forward.pop() ?? Spot {}; remember(mut p.back, move prev) }
+            .Reload => ()
+        }
+    }
+    let keep:Set<str> = Set.new()
+    if req.how is .Reload {
+        for entry in p.marked.items_view() { let _=keep.insert(p.files[entry].name.clone()) }
+        if req.quiet {
+            req.to.filter=p.filter.clone()
+            req.to.focus=p.name()
+            req.to.top=p.top
+        } else if req.streaming {
+            req.to.filter=p.filter.clone()
+            if p.chosen || p.cursor!=0 || p.top!=0 || p.marked.len()>0 {
+                req.to.focus=p.name()
+                req.to.top=p.top
+            }
+        }
+    }
+    p.path = req.to.path.clone()
+    p.revealed=req.to.revealed.clone()
+    p.filter = req.to.filter.clone()
+    p.search = req.to.search.clone()
+    p.top = req.to.top
+    p.snapshot=id
+    p.files = move listed.files
+    p.fault = ""
+    let chosen=req.how is .Reload && p.chosen
+    p.rescan(hidden, req.to.focus)
+    p.chosen=chosen && p.name()==req.to.focus
+    if req.quiet {p.top=std.num.min(req.to.top,p.rows.len())}
+    if keep.len()>0 {
+        for i in 0..p.rows.len() {
+            let file_id=p.rows[i]
+            if keep.contains(p.files[file_id].name) {p.include(file_id)}
+        }
+    }
+    if delivery is .Partial {
+        req.streaming=true
+        req.sent=true
+        req.how=.Reload
+        p.pending=move req
+    }
+    true
+}
+
+fn State.go(mut s: State, move dest: Spot, how: Travel = .Open) {
+    if dest.path == "" { return }
+    let t = s.tab
+    let i = s.side()
+    let id = s.next_id()
+    s.tabs[t].panes[i].begin(id, move dest, how)
+    s.last_click = 0
+    s.notice = ""
+}
+
+fn State.visit(mut s: State, move path: str, move focus: str = "") {
+    if path == s.active().path && s.active().search.is_empty() && focus == "" {
+        let spot = s.active().spot()
+        s.go(move spot, .Reload)
+    } else {
+        let revealed=focus.clone()
+        s.go(Spot { path, focus, revealed })
+    }
+}
+
+fn State.up(mut s: State) {
+    let target = parent(s.active().path)
+    let n=s.active().back.len()
+    let dest=if s.active().search!="" {s.active().path.clone()}else{target.clone()}
+    if n>0 && s.active().back[n-1].path==dest && !s.active().leaving() {
+        s.history(true)
+    } else if s.active().search != "" {
+        let base = s.active().path.clone()
+        s.visit(move base)
+    } else if target != s.active().path {
+        let focus = leaf(s.active().path)
+        s.visit(move target, move focus)
+    }
+}
+
+fn State.history(mut s: State, back: bool) {
+    let t = s.tab
+    let i = s.side()
+    if s.active().leaving() && s.active().path != "" {
+        s.tabs[t].panes[i].pending = Request {}
+        return
+    }
+    let n = if back { s.active().back.len() } else { s.active().forward.len() }
+    if n==0 { return }
+    let dest = if back { s.active().back[n-1].clone() } else { s.active().forward[n-1].clone() }
+    s.go(move dest, if back { .Back } else { .Forward })
+}
+
+fn State.open_selected(mut s: State) {
+    if s.active().leaving() || s.active().cursor >= s.active().rows.len() { return }
+    let target = s.active().target()
+    if s.active().row(s.active().cursor).folder() { s.visit(move target) }
+    else { s.open_target = move target }
+}
+
+fn State.add_tab(mut s: State, move target: str) {
+    let tab = Tab {}
+    tab.panes[0].order = s.active().order
+    tab.panes[0].grid = s.active().grid
+    s.tabs.push(move tab)
+    s.tab = s.tabs.len() - 1
+    s.visit(move target)
+}
+fn State.close_tab(mut s: State, t: u64) {
+    if t >= s.tabs.len() { return }
+    if s.tabs.len() == 1 { s.quitting = true; return }
+    let _ = s.tabs.remove(t) ?? Tab {}
+    if t < s.tab || s.tab >= s.tabs.len() { s.tab -= 1 }
+}
+fn State.toggle_split(mut s: State) {
+    let t = s.tab
+    if s.split() {
+        if s.side() == 1 {
+            let other = std.mem.replace(mut s.tabs[t].panes[1], Pane {})
+            s.tabs[t].panes[0] = move other
+        } else { s.tabs[t].panes[1] = Pane {} }
+        s.tabs[t].side = 0
+        s.tabs[t].split = false
+    } else {
+        let dest = s.active().spot()
+        if dest.path == "" { return }
+        s.tabs[t].panes[1].order=s.active().order
+        s.tabs[t].panes[1].grid=s.active().grid
+        s.tabs[t].split = true
+        s.tabs[t].side = 1
+        s.go(move dest)
+    }
+}
+
+fn Pane.unmark_all(mut p:Pane) {
+    p.marked.clear()
+    p.marked_bytes=0
+    p.marked_files=0
+}
+priv fn Pane.include(mut p:Pane,id:u64) {
+    if p.marked.insert(id) && !p.files[id].folder() {
+        p.marked_bytes=p.marked_bytes.saturating_add(p.files[id].bytes)
+        p.marked_files+=1
+    }
+}
+fn Pane.mark(mut p: Pane, at: u64) {
+    if at >= p.rows.len() { return }
+    let id = p.rows[at]
+    if !p.marked.remove(id) { p.include(id) }
+    else if !p.files[id].folder() {
+        p.marked_bytes=p.marked_bytes.saturating_sub(p.files[id].bytes)
+        p.marked_files-=1
+    }
+}
+fn Pane.select_all(mut p: Pane) {
+    p.unmark_all()
+    for i in 0..p.rows.len() {let id=p.rows[i];p.include(id)}
+}
+fn Pane.point(mut p: Pane, at: u64, selection: Selection = .Replace) {
+    if p.rows.is_empty() { return }
+    let index = std.num.min(p.rows.len() - 1, at)
+    if selection is .Toggle && p.chosen && p.marked.len()==0 && p.cursor!=index { p.mark(p.cursor) }
+    p.chosen=true
+    p.cursor = index
+    if selection is .Extend {
+        p.unmark_all()
+        for i in std.num.min(index,p.anchor)..=std.num.max(index,p.anchor) { let id=p.rows[i];p.include(id) }
+    } else {
+        p.anchor = index
+        if selection is .Toggle { p.mark(index) } else if selection is .Replace { p.unmark_all() }
+    }
+}
+fn Pane.reveal(mut p: Pane, rows: u64, columns: u64) {
+    let line = p.cursor / columns
+    let first = p.top / columns
+    let total = (p.rows.len()+columns-1) / columns
+    let last = if total > rows { total - rows } else { 0u64 }
+    let next = if line < first { line } else if line >= first + rows { line + 1 - rows } else { first }
+    p.top = std.num.min(next,last) * columns
+}

@@ -1,0 +1,81 @@
+namespace vena
+
+fn sample() -> Listing {
+    Listing { files: [
+        Entry { name:"alpha", key:"alpha", flags:1 },
+        Entry { name:"readme.md", key:"readme.md", bytes:3 },
+        Entry { name:"todo.md", key:"todo.md", bytes:8 },
+        Entry { name:".env", key:".env", flags:2 }
+    ] }
+}
+
+test "stale directory replies cannot replace the active selection" {
+    let s = State {}
+    s.visit("first")
+    assert s.tabs[0].panes[0].finish(1,sample(),false)
+    s.tabs[0].panes[0].point(2)
+    s.visit("waiting")
+    s.history(true)
+    assert !s.tabs[0].panes[0].finish(2,sample(),false)
+    assert s.active().path == "first" && s.active().name() == "todo.md"
+    s.visit("second")
+    assert s.tabs[0].panes[0].finish(3,sample(),false)
+    s.history(true)
+    assert s.tabs[0].panes[0].finish(4,sample(),false)
+    assert s.active().path == "first" && s.active().name() == "todo.md"
+}
+test "selection survives sorting but a new filter never includes hidden targets" {
+    let p = Pane {}
+    p.begin(1,Spot {path:"temp"},.Open)
+    assert p.finish(1,sample(),false)
+    p.point(1,.Toggle)
+    p.reorder(.Size,false)
+    assert p.name()=="readme.md" && p.selection().len()==1
+    assert p.row(0).name=="alpha"
+    p.filter="todo"
+    p.rescan(false)
+    assert p.marked.len()==0 && p.marked_bytes==0 && p.name()=="todo.md"
+    p.filter=""
+    p.rescan(true)
+    assert p.rows.len()==4
+    p.point(3,.Extend)
+    assert p.marked.len()==4 && p.marked_bytes==11 && p.marked_files==3
+    p.reorder(.Name,true)
+    assert p.marked.len()==4 && p.marked_bytes==11 && p.marked_files==3
+    p.unmark_all()
+    assert p.marked_bytes==0 && p.marked_files==0
+}
+
+
+test "rename follows the marked item after Space and rejects ambiguous selections" {
+    let s=State {}
+    s.visit("folder")
+    assert accept(mut s,Reply {id:1,listing:sample()})
+    move_cursor(mut s,1)
+    act(mut s,.Mark)
+    assert s.active().name()=="todo.md" && s.active().marked.len()==1
+    act(mut s,.Rename)
+    assert s.mode is .Rename && s.edit.value=="readme.md"
+    assert s.intent.paths[0]==join("folder","readme.md")
+    cancel_mode(mut s)
+    move_cursor(mut s,1,.Keep)
+    act(mut s,.Mark)
+    act(mut s,.Rename)
+    assert s.mode is .Browse && !s.transfer.active && s.active().marked.len()==2
+}
+test "file operations wait to refresh the background tab until it is visible" {
+    provide { Native } {
+        let s=State {}
+        s.visit("first")
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        s.add_tab("second")
+        assert accept(mut s,Reply {id:2,listing:sample()})
+        reload_visible(mut s)
+        assert s.tabs[0].panes[0].refresh && s.tabs[0].panes[0].pending.id==0
+        assert s.active().pending.id==3
+        switch_tab(mut s,0)
+        watch_visible(mut s)
+        close_watches(mut s)
+        assert !s.active().refresh && s.active().pending.id==4 && s.active().pending.quiet
+    }
+}

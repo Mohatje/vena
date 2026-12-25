@@ -1,0 +1,139 @@
+namespace vena
+
+@repr(C, nopad) @derive(Copy)
+struct Meta {
+    bytes: u64 = 0
+    stamp: u64 = 0
+    flags: u32 = 0
+    error: u32 = 0
+}
+
+// OS adapters perform single native calls. Policy, navigation and worker lifetime live in Blood.
+shareable extern service Native {
+    fn path(which: u32, input: [u8], mut out: [u8]) -> u64 = "vena_path"
+    fn error(code: u32, mut out: [u8]) -> u64 = "vena_error"
+    fn drives() -> u32 = "vena_drives"
+    fn dark() -> u32 = "vena_dark"
+    fn local(stamp: u64) -> u64 = "vena_local"
+    fn dir_open(path: [u8], mut m: Meta) -> u64 = "vena_dir_open"
+    fn dir_next(handle: u64, mut m: Meta, mut out: [u8]) -> u64 = "vena_dir_next"
+    fn dir_close(handle: u64) = "vena_dir_close"
+    fn read(path:[u8], mut out:[u8], mut m:Meta) -> u64 = "vena_read"
+    fn close_media() = "vena_close_media"
+    fn jpeg(data:[u8],sw:u32,sh:u32,w:u32,h:u32,mut out:[u8]) -> u32 = "vena_jpeg"
+    fn poster(path:[u8],edge:u32,still:u32,mut out:[u8],mut m:Meta) -> u32 = "vena_poster"
+    fn launch(path:[u8]) -> u32 = "vena_launch"
+    fn identify(path:[u8], mut st:FileStatus) = "vena_identify"
+    fn create(path:[u8], folder:u32) -> u32 = "vena_create"
+    fn relocate(from_path:[u8],to_path:[u8]) -> u32 = "vena_move"
+    fn copy_file(from_path:[u8],to_path:[u8]) -> u32 = "vena_copy"
+    fn nested(from_path:[u8],dir:[u8]) -> u32 = "vena_nested"
+    fn trash(path:[u8],mut token:[u8],mut info:Meta) -> u64 = "vena_trash"
+    fn restore(path:[u8],token:[u8]) -> u32 = "vena_restore"
+    fn start() = "vena_start"
+    fn cancel() = "vena_cancel"
+    fn stopped() -> u32 = "vena_stopped"
+    fn checkpoint(items:u64) = "vena_checkpoint"
+    fn progress(key:u32) -> u64 = "vena_progress"
+    fn watch(path:[u8]) -> u64 = "vena_watch"
+    fn changed(handle:u64) -> u32 = "vena_changed"
+    fn unwatch(handle:u64) = "vena_unwatch"
+    fn is_file(path:[u8]) -> u32 = "vena_is_file"
+    fn software(enable:u32) = "vena_software"
+    fn attach(host:u64) -> u32 = "vena_attach"
+    fn detach() = "vena_detach"
+    fn drag(files:[u8]) -> u32 = "vena_drag"
+    fn menu(files:[u8]) -> u32 = "vena_menu"
+    fn clip_set(data:[u8],cut:u32) -> u64 = "vena_clip_set"
+    fn payload(dropped:u32,mut info:Meta) -> u64 = "vena_payload"
+    fn take(dropped:u32,mut out:[u8]) -> u64 = "vena_take"
+    fn clip_finish(seq:u64) = "vena_clip_finish"
+    fn wake(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
+fn sys_path(which: u32, s: str = "") -> str needs { Native } {
+    let b = std.buf.filled<u8>(131072, 0)
+    let n = Native.path(which, s, mut std.buf.slice_u8_mut(mut b, 0, 131072))
+    std.text.from_utf8_slice(std.buf.slice_u8(b, 0, n)) ?? ""
+}
+
+fn os_error(code: u32) -> str needs { Native } {
+    let b = std.buf.filled<u8>(4096, 0)
+    let n = Native.error(code, mut std.buf.slice_u8_mut(mut b, 0, 4096))
+    let label = std.text.from_utf8_slice(std.buf.slice_u8(b, 0, n)) ?? ""
+    if label == "" { "File system error $code" } else { label.trim() }
+}
+
+struct Listing {
+    files: Vec<Entry> = []
+    error: str = ""
+}
+
+fn read_folder(path: str, order: Sort, limit: u64 = 0) -> Listing needs { Native } {
+    let result = Listing {}
+    let m = Meta {}
+    let dir = Native.dir_open(path, mut m)
+    if dir == 0 {
+        if m.error != 0 { result.error = os_error(m.error) }
+        return result
+    }
+    defer Native.dir_close(dir)
+    let bufname = std.buf.filled<u8>(4096, 0)
+    loop {
+        let n = Native.dir_next(dir, mut m, mut std.buf.slice_u8_mut(mut bufname, 0, 4096))
+        if n == 0 { break }
+        let name = std.text.from_utf8_slice(std.buf.slice_u8(bufname, 0, n)) ?? ""
+        if name == "" { result.error = "A name is not valid UTF-8"; break }
+        let key = lower(name)
+        result.files.push(Entry { name, key, flags: m.flags, bytes: m.bytes, stamp: m.stamp })
+        if limit != 0 && result.files.len() >= limit { break }
+    }
+    if m.error != 0 { result.error = os_error(m.error) }
+    arrange(mut result.files, order)
+    result
+}
+
+fn resolve_location(base:str, home:str, value:str) -> str needs { Native } {
+    let path=value.trim()
+    if path.len()>=2 && path.starts_with("\"") && path.ends_with("\"") { path=path[1..path.len()-1].clone() }
+    if path=="~" { return home.clone() }
+    if path.starts_with("~/") || path.starts_with("~\\") { let rest=path[2..path.len()].clone(); path=join(home,rest) }
+    if std.os.windows() {
+        path=path.replace("/","\\")
+        if path.len()==2 && path.byte(1)==':' { path.push("\\") }
+        if path.starts_with("\\") && !path.starts_with("\\\\") && base.len()>1 && base.byte(1)==':' {
+            path="${base[0..2]}$path"
+        }
+    }
+    if root_len(path)==0 { path=join(base,path) }
+    sys_path(9,path)
+}
+
+fn interact(mut s:State,mut sh:ui.Window) -> bool needs { Native,ui.WindowHost } {
+    let changed=false
+    if s.refresh_theme {
+        if s.theme=="system" {s.dark=Native.dark()!=0}
+        s.refresh_theme=false
+        changed=true
+    }
+    if s.location!="" {
+        let target=resolve_location(s.active().path,s.home,s.location)
+        s.location=""
+        if target=="" { s.say("Could not resolve that path",true) }
+        else { s.visit(move target) }
+        changed=true
+    }
+    if s.open_target!="" {
+        let code=Native.launch(s.open_target)
+        s.open_target=""
+        if code!=0 { s.say(os_error(code),true) }
+        changed=true
+    }
+    if s.copy_text!="" {
+        if sh.clipboard_write(s.copy_text) { s.say("Path copied") }
+        else { s.say("Clipboard is busy",true) }
+        s.copy_text=""
+        changed=true
+    }
+    changed
+}

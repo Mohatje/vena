@@ -1,0 +1,75 @@
+namespace vena
+
+// Only an explicit Tab begins a read. Nothing tracks typing outside the field.
+struct Completion {
+    id:u64 = 0
+    sent:bool = false
+    dir:str = ""
+    partial:str = ""
+    reverse:bool = false
+    choices:Vec<str> = []
+    at:u64 = 0
+    limited:bool = false
+}
+fn show_choice(mut s:State) {
+    let c=s.completion
+    s.edit.set(c.choices[c.at])
+    s.need_focus=true
+}
+fn complete_path(mut s:State,reverse:bool) {
+    let n=s.completion.choices.len()
+    if n>0 {
+        let i=s.completion.at
+        s.completion.at=if reverse {(i+n-1)%n}else{(i+1)%n}
+        show_choice(mut s)
+        return
+    }
+    if s.completion.id!=0 {return}
+    let path=s.edit.value.trim()
+    if std.os.windows() {path=path.replace("/","\\")}
+    if path==s.active().path || path=="~" || path==".." || path=="." ||
+        (std.os.windows() && path.len()==2 && path.byte(1)==':') {
+        if !path.ends_with(sep()) {path.push(sep())}
+    }
+    let cut=std.text.rfind(path,sep()) ?? path.len()
+    let at=if cut<path.len() {cut+1}else{0u64}
+    let base=if at==0 {"."}else{path[0..at].clone()}
+    let id=s.next_id()
+    s.completion=Completion {id,dir:base,partial:lower(path[at..path.len()]),reverse}
+    s.prompt_error=""
+}
+fn submit_completion(mut s:State,jobs:std.sync.Channel<Work>) needs {Native} {
+    if s.completion.id==0 || s.completion.sent {return}
+    let path=resolve_location(s.active().path,s.home,s.completion.dir)
+    if path=="" {
+        s.completion=Completion {}
+        s.prompt_error="Could not resolve the parent folder"
+        return
+    }
+    let work=Work {id:s.completion.id,path:path.clone(),order:Sort {},completion:true,
+        prefix:s.completion.partial.clone(),hidden:s.hidden || s.completion.partial.starts_with(".")}
+    if jobs.try_send(move work) is .Ok(_) {
+        s.completion.dir=move path
+        s.completion.sent=true
+    }
+}
+fn accept_completion(mut s:State,move reply:Reply) {
+    s.completion.id=0
+    if reply.listing.error!="" {s.prompt_error=move reply.listing.error;return}
+    if reply.listing.files.is_empty() {s.prompt_error="No names with this prefix";return}
+    s.completion.limited=reply.note!=""
+    for item in reply.listing.files {
+        let path=join(s.completion.dir,item.name)
+        if item.folder() {path.push(sep())}
+        s.completion.choices.push(move path)
+    }
+    if s.completion.reverse {s.completion.at=s.completion.choices.len()-1}
+    show_choice(mut s)
+}
+fn completion_hint(s:State) -> str {
+    if s.completion.id!=0 {return "Reading names…"}
+    if s.completion.choices.is_empty() {return "Tab completes a path"}
+    let n=s.completion.choices.len()
+    let more=if s.completion.limited {"+"}else{""}
+    "${s.completion.at+1} / $n$more    Tab next   Shift Tab previous"
+}

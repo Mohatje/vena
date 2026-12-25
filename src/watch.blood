@@ -1,0 +1,53 @@
+namespace vena
+
+struct Watch {
+    path:str = ""
+    handle:u64 = 0
+    dirty:bool = false
+}
+fn close_watches(mut s:State) needs {Native} {
+    for slot in mut s.watches {
+        if slot.handle!=0 {Native.unwatch(slot.handle)}
+        slot=Watch {}
+    }
+}
+fn watch_visible(mut s:State) needs {Native} {
+    let t=s.tab
+    let poll=s.now_ms>=s.next_watch
+    if poll {s.next_watch=s.now_ms+180}
+    for side in 0..2u64 {
+        let p=s.tabs[t].panes[side]
+        let wanted=(side==0 || s.split()) && p.path!="" && p.search==""
+        if !wanted || s.watches[side].path!=p.path {
+            if s.watches[side].handle!=0 {Native.unwatch(s.watches[side].handle)}
+            if wanted {
+                let handle=Native.watch(p.path)
+                s.watches[side]=Watch {path:p.path.clone(),handle}
+            } else {s.watches[side]=Watch {}}
+        }
+        if p.refresh && p.pending.id==0 && p.path!="" && s.mode is .Browse && !s.transfer.active {
+            let dest=p.spot()
+            let id=s.next_id()
+            s.tabs[t].panes[side].refresh=false
+            s.tabs[t].panes[side].begin(id,move dest,.Reload)
+            s.tabs[t].panes[side].pending.quiet=true
+            s.watches[side].dirty=false
+            continue
+        }
+        if !wanted {continue}
+        if poll && s.watches[side].handle!=0 {
+            let code=Native.changed(s.watches[side].handle)
+            if code!=0 {s.watches[side].dirty=true}
+            if code==2 {Native.unwatch(s.watches[side].handle);s.watches[side].handle=0}
+        }
+        if s.on_focus {s.watches[side].dirty=true}
+        if s.watches[side].dirty && p.pending.id==0 && s.mode is .Browse && !s.transfer.active {
+            let dest=p.spot()
+            let id=s.next_id()
+            s.tabs[t].panes[side].begin(id,move dest,.Reload)
+            s.tabs[t].panes[side].pending.quiet=true
+            s.watches[side].dirty=false
+        }
+    }
+    s.on_focus=false
+}

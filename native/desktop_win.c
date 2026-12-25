@@ -1,0 +1,228 @@
+#include "win.h"
+#include <commctrl.h>
+#include <windowsx.h>
+#include <shlguid.h>
+
+// Blood's Win32 host owns its HWND and primary-button stream. The subclass
+// adds desktop-only events and never touches the host's internal structs.
+extern uint64_t blood_ui_post_event(uint64_t,uint64_t,uint64_t,int64_t,int64_t);
+enum { V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT };
+static struct {
+    HWND hwnd;
+    uint64_t host;
+    BOOL ole,registered,dragging;
+    IContextMenu3 *context;
+} window;
+static uint64_t send_event(UINT kind,LONG x,LONG y,UINT mods) {
+    UINT dpi=GetDpiForWindow(window.hwnd);
+    if (!dpi) dpi=96;
+    return blood_ui_post_event(window.host,kind,mods,MulDiv(x,96*16,dpi),MulDiv(y,96*16,dpi));
+}
+static BOOL CALLBACK find_window(HWND hwnd,LPARAM ctx) {
+    wchar_t name[96];
+    if (GetClassNameW(hwnd,name,96) && !wcscmp(name,L"BloodUiWindowClass")) {
+        *(HWND*)ctx=hwnd;return FALSE;
+    }
+    return TRUE;
+}
+static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR context) {
+    (void)context;
+    if (window.context && (msg==WM_MENUCHAR || msg==WM_INITMENUPOPUP || msg==WM_DRAWITEM || msg==WM_MEASUREITEM)) {
+        LRESULT result=0;
+        if (IContextMenu3_HandleMenuMsg2(window.context,msg,wp,lp,&result)==S_OK) return result;
+    }
+    switch(msg) {
+        case WM_RBUTTONUP:
+        case WM_MBUTTONUP:
+            send_event(msg==WM_RBUTTONUP?V_RIGHT:V_MIDDLE,GET_X_LPARAM(lp),GET_Y_LPARAM(lp),0);
+            return 0;
+        case WM_XBUTTONUP:
+            send_event(GET_XBUTTON_WPARAM(wp)==XBUTTON1?V_BACK:V_FORWARD,0,0,0);
+            return TRUE;
+        case WM_CONTEXTMENU:
+            if (lp==-1) send_event(V_CONTEXT,0,0,0);
+            return 0;
+        case WM_KEYDOWN:
+            if (wp==VK_APPS) return 0;
+            break;
+        case WM_SYSKEYDOWN:
+            if (wp>='1' && wp<='9' && !(GetKeyState(VK_CONTROL)&0x8000)) {
+                if (!(lp&(1L<<30))) blood_ui_post_event(window.host,V_TAB,0,wp-'1',0);
+                return 0;
+            }
+            break;
+        case WM_SYSCHAR: if (wp>='1' && wp<='9') return 0; break;
+        case WM_NCDESTROY: RemoveWindowSubclass(hwnd,handle,id);break;
+    }
+    return DefSubclassProc(hwnd,msg,wp,lp);
+}
+
+typedef struct {
+    IDropTarget api;
+    LONG references;
+    BOOL accepts;
+    DWORD allowed;
+} DropTarget;
+static ULONG STDMETHODCALLTYPE retain(IDropTarget *t) {
+    return InterlockedIncrement(&((DropTarget*)t)->references);
+}
+static ULONG STDMETHODCALLTYPE release(IDropTarget *t) {
+    return InterlockedDecrement(&((DropTarget*)t)->references);
+}
+static HRESULT STDMETHODCALLTYPE query(IDropTarget *t,REFIID iid,void **out) {
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IDropTarget)) return E_NOINTERFACE;
+    retain(t);*out=t;return S_OK;
+}
+static FORMATETC hdrop={CF_HDROP,NULL,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+static POINT client(POINTL p) {
+    POINT pt={p.x,p.y};
+    ScreenToClient(window.hwnd,&pt);
+    return pt;
+}
+static DWORD effect_for(DropTarget *d,DWORD keys) {
+    if (!d->accepts || !(d->allowed&DROPEFFECT_COPY)) return DROPEFFECT_NONE;
+    return (keys&MK_SHIFT) && (d->allowed&DROPEFFECT_MOVE) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+}
+static HRESULT STDMETHODCALLTYPE over(IDropTarget *t,DWORD keys,POINTL p,DWORD *effect) {
+    DropTarget *d=(DropTarget*)t;
+    *effect=effect_for(d,keys);
+    // SHDoDragDrop runs its own nested loop. The Blood event consumer is
+    // suspended during a drag that began here. Keep space for the actual
+    // drop, even after thousands of moves across our own window.
+    if (*effect && !window.dragging) {
+        POINT pt=client(p);
+        send_event(V_OVER,pt.x,pt.y,*effect==DROPEFFECT_MOVE);
+    }
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE enter(IDropTarget *t,IDataObject *obj,DWORD keys,POINTL p,DWORD *effect) {
+    DropTarget *d=(DropTarget*)t;
+    d->accepts=IDataObject_QueryGetData(obj,&hdrop)==S_OK;
+    d->allowed=*effect;
+    return over(t,keys,p,effect);
+}
+static HRESULT STDMETHODCALLTYPE leave(IDropTarget *t) {
+    ((DropTarget*)t)->accepts=FALSE;
+    if (!window.dragging) send_event(V_LEAVE,0,0,0);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE drop(IDropTarget *t,IDataObject *obj,DWORD keys,POINTL p,DWORD *effect) {
+    DropTarget *d=(DropTarget*)t;
+    DWORD desired=effect_for(d,keys);
+    *effect=DROPEFFECT_NONE;
+    if (desired) {
+        STGMEDIUM data={0};
+        if (SUCCEEDED(IDataObject_GetData(obj,&hdrop,&data))) {
+            if (data.tymed==TYMED_HGLOBAL && accept_drop(data.hGlobal,desired==DROPEFFECT_MOVE)) {
+                POINT pt=client(p);
+                // Vena owns asynchronous source removal. Never tell a source
+                // to delete its copy before our I/O worker has succeeded.
+                if (send_event(V_FILES,pt.x,pt.y,desired==DROPEFFECT_MOVE)) *effect=DROPEFFECT_COPY;
+            }
+            ReleaseStgMedium(&data);
+        }
+    }
+    return leave(t);
+}
+static IDropTargetVtbl methods={query,retain,release,enter,over,leave,drop};
+static DropTarget target={.api={&methods},.references=1};
+
+uint32_t vena_attach(uint64_t host) {
+    if (!host) return ERROR_INVALID_HANDLE;
+    window.host=host;
+    EnumThreadWindows(GetCurrentThreadId(),find_window,(LPARAM)&window.hwnd);
+    if (!window.hwnd) return ERROR_INVALID_WINDOW_HANDLE;
+    if (!SetWindowSubclass(window.hwnd,handle,1,0)) return ERROR_INVALID_FUNCTION;
+    HICON icon=LoadIconW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101));
+    if (icon) {
+        SendMessageW(window.hwnd,WM_SETICON,ICON_BIG,(LPARAM)icon);
+        SendMessageW(window.hwnd,WM_SETICON,ICON_SMALL,(LPARAM)icon);
+    }
+    HRESULT hr=OleInitialize(NULL);
+    if (FAILED(hr)) return win_hresult(hr);
+    window.ole=TRUE;
+    hr=RegisterDragDrop(window.hwnd,&target.api);
+    window.registered=SUCCEEDED(hr);
+    return win_hresult(hr);
+}
+void vena_detach(void) {
+    if (window.registered) RevokeDragDrop(window.hwnd);
+    if (window.hwnd) RemoveWindowSubclass(window.hwnd,handle,1);
+    if (window.ole) OleUninitialize();
+    clear_files();
+    memset(&window,0,sizeof(window));
+}
+
+static HRESULT shell_items(const uint8_t *s,size_t n,IShellItemArray **out) {
+    *out=NULL;
+    if (!n || n>(64u<<20)) return E_INVALIDARG;
+    UINT count=1;
+    for (size_t i=0;i<n;++i) if (!s[i]) count++;
+    if (count>100000) return E_INVALIDARG;
+    PIDLIST_ABSOLUTE *ids=calloc(count,sizeof(*ids));
+    if (!ids) return E_OUTOFMEMORY;
+    HRESULT hr=S_OK;
+    size_t start=0;
+    for (UINT i=0;i<count && SUCCEEDED(hr);++i) {
+        const uint8_t *sep=memchr(s+start,0,n-start);
+        size_t end=sep?(size_t)(sep-s):n;
+        wchar_t *path=absolute_path(s+start,end-start);
+        hr=path?SHParseDisplayName(path,NULL,&ids[i],0,NULL):E_INVALIDARG;
+        free(path);start=end+1;
+    }
+    if (SUCCEEDED(hr)) hr=SHCreateShellItemArrayFromIDLists(count,(PCIDLIST_ABSOLUTE*)ids,out);
+    for (UINT i=0;i<count;++i) CoTaskMemFree((void*)ids[i]);
+    free(ids);
+    return hr;
+}
+uint32_t vena_drag(const uint8_t *s,size_t n) {
+    if (!window.ole || !(GetKeyState(VK_LBUTTON)&0x8000)) return ERROR_CANCELLED;
+    IShellItemArray *items=NULL;
+    IDataObject *data=NULL;
+    HRESULT hr=shell_items(s,n,&items);
+    if (SUCCEEDED(hr)) hr=IShellItemArray_BindToHandler(items,NULL,&BHID_DataObject,&IID_IDataObject,(void**)&data);
+    if (SUCCEEDED(hr)) {
+        DWORD effect=0;
+        ReleaseCapture();
+        window.dragging=TRUE;
+        hr=SHDoDragDrop(window.hwnd,data,NULL,DROPEFFECT_COPY|DROPEFFECT_MOVE|DROPEFFECT_LINK,&effect);
+        window.dragging=FALSE;
+    }
+    if (data) IDataObject_Release(data);
+    if (items) IShellItemArray_Release(items);
+    return win_hresult(hr);
+}
+uint32_t vena_menu(const uint8_t *s,size_t n) {
+    IShellItemArray *items=NULL;
+    IContextMenu *menu=NULL;
+    HRESULT hr=shell_items(s,n,&items);
+    if (SUCCEEDED(hr)) hr=IShellItemArray_BindToHandler(items,NULL,&BHID_SFUIObject,&IID_IContextMenu,(void**)&menu);
+    if (SUCCEEDED(hr)) {
+        HMENU popup=CreatePopupMenu();
+        if (!popup) hr=E_OUTOFMEMORY;
+        else {
+            IContextMenu_QueryInterface(menu,&IID_IContextMenu3,(void**)&window.context);
+            hr=IContextMenu_QueryContextMenu(menu,popup,0,1,0x7fff,CMF_NORMAL|CMF_EXPLORE);
+            if (SUCCEEDED(hr)) {
+                POINT pt;GetCursorPos(&pt);
+                UINT verb=TrackPopupMenuEx(popup,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,window.hwnd,NULL);
+                if (verb) {
+                    CMINVOKECOMMANDINFOEX info={0};
+                    info.cbSize=sizeof(info);info.hwnd=window.hwnd;
+                    info.fMask=CMIC_MASK_UNICODE|CMIC_MASK_PTINVOKE;
+                    info.lpVerb=MAKEINTRESOURCEA(verb-1);
+                    info.lpVerbW=MAKEINTRESOURCEW(verb-1);
+                    info.nShow=SW_SHOWNORMAL;info.ptInvoke=pt;
+                    hr=IContextMenu_InvokeCommand(menu,(CMINVOKECOMMANDINFO*)&info);
+                }
+            }
+            if (window.context) {IContextMenu3_Release(window.context);window.context=NULL;}
+            DestroyMenu(popup);
+        }
+    }
+    if (menu) IContextMenu_Release(menu);
+    if (items) IShellItemArray_Release(items);
+    return win_hresult(hr);
+}

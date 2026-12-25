@@ -1,0 +1,170 @@
+namespace vena
+
+// Only small, straight RGBA frames leave a worker. Tiles are sized for a
+// 2x display. A very large original never becomes a full-size GPU resource.
+const TILE_W_PX:u64 = 192
+const TILE_H_PX:u64 = 112
+const IMAGE_BYTES:u64 = 25165824
+const JPEG_PIXELS:u64 = 32000000
+const STILL_PIXELS:u64 = 12582912
+
+@derive(Copy,Eq)
+enum Media { Other, Picture, SystemImage, Video }
+@derive(Copy,Eq)
+enum JpegDecoder { Auto, System, Portable }
+fn media_type(name:str) -> Media {media_extension(extension(name))}
+fn media_extension(ext:str) -> Media {
+    if among(ext,["jpg","jpeg","jpe","jfif","png","gif","bmp","webp","qoi","ppm"]) {return .Picture}
+    if among(ext,["tif","tiff","heic","heif","avif","dng","nef","arw","cr2","cr3","raf","rw2","orf"]) {return .SystemImage}
+    if among(ext,["mp4","mov","m4v","mkv","avi","webm","wmv"]) {return .Video}
+    .Other
+}
+struct Raster {
+    w:u64 = 0
+    h:u64 = 0
+    sw:u64 = 0
+    sh:u64 = 0
+    pixels:Vec<u8> = []
+}
+
+fn fit(w:u64,h:u64,bx:u64,by:u64) -> (u64,u64) {
+    if w==0 || h==0 || bx==0 || by==0 {return (0,0)}
+    if w<=bx && h<=by {return (w,h)}
+    if w*by>=h*bx {(bx,std.num.max(1u64,(h*bx+w/2)/w))}
+    else {(std.num.max(1u64,(w*by+h/2)/h),by)}
+}
+
+// Read just Orientation from the first TIFF IFD. Confine every offset to its
+// APP1 segment. Unsupported or incomplete metadata never prevents decoding.
+fn exif_short(d:[u8],i:u64,le:bool) -> u64 {
+    if le {d[i].to_u64()+d[i+1].to_u64()*256}
+    else {d[i].to_u64()*256+d[i+1].to_u64()}
+}
+fn exif_long(d:[u8],i:u64,le:bool) -> u64 {
+    let a=exif_short(d,i,le)
+    let b=exif_short(d,i+2,le)
+    if le {a+b*65536} else {a*65536+b}
+}
+fn tiff_orientation(t:[u8]) -> u64 {
+    if t.len()<10 {return 1}
+    let le=t[0]=='I' && t[1]=='I'
+    if !le && !(t[0]=='M' && t[1]=='M') {return 1}
+    if exif_short(t,2,le)!=42 {return 1}
+    let at=exif_long(t,4,le)
+    if at<8 || at+2>t.len() {return 1}
+    let n=std.num.min(exif_short(t,at,le),512u64)
+    for i in 0..n {
+        let p=at+2+i*12
+        if p+12>t.len() {return 1}
+        if exif_short(t,p,le)==274 && exif_short(t,p+2,le)==3 && exif_long(t,p+4,le)==1 {
+            let code=exif_short(t,p+8,le)
+            if code>=1 && code<=8 {return code}
+        }
+    }
+    1
+}
+fn orientation(d:[u8]) -> u64 {
+    if d.len()<4 || d[0]!=255 || d[1]!=216 {return 1}
+    let at=2u64
+    for _i in 0..256u64 {
+        if at>=d.len() || d[at]!=255 {break}
+        while at<d.len() && d[at]==255 {at+=1}
+        if at+3>d.len() {break}
+        let marker=d[at]
+        at+=1
+        if marker==218 || marker==217 {break}
+        let n=exif_short(d,at,false)
+        if n<2 || at+n>d.len() {break}
+        if marker==225 && n>=18 && d[at+2..at+8].eq(b"Exif\0\0") {
+            return tiff_orientation(d[at+8..at+n])
+        }
+        at+=n
+    }
+    1
+}
+fn orient_small(mut r:Raster,code:u64) {
+    if code<=1 || code>8 || r.pixels.is_empty() {return}
+    let w=r.w
+    let h=r.h
+    if code>=5 {r.w=h;r.h=w}
+    let out=Vec.filled<u8>(w*h*4,0)
+    for y in 0..h {
+        let dy=if code==3 || code==4 || code==6 || code==7 {h-y-1} else {y}
+        for x in 0..w {
+            let dx=if code==2 || code==3 || code==7 || code==8 {w-x-1} else {x}
+            let src=(y*w+x)*4
+            let dst=(if code>=5 {dx*h+dy} else {dy*w+dx})*4
+            for b in 0..4u64 {out[dst+b]=r.pixels[src+b]}
+        }
+    }
+    r.pixels=move out
+}
+fn shrink(move src:image.Image,w:u64,h:u64) -> Vec<u8> fails { image.Error } {
+    if src.w.to_u64()==w && src.h.to_u64()==h {return move src.pixels}
+    let small=image.resample(src,w.to_u32(),h.to_u32(),.Bilinear)?
+    move small.pixels
+}
+
+fn raster_header(data:[u8]) -> image.Header fails {image.Error} {
+    let jpeg=data.len()>=2 && data[0]==255 && data[1]==216
+    image.inspect(data,image.Caps {max_pixels:if jpeg {JPEG_PIXELS}else{STILL_PIXELS},max_chunks:4096})?
+}
+
+fn decode_raster(data:[u8],bx:u64,by:u64,codec:JpegDecoder=.Auto) -> Raster needs {Native} fails {image.Error} {
+    let head=raster_header(data)?
+    decode_checked(data,head,bx,by,codec)?
+}
+
+fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.Auto) -> Raster needs {Native} fails {image.Error} {
+    let jpeg=head.format is .Jpeg
+    let caps=image.Caps {max_pixels:if jpeg {JPEG_PIXELS}else{STILL_PIXELS},max_chunks:4096}
+    let width=head.w.to_u64()
+    let height=head.h.to_u64()
+    if width>32768 || height>32768 || width==0 || height==0 {fail image.Error.PixelLimit {w:head.w,h:head.h}}
+    let code=if jpeg {orientation(data)}else{1u64}
+    let (w,h)=if code>=5 {fit(width,height,by,bx)}else{fit(width,height,bx,by)}
+    let r=Raster {w,h,sw:if code>=5 {height}else{width},sh:if code>=5 {width}else{height}}
+    // The portable scaled IDCT wins on small files. At camera resolutions
+    // the Windows JPEG codec usually reaches a reduced frame sooner.
+    let cutoff=if bx<=TILE_W_PX {2100000u64}else{1200000u64}
+    let native=codec is .System || (codec is .Auto && width*height>cutoff)
+    if jpeg && native && std.os.windows() {
+        let n=w*h*4
+        let rgba=Vec.filled<u8>(n,0)
+        if Native.jpeg(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0 {
+            r.pixels=move rgba
+            orient_small(mut r,code)
+            return r
+        }
+    }
+    if jpeg {
+        let scale=if w*8<=width && h*8<=height {1u32}
+            else if w*4<=width && h*4<=height {2u32}
+            else if w*2<=width && h*2<=height {4u32}else{8u32}
+        let src=image.jpeg_decode_with(data,caps,image.JpegOptions {scale})?
+        r.pixels=shrink(move src,w,h)?
+        orient_small(mut r,code)
+    } else {
+        let src=image.decode(data,caps)?
+        r.pixels=shrink(move src,w,h)?
+    }
+    r
+}
+
+fn poster(path:str,bx:u64,by:u64,still:bool) -> Raster needs {Native} {
+    let edge=std.num.max(bx,by)
+    let cap=edge*edge*4
+    let m=Meta {}
+    let bytes=Vec.filled<u8>(cap,0)
+    if Native.poster(path,edge.to_u32(),if still {1u32}else{0u32},mut bytes.items.slice_mut(0,cap),mut m)==0 {return Raster {}}
+    let w=m.bytes
+    let h=m.stamp
+    if w==0 || h==0 || w>edge || h>edge {return Raster {}}
+    let code=m.flags.to_u64()
+    let (tw,th)=if code>=5 {fit(w,h,by,bx)}else{fit(w,h,bx,by)}
+    let source=image.Image {w:w.to_u32(),h:h.to_u32(),pixels:bytes.slice(0,w*h*4)}
+    let pix=shrink(move source,tw,th) ?? []
+    let r=Raster {w:tw,h:th,pixels:move pix}
+    orient_small(mut r,code)
+    r
+}

@@ -1,0 +1,281 @@
+namespace vena
+
+fn prepare_scene(mut s:State,name:str) {
+    if name=="split" {
+        let path=parent(s.active().path)
+        let focus=leaf(s.active().path)
+        s.toggle_split()
+        s.visit(move path,move focus)
+    }
+    if name=="tabs" {
+        let path=s.active().path.clone()
+        let upper=parent(path)
+        s.add_tab(parent(upper))
+        s.add_tab(move upper)
+        s.add_tab(move path)
+    }
+    if name=="menu" { open_menu(mut s,.Item,true) }
+    if name=="commands" { set_mode(mut s,.Palette) }
+    if name=="grid" || name.starts_with("grid-") {
+        act(mut s,.Grid)
+        if name=="grid-wide" {act(mut s,.Preview)}
+        if name=="grid-split" {act(mut s,.Split)}
+        if name=="grid-marks" {act(mut s,.Mark);act(mut s,.Mark)}
+        if name=="grid-end" {scroll_pane(mut s,s.side(),s.active().rows.len().to_i64())}
+    }
+    if name=="filter" { set_mode(mut s,.Filter,"test");field_change(mut s);s.edit.select(4,4) }
+    if name=="relaxed" { act(mut s,.Compact) }
+    if name=="path" { act(mut s,.Path) }
+    if name=="rename" { act(mut s,.Rename) }
+    if name=="marks" { act(mut s,.Mark); act(mut s,.Mark) }
+}
+
+fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
+    if key==ui.engine.HOST_KEY_ESCAPE && s.count!=0 { s.count=0; return true }
+    if key==ui.engine.HOST_KEY_ESCAPE { act(mut s,.Clear); return true }
+    if mods.cmd {
+        if key==ui.engine.HOST_KEY_TAB { act(mut s,if mods.shift {.PreviousTab}else{.NextTab}); return true }
+        if key==ui.engine.HOST_KEY_ENTER { act(mut s,.NewTabHere); return true }
+        if key==ui.engine.HOST_KEY_BACKSPACE && std.os.macos() { act(mut s,.Trash); return true }
+        if key==ui.engine.HOST_KEY_UP { act(mut s,.Up); return true }
+        if key==ui.engine.HOST_KEY_DOWN { act(mut s,.Open); return true }
+        if key<0 || key>127 { return false }
+        let ch=key.to_u32()
+        if ch=='p' || ch=='k' { act(mut s,.Commands) }
+        else if ch=='t' { act(mut s,.NewTab) }
+        else if ch=='w' { act(mut s,.CloseTab) }
+        else if ch=='l' { act(mut s,.Path) }
+        else if ch=='f' { act(mut s,.Search) }
+        else if ch=='h' || ch=='.' { act(mut s,.Hide) }
+        else if ch=='b' { act(mut s,.Sidebar) }
+        else if ch=='d' { act(mut s,.Pin) }
+        else if ch=='r' { act(mut s,.Reload) }
+        else if ch=='a' { act(mut s,.SelectAll) }
+        else if ch=='z' { act(mut s,.Undo) }
+        else if ch=='n' { act(mut s,if mods.shift {.Create}else{.CreateFile}) }
+        else if ch=='c' { act(mut s,if mods.shift {.CopyPath}else{.Copy}) }
+        else if ch=='x' { act(mut s,.Cut) }
+        else if ch=='v' { act(mut s,.Paste) }
+        else if ch=='\\' { act(mut s,.Split) }
+        else if ch=='1' || ch=='2' { if s.active().grid!=(ch=='2') { act(mut s,.Grid) } }
+        else if ch=='[' { act(mut s,.Back) }
+        else if ch==']' { act(mut s,.Forward) }
+        else { return false }
+        return true
+    }
+    if mods.opt {
+        if key==ui.engine.HOST_KEY_ENTER {act(mut s,.Reveal)}
+        else if key==ui.engine.HOST_KEY_LEFT { act(mut s,.Back) }
+        else if key==ui.engine.HOST_KEY_RIGHT { act(mut s,.Forward) }
+        else if key==ui.engine.HOST_KEY_UP { act(mut s,.Up) }
+        else if key>=49 && key<=57 { switch_tab(mut s,(key-49).to_u64()) }
+        else { return false }
+        return true
+    }
+    let columns=layout(s,s.active().grid).cols.to_i64()
+    let selection=if mods.shift {Selection.Extend}else{Selection.Replace}
+    let arrow=key==ui.engine.HOST_KEY_DOWN || key==ui.engine.HOST_KEY_UP
+    if arrow {
+        move_cursor(mut s,if key==ui.engine.HOST_KEY_DOWN {columns}else{-columns},selection)
+    } else if key==ui.engine.HOST_KEY_LEFT || key==ui.engine.HOST_KEY_RIGHT {
+        if s.active().grid { move_cursor(mut s,if key==ui.engine.HOST_KEY_LEFT {-1i64}else{1i64},selection) }
+        else { act(mut s,if key==ui.engine.HOST_KEY_LEFT {.Up}else{.Open}) }
+    } else if key==ui.engine.HOST_KEY_HOME { move_cursor(mut s,-s.active().cursor.to_i64(),selection) }
+    else if key==ui.engine.HOST_KEY_END { move_cursor(mut s,s.active().rows.len().to_i64(),selection) }
+    else if key==ui.engine.HOST_KEY_PAGE_UP { move_cursor(mut s,-s.visible_rows().to_i64(),selection) }
+    else if key==ui.engine.HOST_KEY_PAGE_DOWN { move_cursor(mut s,s.visible_rows().to_i64(),selection) }
+    else if key==ui.engine.HOST_KEY_SPACE { act(mut s,.Mark) }
+    else if key==ui.engine.HOST_KEY_BACKSPACE { act(mut s,.Up) }
+    else if key==ui.engine.HOST_KEY_ENTER { act(mut s,.Open) }
+    else if key==ui.engine.HOST_KEY_TAB { act(mut s,if mods.shift {.PreviousTab}else{.OtherSide}) }
+    else if key==ui.engine.HOST_KEY_F1 { act(mut s,.Commands) }
+    else if key==ui.engine.HOST_KEY_F2 { act(mut s,.Rename) }
+    else if key==ui.engine.HOST_KEY_F3 { act(mut s,.Preview) }
+    else if key==ui.engine.HOST_KEY_F4 { act(mut s,.Split) }
+    else if key==ui.engine.HOST_KEY_F5 { act(mut s,if mods.shift {.CopyOther}else{.Reload}) }
+    else if key==ui.engine.HOST_KEY_F6 { act(mut s,if mods.shift {.MoveOther}else{.Path}) }
+    else if key==ui.engine.HOST_KEY_F10 && mods.shift { act(mut s,.Context) }
+    else if key==ui.engine.HOST_KEY_DELETE { act(mut s,.Trash) }
+    else { return false }
+    true
+}
+
+fn text_key(mut s:State,ch:u32) -> bool {
+    if s.prefix=="" && ch>='0' && ch<='9' {
+        s.count=std.num.min(99999999u64,s.count*10+(ch-'0').to_u64())
+        s.count_until=s.now_ms+2000
+        return true
+    }
+    let count=std.mem.replace(mut s.count,0)
+    if s.prefix!="" {
+        let prefix=std.mem.replace(mut s.prefix,"")
+        if prefix=="g" {
+            if ch=='g' { move_cursor(mut s,-s.active().cursor.to_i64(),.Keep) }
+            else if ch>='1' && ch<='9' {
+                let index=0u32
+                for i in 0..s.places.len() {
+                    if !s.places[i].pinned {continue}
+                    index+=1
+                    if index==ch-'0' {let path=s.places[i].path.clone();s.visit(move path);break}
+                }
+            }
+            else {
+                let key=if ch=='d' {"download"} else if ch=='e' {"desktop"} else if ch=='h' {"home"} else {""}
+                for i in 0..s.places.len() {
+                    if s.places[i].icon==key { let path=s.places[i].path.clone(); s.visit(move path); break }
+                }
+            }
+        } else if prefix=="," {
+            if ch=='n' { act(mut s,.SortName) }
+            if ch=='s' { act(mut s,.SortSize) }
+            if ch=='t' { act(mut s,.SortType) }
+            if ch=='m' { act(mut s,.SortDate) }
+        }
+        return true
+    }
+    let m=layout(s,s.active().grid)
+    let step=(m.cols*std.num.max(1u64,count)).to_i64()
+    if ch=='j' || ch=='k' { move_cursor(mut s,if ch=='j' {step}else{-step},.Keep) }
+    else if ch=='h' { act(mut s,.Up) }
+    else if ch=='l' { act(mut s,.Open) }
+    else if ch=='G' {
+        let delta=if count==0 {s.active().rows.len().to_i64()}else{count.to_i64()-1-s.active().cursor.to_i64()}
+        move_cursor(mut s,delta,.Keep)
+    }
+    else if ch=='g' || ch==',' { s.prefix=std.text.from_scalar(ch);s.prefix_until=s.now_ms+1450 }
+    else if ch=='/' || ch=='f' { act(mut s,.Filter) }
+    else if ch=='?' || ch==':' { act(mut s,.Commands) }
+    else if ch=='s' { act(mut s,.Search) }
+    else if ch=='.' { act(mut s,.Hide) }
+    else if ch=='t' { act(mut s,.NewTab) }
+    else if ch=='[' { act(mut s,.PreviousTab) }
+    else if ch==']' { act(mut s,.NextTab) }
+    else if ch=='\\' { act(mut s,.Split) }
+    else if ch=='r' { act(mut s,.Rename) }
+    else if ch=='a' { act(mut s,.CreateFile) }
+    else if ch=='A' { act(mut s,.Create) }
+    else if ch=='y' { act(mut s,.Copy) }
+    else if ch=='Y' { act(mut s,.CopyPath) }
+    else if ch=='x' { act(mut s,.Cut) }
+    else if ch=='p' { act(mut s,.Paste) }
+    else if ch=='d' { act(mut s,.Trash) }
+    else if ch=='u' { act(mut s,.Undo) }
+    else if ch==' ' { act(mut s,.Mark) }
+    else { return false }
+    true
+}
+
+fn field_change(mut s:State) {
+    s.completion=Completion {}
+    s.choice=0
+    s.prompt_error=""
+    if s.mode is .Filter {
+        let q=s.edit.value.clone()
+        update_filter(mut s,move q)
+    }
+}
+fn choose_relative(mut s:State,delta:i64) {
+    let count=if s.mode is .Menu {context_choices(s).len()}else{filtered_commands(s.edit.value).len()}
+    if count==0 { s.choice=0; return }
+    s.choice=(std.num.clamp(s.choice.to_i64()+delta,0i64,count.to_i64()-1)).to_u64()
+}
+fn modal_key(mut s:State,e:ui.engine.HostEvent) -> bool {
+    if e.kind==ui.engine.EV_KEY && s.edit.marked_line.is_empty() {
+        if s.mode is .Path && e.a==ui.engine.HOST_KEY_TAB {
+            complete_path(mut s,ui.engine.mac_mods(e.mods).shift)
+            return true
+        }
+        if e.a==ui.engine.HOST_KEY_ESCAPE { cancel_mode(mut s); return true }
+        if e.a==ui.engine.HOST_KEY_ENTER {
+            if (e.mods & ui.engine.MOD_REPEAT)==0 { submit_mode(mut s) }
+            return true
+        }
+        if s.mode is .Palette | .Filter | .Menu {
+            if e.a==ui.engine.HOST_KEY_DOWN || e.a==ui.engine.HOST_KEY_UP {
+                let d=if e.a==ui.engine.HOST_KEY_DOWN {1i64}else{-1i64}
+                if s.mode is .Palette | .Menu { choose_relative(mut s,d) }
+                else { move_cursor(mut s,d) }
+                return true
+            }
+            if e.a==ui.engine.HOST_KEY_TAB && s.mode is .Filter { set_mode(mut s,.Browse);return true }
+        }
+    }
+    if s.mode is .Trash | .Menu { return true }
+    // Text may arrive in the same event batch as the shortcut that opened the field.
+    if s.need_focus {
+        let a=s.edit.key(e)
+        if a is .Changed { field_change(mut s) }
+        if a is .Changed | .Handled { return true }
+    }
+    false
+}
+
+fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
+    if e.kind>=201 && e.kind<=210 {desktop_event(mut s,e);return true}
+    if e.kind==ui.engine.EV_BLUR {
+        s.hover_note=""
+        s.pointer.armed=false
+        s.pointer.thumb=false
+        s.pointer.internal=Job {}
+        s.pointer.drop=""
+        s.last_click=0
+        if s.mode is .Menu {set_mode(mut s,.Browse)}
+    }
+    if !s.pointer.internal.paths.is_empty() && e.kind==ui.engine.EV_KEY {
+        if e.a==ui.engine.HOST_KEY_ESCAPE {s.pointer.internal=Job {};s.pointer.drop=""}
+        return true
+    }
+    if e.kind==ui.engine.EV_FOCUS {
+        s.on_focus=true
+        s.refresh_theme=true
+    }
+    if e.kind==ui.engine.EV_RESIZE {
+        let old_w=s.width
+        let old_h=s.height
+        s.width=std.num.max(590.0f32,e.a.to_f32()/16.0)
+        s.height=std.num.max(360.0f32,e.b.to_f32()/16.0)
+        if old_w!=s.width || old_h!=s.height {schedule_save(mut s)}
+        let t=s.tab
+        reveal(mut s,t,0)
+        reveal(mut s,t,1)
+        return false
+    }
+    if e.kind==ui.engine.EV_DOWN || e.kind==ui.engine.EV_MOVE || e.kind==ui.engine.EV_UP {
+        s.pointer_x=e.a.to_f32()/16.0
+        s.pointer_y=e.b.to_f32()/16.0
+        s.mods=ui.engine.mac_mods(e.mods)
+        if handle_pointer(mut s,e.kind) {return true}
+        if e.kind==ui.engine.EV_DOWN && s.mode is .Filter && (s.pointer_y<TOP || s.pointer_y>TOP+PATH_H) {
+            set_mode(mut s,.Browse)
+        }
+    }
+    if e.kind==ui.engine.EV_SCROLL && e.b!=0 {
+        if s.mode is .Palette | .Menu { choose_relative(mut s,if e.b>0 {-1i64}else{1i64});return true }
+        let m=layout(s,false)
+        let side=pane_side(s,s.pointer_x)
+        if s.pointer_x<m.start || s.pointer_y<TOP { return false }
+        if !s.split() && s.pointer_x>=m.start+m.pane { return false }
+        if s.mode is .Browse | .Filter {
+            let grid=s.tabs[s.tab].panes[side].grid
+            let steps=if grid { 1i64 } else if (e.mods & ui.engine.WHEEL_PRECISE)!=0 {1i64} else {3i64}
+            scroll_pane(mut s,side,if e.b>0 {-steps}else{steps})
+        }
+        return true
+    }
+    if e.kind==ui.engine.EV_KEY || e.kind==ui.engine.EV_TEXT {
+        s.hover_note=""
+        if !(s.mode is .Browse) { return modal_key(mut s,e) }
+        let mods=ui.engine.mac_mods(e.mods)
+        if e.kind==ui.engine.EV_KEY {
+            if (e.mods & ui.engine.MOD_REPEAT)!=0 && (e.a==ui.engine.HOST_KEY_ENTER || e.a==ui.engine.HOST_KEY_DELETE ||
+                e.a==ui.engine.HOST_KEY_F5 || e.a==ui.engine.HOST_KEY_F6 || mods.cmd) {return true}
+            return action_key(mut s,e.a,mods)
+        }
+        if e.b>=32 && !mods.cmd && !mods.ctrl {
+            let ch=e.b.to_u32()
+            if (e.mods&ui.engine.MOD_REPEAT)!=0 && ch!='j' && ch!='k' && ch!=' ' {return true}
+            return text_key(mut s,ch)
+        }
+    }
+    false
+}

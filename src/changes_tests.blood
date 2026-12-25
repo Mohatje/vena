@@ -1,0 +1,95 @@
+namespace vena
+
+test "copy names retain extensions and do not duplicate descendants" {
+    assert sibling("report.zip",false,2)=="report (2).zip"
+    assert sibling("a.b.c",false,3)=="a.b (3).c"
+    assert sibling(".env",false,2)==".env (2)"
+    assert sibling("a.b",true,4)=="a.b (4)"
+    let root=join("outer","inner")
+    let list=selected_roots([join(root,"one"),root.clone(),root.clone(),join("outer","two")])
+    assert list.len()==2 && list[0]==root
+}
+test "real filesystem operations are exclusive and reversible" {
+    provide { Native, std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        Native.start()
+        let file=join(dir,"L’été 01.txt")
+        let name=join(dir,"meeting notes.txt")
+        let group=join(dir,"Folder")
+        let result=execute(Job {kind:.NewFile,dest:file.clone()})
+        assert result.completed==1 && result.undo.items.len()==1
+        assert execute(Job {kind:.NewFile,dest:file.clone()}).skipped==1
+        std.sys.write_text(file,"unchanged")?
+        let dirty=execute(Job {kind:.Undo,undo:move result.undo})
+        assert dirty.skipped==1 && dirty.undo.items.len()==1
+        assert std.sys.Fs.read_text(file)?=="unchanged"
+        let renamed=execute(Job {kind:.Rename,paths:[file.clone()],dest:name.clone()})
+        assert renamed.completed==1 && Native.is_file(file)==0
+        assert Native.create(file,0)==0
+        let conflict=execute(Job {kind:.Undo,undo:move renamed.undo})
+        assert conflict.skipped==1 && conflict.undo.items.len()==1
+        assert execute(Job {kind:.Rename,paths:[name.clone()],dest:file.clone()}).skipped==1
+        assert Native.relocate(file,join(dir,"new.txt"))==0
+        let recovered=execute(Job {kind:.Undo,undo:move conflict.undo})
+        assert recovered.completed==1 && std.sys.Fs.read_text(file)?=="unchanged"
+        assert execute(Job {kind:.NewFolder,dest:group.clone()}).completed==1
+        let copied=execute(Job {kind:.Copy,paths:[file.clone()],dest:group.clone()})
+        assert copied.completed==1 && copied.kept==0
+        let second=execute(Job {kind:.Copy,paths:[file.clone()],dest:group.clone()})
+        assert second.completed==1 && second.kept==1 && leaf(second.file)=="L’été 01 (2).txt"
+        assert std.sys.Fs.read_text(second.file)?=="unchanged"
+        let moved=execute(Job {kind:.Move,paths:[file.clone()],dest:group.clone()})
+        assert moved.completed==1 && moved.kept==1 && Native.is_file(file)==0
+        let back=execute(Job {kind:.Undo,undo:move moved.undo})
+        assert back.completed==1 && std.sys.Fs.read_text(file)?=="unchanged"
+        let nested=execute(Job {kind:.Copy,paths:[group.clone()],dest:group.clone()})
+        assert nested.skipped==1
+        let clone=execute(Job {kind:.Copy,paths:[group.clone()],dest:dir.clone()})
+        assert clone.completed==1 && clone.undo.items[0].contents.len()==3
+        assert Native.create(join(clone.file,"added later"),0)==0
+        let safe=execute(Job {kind:.Undo,undo:move clone.undo})
+        assert safe.skipped==1 && Native.is_file(join(clone.file,"added later"))!=0
+        Native.cancel()
+        let cancelled=execute(Job {kind:.Move,paths:[file.clone()],dest:group.clone()})
+        Native.start()
+        assert cancelled.cancelled && Native.is_file(file)!=0
+    }
+}
+test "bounded previews handle binary data and a truncated UTF-8 suffix" {
+    let v=snippet([65u8,66,67,0,90],false)
+    assert v.lines.is_empty() && v.note!=""
+    let partial=snippet([65u8,10,66,0xc3],true)
+    assert partial.lines.len()==2 && partial.lines[1]=="B"
+}
+test "a trash confirmation or rename skips items changed since the prompt opened" {
+    provide { Native, std.sys.SystemFs, std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-stale")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let file=join(root,"working.txt")
+        std.sys.write_text(file,"old")?
+        Native.start()
+        let s=State {}
+        s.visit(root.clone())
+        let id=s.active().pending.id
+        let _=s.tabs[0].panes[0].finish(id,read_folder(root,Sort {}),false)
+        assert s.active().name()=="working.txt"
+        act(mut s,.Trash)
+        assert s.intent.paths.len()==1 && s.intent.listed.len()==1
+        std.sys.write_text(file,"new version")?
+        confirm_change(mut s,.Trash,"")
+        let result=execute(std.mem.replace(mut s.transfer.pending,Job {}))
+        assert result.skipped==1 && result.completed==0 && result.issue.contains("changed")
+        assert std.sys.Fs.read_text(file)?=="new version"
+        let dest=join(root,"renamed.txt")
+        let rename=s.active().file_job(.Rename,dest.clone())
+        let skipped=execute(move rename)
+        assert skipped.skipped==1 && Native.is_file(dest)==0
+        let fresh=read_folder(root,Sort {})
+        let p=Pane {path:root.clone(),files:move fresh.files,rows:[0u64]}
+        assert execute(p.file_job(.Rename,dest.clone())).completed==1
+        assert std.sys.Fs.read_text(dest)?=="new version"
+    }
+}

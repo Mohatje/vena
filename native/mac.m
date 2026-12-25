@@ -1,0 +1,243 @@
+#import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <ImageIO/ImageIO.h>
+#include <sys/mount.h>
+#include "posix.h"
+#include <math.h>
+
+extern uint64_t blood_ui_post_event(uint64_t,uint64_t,uint64_t,int64_t,int64_t);
+static NSData *incoming,*loaded;
+static BOOL moving;
+static NSInteger cutSequence=-1;
+static __weak NSWindow *owner;
+static uint64_t handle;
+static id monitor;
+static NSEvent *lastDown;
+
+static NSURL *url_for(const uint8_t *s,size_t n) {
+    if (!n || *s!='/' || memchr(s,0,n)) return nil;
+    NSString *path=[[NSString alloc] initWithBytes:s length:n encoding:NSUTF8StringEncoding];
+    return path?[NSURL fileURLWithPath:path]:nil;
+}
+
+// Apple provides the video frame decoder. Bound the returned CGImage and
+// apply the display transform so portrait camera recordings remain upright.
+void vena_close_media(void) {}
+uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,FileInfo *meta) {
+    if (!out || !meta || !edge || edge>768 || cap<edge*edge*4) return 0;
+    @autoreleasepool {
+        NSURL *url=url_for(s,n);
+        if (!url) return 0;
+        struct stat st;
+        struct statfs fs;
+        const char *path=url.fileSystemRepresentation;
+        if (!path || lstat(path,&st) || !S_ISREG(st.st_mode) || statfs(path,&fs) ||
+            !(fs.f_flags&MNT_LOCAL)) return 0;
+        CGImageRef frame=NULL;
+        if (still) {
+            CGImageSourceRef source=CGImageSourceCreateWithURL((__bridge CFURLRef)url,NULL);
+            if (!source) return 0;
+            NSDictionary *params=@{(__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(edge),
+                (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES};
+            frame=CGImageSourceCreateThumbnailAtIndex(source,0,(__bridge CFDictionaryRef)params);
+            CFRelease(source);
+        } else {
+            NSDictionary *options=@{AVURLAssetReferenceRestrictionsKey:@(AVAssetReferenceRestrictionForbidAll),
+                                    AVURLAssetPreferPreciseDurationAndTimingKey:@NO};
+            AVURLAsset *asset=[[AVURLAsset alloc] initWithURL:url options:options];
+            AVAssetImageGenerator *generator=[[AVAssetImageGenerator alloc] initWithAsset:asset];
+            generator.maximumSize=CGSizeMake(edge,edge);
+            generator.appliesPreferredTrackTransform=YES;
+            // Decoding runs on a worker. Keep the image on its originating thread.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            frame=[generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:NULL];
+#pragma clang diagnostic pop
+        }
+        if (!frame) return 0;
+        size_t w=CGImageGetWidth(frame),h=CGImageGetHeight(frame);
+        uint32_t ok=0;
+        if (w && h && w<=edge && h<=edge) {
+            CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef dc=space?CGBitmapContextCreate(out,w,h,8,w*4,space,
+               kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast):NULL;
+            if (dc) {
+                CGContextDrawImage(dc,CGRectMake(0,0,w,h),frame);
+                CGContextRelease(dc);
+                meta->bytes=w;meta->stamp=h;ok=1;
+            }
+            if (space) CGColorSpaceRelease(space);
+        }
+        CGImageRelease(frame);
+        return ok;
+    }
+}
+
+static NSArray<NSURL *> *urls(const uint8_t *s,size_t n) {
+    NSMutableArray *result=[NSMutableArray array];
+    size_t start=0;
+    for (size_t i=0;i<=n;++i) {
+        if (i<n && s[i]) continue;
+        NSURL *url=url_for(s+start,i-start);
+        if (!url) return nil;
+        [result addObject:url];start=i+1;
+    }
+    return result;
+}
+static NSData *payload(NSPasteboard *pasteboard) {
+    NSArray *items=[pasteboard readObjectsForClasses:@[[NSURL class]]
+        options:[NSDictionary dictionaryWithObject:@YES forKey:NSPasteboardURLReadingFileURLsOnlyKey]];
+    NSMutableData *data=[NSMutableData data];
+    for (NSURL *url in items) {
+        NSData *bytes=[url.path dataUsingEncoding:NSUTF8StringEncoding];
+        if (!bytes.length) continue;
+        if (data.length) [data appendBytes:"" length:1];
+        [data appendData:bytes];
+        if (data.length>(64u<<20)) return nil;
+    }
+    return data;
+}
+uint32_t vena_dark(void) {
+    @autoreleasepool {
+        NSAppearance *appearance=NSApp.effectiveAppearance?:NSAppearance.currentDrawingAppearance;
+        NSAppearanceName name=[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
+        return [name isEqualToString:NSAppearanceNameDarkAqua];
+    }
+}
+uint32_t vena_launch(const uint8_t *s,size_t n) {
+    @autoreleasepool {
+        NSURL *url=url_for(s,n);
+        return url && [[NSWorkspace sharedWorkspace] openURL:url]?0:EIO;
+    }
+}
+uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,FileInfo *meta) {
+    @autoreleasepool {
+        NSURL *url=url_for(s,n),*recycled=nil;
+        NSError *error=nil;
+        if (!url || n<2 || ![[NSFileManager defaultManager] trashItemAtURL:url resultingItemURL:&recycled error:&error]) {
+            meta->error=[error.domain isEqualToString:NSPOSIXErrorDomain]?(uint32_t)error.code:EACCES;
+            return 0;
+        }
+        return emit_string(recycled.path.UTF8String,out,cap);
+    }
+}
+uint32_t vena_restore(const uint8_t *s,size_t n,const uint8_t *token,size_t size) {
+    char *to=posix_path(s,n),*from=posix_path(token,size);
+    uint32_t result=from&&to?rename_exclusive(from,to):EINVAL;
+    free(from);free(to);return result;
+}
+uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
+    @autoreleasepool {
+        NSArray *items=urls(s,n);
+        if (!items.count) return 0;
+        NSPasteboard *p=[NSPasteboard generalPasteboard];
+        [p clearContents];
+        if (![p writeObjects:items]) return 0;
+        cutSequence=cut?p.changeCount:-1;
+        return p.changeCount;
+    }
+}
+uint64_t vena_payload(uint32_t dropped,FileInfo *meta) {
+    @autoreleasepool {
+        NSPasteboard *p=[NSPasteboard generalPasteboard];
+        loaded=dropped?incoming:payload(p);
+        if (dropped) {meta->flags=moving;incoming=nil;}
+        else {meta->flags=p.changeCount==cutSequence;meta->stamp=p.changeCount;}
+        return loaded.length;
+    }
+}
+uint64_t vena_take(uint32_t dropped,uint8_t *out,size_t cap) {
+    (void)dropped;
+    size_t used=loaded.length;
+    if (used>cap) used=0;
+    if (used) memcpy(out,loaded.bytes,used);
+    loaded=nil;return used;
+}
+void vena_clip_finish(uint64_t seq) {
+    NSPasteboard *p=[NSPasteboard generalPasteboard];
+    if (seq && p.changeCount==(NSInteger)seq && p.changeCount==cutSequence) [p clearContents];
+    cutSequence=-1;
+}
+static void emit(int kind,NSPoint windowPoint,BOOL move) {
+    NSView *view=owner.contentView;
+    NSPoint pt=[view convertPoint:windowPoint fromView:nil];
+    if (!view.isFlipped) pt.y=view.bounds.size.height-pt.y;
+    blood_ui_post_event(handle,kind,move,llround(pt.x*16),llround(pt.y*16));
+}
+@interface VenaDrops : NSView <NSDraggingSource,NSDraggingDestination>
+@end
+@implementation VenaDrops
+- (NSView*)hitTest:(NSPoint)pt { (void)pt;return nil; }
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    (void)session;(void)context;return NSDragOperationCopy|NSDragOperationMove;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {return [self draggingUpdated:sender];}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    if (!(sender.draggingSourceOperationMask&NSDragOperationCopy)) return NSDragOperationNone;
+    BOOL move=([NSEvent modifierFlags]&NSEventModifierFlagShift) && (sender.draggingSourceOperationMask&NSDragOperationMove);
+    emit(207,sender.draggingLocation,move);
+    return move?NSDragOperationMove:NSDragOperationCopy;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender;emit(208,NSZeroPoint,NO); }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    incoming=payload(sender.draggingPasteboard);
+    moving=([NSEvent modifierFlags]&NSEventModifierFlagShift) && (sender.draggingSourceOperationMask&NSDragOperationMove);
+    if (incoming.length) emit(206,sender.draggingLocation,moving);
+    emit(208,NSZeroPoint,NO);
+    return incoming.length>0;
+}
+@end
+static VenaDrops *drops;
+uint32_t vena_attach(uint64_t host) {
+    @autoreleasepool {
+        handle=host;
+        for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:@"Vena"]) {owner=w;break;}
+        if (!owner) owner=NSApp.keyWindow?:NSApp.mainWindow;
+        NSView *view=owner.contentView;
+        if (!view) return ENODEV;
+        drops=[[VenaDrops alloc] initWithFrame:view.bounds];
+        drops.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        [drops registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+        [view addSubview:drops];
+        NSEventMask mask=NSEventMaskRightMouseUp|NSEventMaskOtherMouseUp|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged;
+        monitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent *e) {
+            if (e.window!=owner) return e;
+            if (e.type==NSEventTypeLeftMouseDown || e.type==NSEventTypeLeftMouseDragged) {lastDown=e;return e;}
+            if (e.type==NSEventTypeRightMouseUp) emit(202,e.locationInWindow,NO);
+            else if (e.type==NSEventTypeOtherMouseUp) emit(e.buttonNumber==2?203:e.buttonNumber==3?204:205,e.locationInWindow,NO);
+            return e;
+        }];
+        return 0;
+    }
+}
+void vena_detach(void) {
+    if (monitor) [NSEvent removeMonitor:monitor];
+    monitor=nil;lastDown=nil;
+    [drops unregisterDraggedTypes];[drops removeFromSuperview];drops=nil;
+    incoming=nil;loaded=nil;handle=0;
+}
+uint32_t vena_drag(const uint8_t *s,size_t n) {
+    @autoreleasepool {
+        if (!lastDown || !drops || !([NSEvent pressedMouseButtons]&1)) return ECANCELED;
+        NSMutableArray *items=[NSMutableArray array];
+        NSPoint pt=[drops convertPoint:lastDown.locationInWindow fromView:nil];
+        for (NSURL *url in urls(s,n)) {
+            NSDraggingItem *item=[[NSDraggingItem alloc] initWithPasteboardWriter:url];
+            NSImage *icon=[[NSWorkspace sharedWorkspace] iconForFile:url.path];
+            [item setDraggingFrame:NSMakeRect(pt.x-8,pt.y-8,24,24) contents:icon];
+            [items addObject:item];
+        }
+        if (!items.count) return EINVAL;
+        [drops beginDraggingSessionWithItems:items event:lastDown source:drops];
+        return 0;
+    }
+}
+uint32_t vena_menu(const uint8_t *s,size_t n) {
+    @autoreleasepool {
+        NSArray *items=urls(s,n);
+        if (!items.count) return EINVAL;
+        [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:items];
+        return 0;
+    }
+}

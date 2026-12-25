@@ -1,0 +1,206 @@
+namespace vena
+
+// Pane IDs are monotonic within a session. An abandoned scan can finish but
+// cannot commit to a pane that's already moved on.
+struct Work {
+    id: u64
+    path: str
+    order: Sort
+    search: str = ""
+    hidden: bool = false
+    early: bool = false
+    completion: bool = false
+    prefix: str = ""
+}
+struct Reply {
+    id: u64
+    listing: Listing
+    target: str = ""
+    early: bool = false
+    note: str = ""
+    order: Sort = Sort {}
+}
+struct Scanners {
+    left: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    right: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    stop: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+}
+fn any_pending(s:State) -> bool {
+    for tab in s.tabs {
+        if tab.panes[0].pending.id!=0 || tab.panes[1].pending.id!=0 {return true}
+    }
+    false
+}
+fn pending(s:State,id:u64) -> bool {
+    if s.completion.id==id {return true}
+    for tab in s.tabs {
+        if tab.panes[0].pending.id==id || tab.panes[1].pending.id==id { return true }
+    }
+    false
+}
+fn abandon(s:State,slot:std.sync.Atomic<u64>) {
+    let n=slot.load(.Acquire)
+    if n!=0 && !pending(s,n) { let _=slot.compare_exchange(n,0,.AcqRel,.Relaxed) }
+}
+fn wake(host:u64) needs {Native} {
+    if host!=0 { let _=Native.wake(host,201,0,0,0) }
+}
+fn send_early(job:Work,files:Vec<Entry>,output:std.sync.Channel<Reply>,host:u64) needs {Native} {
+    let partial=files.clone()
+    arrange(mut partial,job.order)
+    let reply=Reply {id:job.id,listing:Listing {files:partial},early:true,order:job.order}
+    if output.try_send(move reply) is .Ok(_) { wake(host) }
+}
+fn matches_query(terms:Vec<str>,key:str) -> bool {
+    for term in terms {
+        if term.starts_with("*.") {
+            if !key.ends_with(term[1..term.len()]) { return false }
+        } else if !key.contains(term) { return false }
+    }
+    true
+}
+
+fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Channel<Reply>,host:u64) -> Reply needs {Native} {
+    let reply=Reply {id:job.id,listing:Listing {},order:job.order}
+    let recursive=job.search!=""
+    let terms=std.text.split_whitespace(lower(job.search))
+    let queue:Vec<str>=[""]
+    let dir_index=0u64
+    let missed=0u64
+    let invalid=0u64
+    let count=0u64
+    let first=if recursive {64u64}else{384u64}
+    let early=job.early
+    let bufname=std.buf.filled<u8>(4096,0)
+    while dir_index<queue.len() {
+        if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) { return reply }
+        let rel=std.mem.replace(mut queue[dir_index],"")
+        let path=path_in(job.path,rel)
+        dir_index+=1
+        let m=Meta {}
+        let dir=Native.dir_open(path,mut m)
+        if dir==0 {
+            if m.error!=0 && dir_index==1 {
+                if !recursive && !job.completion && Native.is_file(job.path)!=0 {
+                    reply.target=leaf(job.path)
+                    reply.listing=read_folder(parent(job.path),job.order)
+                    // FindFirstFile returns the on-disk spelling. A typed
+                    // path may have different casing on Windows.
+                    let folded=lower(reply.target)
+                    let actual=""
+                    for entry in reply.listing.files {
+                        if entry.name==reply.target {actual=entry.name.clone();break}
+                        if std.os.windows() && actual=="" && entry.key==folded {actual=entry.name.clone()}
+                    }
+                    if actual!="" { reply.target=move actual }
+                    else if reply.listing.error=="" { reply.listing.error="File no longer listed in its folder" }
+                } else { reply.listing.error=os_error(m.error) }
+                return reply
+            }
+            if m.error!=0 { missed+=1 }
+            continue
+        }
+        let capped=false
+        loop {
+            let n=Native.dir_next(dir,mut m,mut std.buf.slice_u8_mut(mut bufname,0,4096))
+            if n==0 {break}
+            count+=1
+            if count%128==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {
+                Native.dir_close(dir)
+                return reply
+            }
+            let name=std.text.from_utf8_slice(std.buf.slice_u8(bufname,0,n)) ?? ""
+            if name=="" {invalid+=1;continue}
+            if recursive {
+                if !job.hidden && (m.flags&2)!=0 {continue}
+                if (m.flags&13)==1 {
+                    if queue.len()<150000 {queue.push(join(rel,name))}else{missed+=1}
+                }
+                if !matches_query(terms,lower(name)) {continue}
+                if rel!="" {name=join(rel,name)}
+            }
+            if job.completion && !job.hidden && (m.flags&2)!=0 {continue}
+            let key=lower(name)
+            if job.completion && !key.starts_with(job.prefix) {continue}
+            reply.listing.files.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})
+            if job.completion && reply.listing.files.len()>=256 {
+                reply.note="More names available"
+                break
+            }
+            if early && reply.listing.files.len()==first {
+                send_early(job,reply.listing.files,output,host)
+                early=false
+            }
+            if recursive && reply.listing.files.len()>=25000 {capped=true;break}
+        }
+        Native.dir_close(dir)
+        if capped {reply.note="Showing the first 25,000 matches · narrow your search";break}
+        if m.error!=0 {
+            if dir_index==1 { reply.listing.error=os_error(m.error);return reply }
+            missed+=1
+        }
+    }
+    if recursive && reply.note=="" {
+        let skipped=if missed>0 { " · ${count_label(missed)} folders skipped" } else {""}
+        reply.note="Searched ${count_label(dir_index)} folders$skipped"
+    }
+    if invalid>0 {
+        if reply.note!="" {reply.note.push(" · ")}
+        reply.note.push("$invalid names skipped (invalid UTF-8)")
+    }
+    if slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
+        arrange(mut reply.listing.files,job.order)
+    }
+    reply
+}
+fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:u64,slot:std.sync.Atomic<u64>,scanners:Scanners) needs {Native} {
+    loop {
+        let job=try {input.recv()?} catch {std.sync.ChannelClosed {}=>break}
+        if scanners.stop.load(.Acquire) {break}
+        slot.store(job.id,.Release)
+        let reply=scan(job,slot,scanners,output,host)
+        if slot.swap(0,.AcqRel)!=job.id {continue}
+        if output.send(move reply) is .Err(_) {break}
+        wake(host)
+    }
+}
+fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
+    abandon(s,scanners.left)
+    abandon(s,scanners.right)
+    for t in 0..s.tabs.len() {
+        for i in 0..2u64 {
+            let req=s.tabs[t].panes[i].pending
+            if req.id==0 || req.sent {continue}
+            let work=Work {id:req.id,path:req.to.path.clone(),order:s.tabs[t].panes[i].order,
+                search:req.to.search.clone(),hidden:s.hidden,early:req.how is .Open && req.to.focus==""}
+            if jobs.try_send(move work) is .Ok(_) { s.tabs[t].panes[i].pending.sent=true }
+        }
+    }
+}
+fn accept(mut s:State,move reply:Reply) -> bool {
+    if reply.id!=0 && reply.id==s.completion.id && s.mode is .Path {
+        accept_completion(mut s,move reply)
+        return true
+    }
+    for t in 0..s.tabs.len() {
+        for i in 0..2u64 {
+            if s.tabs[t].panes[i].pending.id!=reply.id {continue}
+            if reply.target!="" {
+                let dir=parent(s.tabs[t].panes[i].pending.to.path)
+                s.tabs[t].panes[i].pending.to.path=move dir
+                s.tabs[t].panes[i].pending.to.focus=reply.target.clone()
+                s.tabs[t].panes[i].pending.to.revealed=reply.target.clone()
+            }
+            if s.tabs[t].panes[i].order!=reply.order { arrange(mut reply.listing.files,s.tabs[t].panes[i].order) }
+            let quiet=s.tabs[t].panes[i].pending.quiet
+            let changed=s.tabs[t].panes[i].finish(reply.id,move reply.listing,s.hidden,if reply.early {.Partial}else{.Complete})
+            if s.tabs[t].panes[i].fault!="" { s.say(s.tabs[t].panes[i].fault.clone(),true) }
+            else if reply.note!="" && s.tab==t && s.side()==i {s.say(move reply.note)}
+            if changed && s.tab==t && s.side()==i {s.last_click=0}
+            if changed && !quiet { reveal(mut s,t,i) }
+            else if changed && t==s.tab { scroll_pane(mut s,i,0) }
+            return changed
+        }
+    }
+    false
+}

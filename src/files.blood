@@ -1,0 +1,180 @@
+namespace vena
+
+// Native paths remain the authority for operations. Only the search/sort key is folded.
+struct Entry {
+    name: str
+    key: str
+    bytes: u64 = 0
+    stamp: u64 = 0
+    flags: u32 = 0
+}
+
+fn Entry.folder(e: Entry) -> bool { (e.flags & 1) != 0 }
+fn Entry.hidden(e: Entry) -> bool { (e.flags & 2) != 0 }
+fn Entry.link(e: Entry) -> bool { (e.flags & 4) != 0 }
+fn Entry.offline(e: Entry) -> bool { (e.flags & 8) != 0 }
+fn lower(s: str) -> str { std.text.lower(s) }
+fn sep() -> str { if std.os.windows() { "\\" } else { "/" } }
+fn join(base: str, name: str) -> str {
+    if base == "" { return name.clone() }
+    if base.ends_with(sep()) { return "$base$name" }
+    "$base${sep()}$name"
+}
+
+fn root_len(path: str) -> u64 {
+    if !std.os.windows() { return if path.starts_with("/") { 1 } else { 0 } }
+    if path.len() >= 3 && path.byte(1) == ':' && path.byte(2) == '\\' { return 3 }
+    if path.starts_with("\\\\") {
+        let host = path.find_from("\\", 2) ?? path.len()
+        if host == path.len() { return host }
+        return path.find_from("\\", host + 1) ?? path.len()
+    }
+    0
+}
+
+fn parent(path: str) -> str {
+    let n = root_len(path)
+    if path.len() <= n { return path.clone() }
+    let at = std.text.rfind(path, sep()) ?? 0
+    path[0..std.num.max(n, at)].clone()
+}
+
+fn leaf(path: str) -> str {
+    if path.len() <= root_len(path) { return path.clone() }
+    let at = std.text.rfind(path, sep()) ?? path.len()
+    if at == path.len() { return path.clone() }
+    path[at + 1..path.len()].clone()
+}
+
+fn suffix(name: str) -> view str from { name } {
+    let end=name.len()
+    let last=std.text.rfind(name,sep()) ?? end
+    let start=if last==end {0u64}else{last+1}
+    let dot=std.text.rfind(name,".") ?? 0
+    if dot<=start || dot+1>=end {return name[end..end]}
+    name[dot+1..end]
+}
+fn extension(name: str) -> str {lower(suffix(name))}
+
+// Keep the filename visible even in a deeply nested project. Commands always
+// receive the original absolute path.
+fn display_path(path:str,home:str,budget:u64) -> str {
+    let anchor=if home!="" && path.starts_with(join(home,"")) {"~"} else {path[0..root_len(path)].clone()}
+    let begin=if anchor=="~" {home.len()}else{anchor.len()}
+    let rest=path[begin..path.len()]
+    let shortened="$anchor$rest"
+    if shortened.len()<=budget {return shortened}
+    let prefix=join(anchor,"…")
+    let at=std.text.rfind(path,sep()) ?? begin
+    while at>begin {
+        let next=std.text.rfind(path[0..at],sep()) ?? 0
+        if next<begin || prefix.len()+path.len()-next>budget {break}
+        at=next
+    }
+    "$prefix${path[at..path.len()]}"
+}
+
+fn count_label(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let s = "$n"
+    let out = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i+1])
+    }
+    out
+}
+
+fn human_bytes(n: u64) -> str {
+    if n < 1024 { return "$n B" }
+    let unit: u64 = 1024
+    let tags = ["KB", "MB", "GB", "TB", "PB", "EB"]
+    let i: u64 = 0
+    while n / unit >= 1024 && i + 1 < 6 { i += 1; unit *= 1024 }
+    let whole = n / unit
+    let digit = ((n % unit) * 10 + unit / 2) / unit
+    if whole >= 100 || digit == 0 || digit == 10 {
+        let rounded = whole + (if digit >= 5 { 1u64 } else { 0u64 })
+        return "$rounded ${tags[i]}"
+    }
+    "$whole.$digit ${tags[i]}"
+}
+
+fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+fn compare_num(a: u64, b: u64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+// Compare whole runs of digits by magnitude, including numbers too large for integers.
+fn natural(a: str, b: str) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() && j < b.len() {
+        let x = a.byte(i)
+        let y = b.byte(j)
+        if digit(x) && digit(y) {
+            let ai = i
+            let bj = j
+            while i < a.len() && a.byte(i) == '0' { i += 1 }
+            while j < b.len() && b.byte(j) == '0' { j += 1 }
+            let left = i
+            let right = j
+            while i < a.len() && digit(a.byte(i)) { i += 1 }
+            while j < b.len() && digit(b.byte(j)) { j += 1 }
+            if i - left != j - right { return compare_num(i - left, j - right) }
+            for k in 0..(i - left) {
+                if a.byte(left + k) != b.byte(right + k) {
+                    return if a.byte(left + k) < b.byte(right + k) { .Less } else { .Greater }
+                }
+            }
+            if i - ai != j - bj { return compare_num(i - ai, j - bj) }
+        } else {
+            if x != y { return if x < y { .Less } else { .Greater } }
+            i += 1
+            j += 1
+        }
+    }
+    compare_num(a.len(), b.len())
+}
+
+@derive(Copy, Eq) enum Column { Name, Kind, Size, Modified }
+@derive(Copy, Eq) struct Sort { by: Column = .Name, desc: bool = false }
+
+fn compare_entries(a: Entry, b: Entry, order: Sort) -> Ordering {
+    if a.folder() != b.folder() { return if a.folder() { .Less } else { .Greater } }
+    let result: Ordering = match order.by {
+        .Kind => if a.folder() {.Equal} else {std.text.cmp(suffix(a.key),suffix(b.key))}
+        .Size => compare_num(a.bytes, b.bytes)
+        .Modified => compare_num(a.stamp, b.stamp)
+        .Name => .Equal
+    }
+    if result is .Equal { result = natural(a.key, b.key) }
+    if result is .Equal { result = std.text.cmp(a.name, b.name) }
+    if !order.desc { return result }
+    match result { .Less => .Greater, .Greater => .Less, .Equal => .Equal }
+}
+
+fn arrange(mut files: Vec<Entry>, order: Sort) {
+    files.sort_unstable_by { a, b => compare_entries(a, b, order) }
+}
+
+fn valid_name(name: str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.contains("/") { return false }
+    if name.contains("\0") { return false }
+    if !std.os.windows() { return true }
+    if name.ends_with(" ") || name.ends_with(".") { return false }
+    for ch in name.chars() {
+        if ch < 32 || ch == '\\' || ch == ':' || ch == '"' || ch == '*' || ch == '?' ||
+           ch == '<' || ch == '>' || ch == '|' { return false }
+    }
+    let stub = lower(name[0..(name.find(".") ?? name.len())].trim())
+    for bad in ["con", "aux", "prn", "nul", "conin$", "conout$"] {
+        if stub == bad { return false }
+    }
+    if (stub.starts_with("com") || stub.starts_with("lpt")) && stub.len() > 3 {
+        for n in ["0","1","2","3","4","5","6","7","8","9","¹","²","³"] {
+            if stub[3..stub.len()] == n { return false }
+        }
+    }
+    true
+}

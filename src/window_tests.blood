@@ -1,0 +1,221 @@
+namespace vena
+
+// Drive the actual Blood app and hit-test the last D3D/Metal/Vulkan scene.
+// No OS key injection, system clipboard writes or dependence on desktop focus.
+fn paint(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) needs {ui.WindowHost,Native} {
+    prepare_dates(mut s)
+    let k=render_frame(mut s,mut sh,mut scene)
+    if !(k is .Idle) {let _=sh.present_offscreen(mut scene,k,false)}
+}
+fn send_input(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,kind:u32,a:i32,b:i32,mods:u32=0) needs {ui.WindowHost} {
+    s.now_ms+=12
+    route(mut s,sh,mut scene,ui.engine.HostEvent {kind,mods,a,b,t_ns:std.perf.now_ns()})
+}
+fn type_in(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,text:str) needs {ui.WindowHost} {
+    for ch in text.chars() {send_input(mut s,sh,mut scene,ui.engine.EV_TEXT,0,ch.to_i32())}
+}
+fn press(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,key:i32,mods:u32=0) needs {ui.WindowHost} {
+    send_input(mut s,sh,mut scene,ui.engine.EV_KEY,key,0,mods)
+}
+fn click(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,x:i32,y:i32,mods:u32=0) needs {ui.WindowHost} {
+    send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,x*16,y*16,mods)
+    send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,x*16,y*16,mods)
+    send_input(mut s,sh,mut scene,ui.engine.EV_UP,x*16,y*16,mods)
+}
+test "desktop frame routes mouse presses, keyboard chords, text focus and fields" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixture")
+        assert s.tabs[0].panes[0].finish(1,sample(),false)
+        let sh=ui.Window.open(s.width,s.height,"Vena test",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        assert s.visible_rows()==32
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,1185*16,45*16)
+        assert s.hover_note=="Close preview     F3"
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,881*16,45*16)
+        assert s.hover_note=="Folder actions"
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,260*16,113*16)
+        assert s.hover_note==""
+        click(mut s,sh,mut scene,260,113)
+        assert s.active().name()=="readme.md"
+        send_input(mut s,sh,mut scene,ui.engine.EV_TEXT,0,117,ui.engine.MOD_REPEAT)
+        assert s.notice=="" && s.mode is .Browse
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,260,133,1)
+        assert s.active().marked.len()==2
+        click(mut s,sh,mut scene,260,113)
+        click(mut s,sh,mut scene,260,133,2)
+        assert s.active().marked.len()==2
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.active().marked.len()==0
+        type_in(mut s,sh,mut scene,"gg2j")
+        assert s.active().name()=="todo.md"
+        type_in(mut s,sh,mut scene,"2G")
+        assert s.active().name()=="readme.md"
+        type_in(mut s,sh,mut scene,"/")
+        assert s.mode is .Filter
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"to")
+        paint(mut s,mut sh,mut scene)
+        assert s.edit.value=="to"
+        assert s.active().filter=="to" && s.active().rows.len()==1
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.active().name()=="readme.md"
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F2)
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"notes")
+        assert s.edit.value=="notes.md"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert s.transfer.queued && s.transfer.pending.kind is .Rename
+        assert leaf(s.transfer.pending.dest)=="notes.md"
+        assert s.transfer.pending.paths[0]==join("fixture","readme.md")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.transfer.cancel
+        s.transfer=Transfers {}
+        press(mut s,sh,mut scene,112,1)
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"split")
+        assert s.mode is .Palette && s.edit.value=="split"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert s.split() && s.side()==1
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)
+        assert s.side()==0
+        press(mut s,sh,mut scene,116,1)
+        assert s.tabs.len()==2 && s.tab==1
+        press(mut s,sh,mut scene,119,1)
+        assert s.tabs.len()==1 && s.tab==0
+        press(mut s,sh,mut scene,108,1)
+        type_in(mut s,sh,mut scene,"quick")
+        assert s.edit.value=="quick"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,260,93)
+        click(mut s,sh,mut scene,260,93)
+        assert leaf(s.active().pending.to.path)=="alpha"
+    }
+}
+
+test "Windows shell integration attaches to a real native window and sends pointer events" {
+    if !std.os.windows() {return}
+    provide { Native,ui.WindowHost } {
+        let sh=ui.Window.open(1200.0,750.0,"Vena platform test",.Dark,.Standard {start_hidden:true})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,1200.0,750.0)
+        scene.prefer(.Instant)
+        let s=State {now_ms:1000}
+        s.visit("fixture")
+        assert s.tabs[0].panes[0].finish(1,sample(),false)
+        let host=sh.host_handle()
+        let attach=Native.attach(host)
+        defer Native.detach()
+        assert attach==0
+        prepare_dates(mut s)
+        let k=render_frame(mut s,mut sh,mut scene)
+        let _=sh.present(mut scene,k,false)
+        assert sh.post_event(202,0,260*16,113*16)
+        let events=std.buf.filled<ui.engine.HostEvent>(64,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
+        for i in 0..10u64 {
+            let n={
+                let into=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
+                sh.poll_window(20,mut into,mut scene,ui.OutlineText {})
+            }
+            for at in 0..n { route(mut s,sh,mut scene,events[at]) }
+            if s.mode is .Menu {break}
+        }
+        assert s.mode is .Menu && s.active().name()=="readme.md"
+        let next=render_frame(mut s,mut sh,mut scene)
+        let _=sh.present(mut scene,next,false)
+        // The fifth action for a file is Rename. Click the row through
+        // the scene hit map, including the dismissible overlay behind it.
+        click(mut s,sh,mut scene,317,225)
+        assert s.mode is .Rename && s.edit.value=="readme.md"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        assert s.mode is .Browse
+    }
+}
+test "folder menu, selection menu and clipboard path use the visible pane" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000,peek:false}
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        let sh=ui.Window.open(s.width,s.height,"Vena actions",.Light,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,1185,45)
+        assert s.mode is .Menu && s.transfer.background
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,1050,76)
+        assert s.mode is .NewDir && s.intent_dir=="fixture"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,260,113)
+        click(mut s,sh,mut scene,260,133,2)
+        press(mut s,sh,mut scene,99,3)
+        assert s.copy_text.contains(join("fixture","readme.md")) && s.copy_text.contains(join("fixture","todo.md"))
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_F10,2)
+        assert s.mode is .Menu && !s.transfer.background
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,795,340)
+        assert s.mode is .Browse && s.active().marked.len()==2
+    }
+}
+test "Back restores the cached view while a worker reply is withheld" {
+    if !std.os.windows() {return}
+    provide { Native,ui.WindowHost,std.sys.Host } {
+        let s=State {now_ms:1000,peek:false}
+        let sh=ui.Window.open(s.width,s.height,"Vena navigation",.Dark,.Standard {start_hidden:true})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        let q=Pipeline.new(false)
+        defer q.release()
+        defer q.close()
+        let folder=Listing {}
+        for i in 0..1000u64 {
+            let name="record-$i.md"
+            folder.files.push(Entry {name:name.clone(),key:name,bytes:i})
+        }
+        s.visit("cached")
+        assert accept(mut s,Reply {id:1,listing:move folder})
+        update_filter(mut s,"record")
+        move_cursor(mut s,760)
+        let top=s.active().top
+        s.tabs[0].panes[0].mark(759)
+        let stats=Timing {begin:std.perf.now_ns(),navigate:false}
+        paint(mut s,mut sh,mut scene)
+        assert readback(mut stats,sh)
+        for trial in 0..31u64 {
+            // Hold the submitted job here, just as a blocked file-system
+            // call would. This never contacts a network share.
+            s.visit("waiting-$trial")
+            submit(mut s,q.jobs,q.scans)
+            let id=s.active().pending.id
+            if q.jobs.try_recv() is .Ok(work) {assert work.id==id} else {assert false}
+            q.scans.left.store(id,.Release)
+            scene.invalidate()
+            paint(mut s,mut sh,mut scene)
+            assert s.active().leaving() && readback(mut stats,sh)
+            let start=std.perf.now_ns()
+            press(mut s,sh,mut scene,ui.engine.HOST_KEY_LEFT,4)
+            submit(mut s,q.jobs,q.scans)
+            paint(mut s,mut sh,mut scene)
+            assert readback(mut stats,sh)
+            let us=(std.perf.now_ns()-start)/1000
+            std.sys.Stdio.eprintln("pending_back_us=$us")
+            assert q.scans.left.load(.Acquire)==0 && !s.active().leaving()
+            assert !accept(mut s,Reply {id,listing:sample()})
+            assert s.active().path=="cached" && s.active().name()=="record-760.md"
+            assert s.active().top==top && s.active().filter=="record" && s.active().marked.len()==1
+        }
+    }
+}

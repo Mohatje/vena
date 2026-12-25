@@ -1,0 +1,42 @@
+namespace vena
+test "natural ordering and zeroes" {
+    assert natural("file2", "file10") is .Less
+    assert natural("002", "2") is .Greater
+    assert natural("3", "2222222222222222222222222") is .Less
+    assert natural("7a", "7a") is .Equal
+    assert lower("Résumé") == "résumé"
+    assert count_label(100009) == "100,009"
+    assert human_bytes(1536) == "1.5 KB"
+}
+test "paths stay anchored at roots" {
+    if std.os.windows() {
+        assert parent("C:\\foo") == "C:\\"
+        assert parent("C:\\") == "C:\\"
+        assert parent("\\\\srv\\store\\one") == "\\\\srv\\store"
+        assert parent("\\\\srv\\store") == "\\\\srv\\store"
+        assert !valid_name("Com1.txt") && !valid_name("file:secret")
+        assert !valid_name("trailing. ")
+    } else {
+        assert parent("/foo") == "/"
+        assert parent("/") == "/"
+    }
+    assert leaf(join("dir","entry")) == "entry"
+    assert valid_name("data #7.csv") && !valid_name("..") && !valid_name("bad/path")
+}
+
+
+test "file type ignores dots in parent directories and orders the suffix first" {
+    assert extension(join("v1.2","LICENSE"))==""
+    assert extension(join("v1.2",".env"))==""
+    assert extension("foo.TXT")=="txt"
+    let items:Vec<Entry>=[Entry {name:"aa.txt",key:"aa.txt"},Entry {name:"zz.jpg",key:"zz.jpg"},
+        Entry {name:"z",key:"z",flags:1},Entry {name:"aa.jpg",key:"aa.jpg"}]
+    arrange(mut items,Sort {by:.Kind})
+    assert items[0].name=="z" && items[1].name=="aa.jpg" && items[3].name=="aa.txt"
+    let home=join("Root","me")
+    let folder=join(join(home,"long directory name"),"src")
+    let path=join(folder,"main.blood")
+    let label=display_path(path,home,26)
+    assert label.starts_with("~") && label.ends_with(join("src","main.blood"))
+    assert !label.contains("long directory")
+}

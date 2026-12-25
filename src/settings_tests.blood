@@ -1,0 +1,33 @@
+namespace vena
+test "settings round-trip explicit preferences and pins with no navigation history" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let s=State {compact:false,hidden:true,bar:false,peek:false,width:1017.0,height:659.0,theme:"light"}
+        load_settings(mut s,dir)
+        assert s.settings_file!=""
+        let path=join(dir,"L’été & Work")
+        s.places.push(Place {name:"L’été & Work",path:path.clone(),pinned:true})
+        s.visit("not-an-actual-place")
+        schedule_save(mut s)
+        assert !persist(mut s,true)
+        let data=std.sys.Fs.read_text(s.settings_file)?
+        assert !data.contains("not-an-actual-place")
+        let next=State {}
+        load_settings(mut next,dir)
+        assert !next.bar && !next.peek && !next.compact && next.hidden
+        assert !next.dark && next.width==1017.0 && next.height==659.0
+        assert next.places.len()==1 && next.places[0].path==path
+        let _=text_key(mut next,'g')
+        let _=text_key(mut next,'1')
+        assert next.active().pending.to.path==path
+        std.sys.write_text(s.settings_file,"damaged")?
+        let bad=State {}
+        load_settings(mut bad,dir)
+        assert bad.settings_file=="" && bad.problem
+        schedule_save(mut bad)
+        assert !persist(mut bad,true)
+        assert std.sys.Fs.read_text(s.settings_file)?=="damaged"
+    }
+}

@@ -1,0 +1,206 @@
+namespace vena
+
+// Accept exactly one mutating batch at a time. Reads, previews and navigation
+// use separate workers. Selection and destination are frozen at command time.
+struct Transfers {
+    pending:Job = Job {}
+    queued:bool = false
+    active:bool = false
+    kind:Change = .Copy
+    total:u64 = 0
+    cancel:bool = false
+    closing:bool = false
+    label:str = ""
+    undo:Vec<Batch> = []
+    clipboard:Job = Job {}
+    share:bool = false
+    paste:str = ""
+    drop:bool = false
+    context:bool = false
+    drag:Vec<str> = []
+    background:bool = false
+}
+fn describe_change(kind:Change,ongoing:bool) -> str {
+    match kind {
+        .NewFile | .NewFolder => if ongoing {"Creating"}else{"Created"}
+        .Rename => if ongoing {"Renaming"}else{"Renamed"}
+        .Move => if ongoing {"Moving"}else{"Moved"}
+        .Copy => if ongoing {"Copying"}else{"Copied"}
+        .Trash => if ongoing {"Recycling"}else{"Moved to trash"}
+        .Undo => if ongoing {"Undoing"}else{"Undid"}
+    }
+}
+fn queue_job(mut s:State,move job:Job) {
+    if s.transfer.active {s.say("A file operation is running · Esc to cancel",true);return}
+    let total=if job.kind is .Undo {job.undo.items.len()}else{std.num.max(1u64,job.paths.len())}
+    s.transfer.kind=job.kind
+    s.transfer.total=total
+    s.transfer.label="${describe_change(job.kind,true)}…"
+    s.transfer.cancel=false
+    s.transfer.active=true
+    s.transfer.queued=true
+    s.transfer.pending=move job
+    s.notice=""
+}
+fn confirm_change(mut s:State,mode:Mode,value:str) {
+    if s.transfer.active {s.prompt_error="A file operation is running";return}
+    if s.intent_dir=="" {s.prompt_error="Choose a destination first";return}
+    if !(mode is .Trash) && !valid_name(value) {s.prompt_error="Enter a valid single file or folder name";return}
+    let job=std.mem.replace(mut s.intent,Job {})
+    if mode is .Trash | .Rename {
+        if job.paths.is_empty() {set_mode(mut s,.Browse);return}
+        if mode is .Rename {
+            job.dest=join(parent(job.paths[0]),value)
+            if job.dest==job.paths[0] {set_mode(mut s,.Browse);return}
+        }
+    } else {
+        job.kind=if mode is .NewDir {.NewFolder}else{.NewFile}
+        job.dest=join(s.intent_dir,value)
+    }
+    set_mode(mut s,.Browse)
+    queue_job(mut s,move job)
+}
+fn file_action(mut s:State,a:Action) {
+    if a is .Copy | .Cut {
+        let selection=s.active().file_job(if a is .Cut {.Move}else{.Copy})
+        if selection.paths.is_empty() {s.say("Select at least one item");return}
+        s.transfer.clipboard=move selection
+        s.transfer.share=true
+    } else if a is .Paste {
+        if s.active().path=="" {return}
+        s.transfer.paste=s.active().path.clone()
+        s.transfer.drop=false
+    } else if a is .Undo {
+        if s.transfer.active {s.say("Wait for the operation to finish");return}
+        if s.transfer.undo.is_empty() {s.say("Nothing to undo in this session");return}
+        let batch=s.transfer.undo.pop() ?? Batch {}
+        queue_job(mut s,Job {kind:.Undo,undo:batch})
+    } else if a is .Shell {
+        s.transfer.context=true
+    }
+}
+fn reload_visible(mut s:State,focus:str="") {
+    for t in 0..s.tabs.len() {
+        for side in 0..2u64 {
+            let p=s.tabs[t].panes[side]
+            if p.path=="" {continue}
+            if t!=s.tab || p.pending.id!=0 {
+                s.tabs[t].panes[side].refresh=true
+                continue
+            }
+            let spot=p.spot()
+            if focus!="" && p.path==parent(focus) && p.search=="" && s.tab==t && s.side()==side {
+                spot.focus=leaf(focus)
+                spot.revealed=spot.focus.clone()
+                if !lower(spot.focus).contains(lower(spot.filter)) {spot.filter=""}
+            }
+            let id=s.next_id()
+            s.tabs[t].panes[side].begin(id,move spot,.Reload)
+        }
+    }
+}
+fn outcome_message(result:Outcome) -> str {
+    let count=count_label(result.completed)
+    let label=describe_change(result.kind,false)
+    let done=if result.completed==1 && result.file!="" { "$label ${leaf(result.file)}" }
+        else { "$label $count ${if result.completed==1 {"item"}else{"items"}}" }
+    if result.cancelled {return "Cancelled · $count completed · any partial copies were kept"}
+    if result.issue!="" {return "${result.skipped} skipped · ${result.issue} · $count completed"}
+    if result.kept>0 {return "$done · kept both names for ${result.kept}"}
+    if result.kind is .Trash && result.undo.items.is_empty() {return "$done · restore from system trash"}
+    if !result.undo.items.is_empty() && !(result.kind is .Undo) {return "$done    ·    Ctrl Z to undo"}
+    done
+}
+fn finish_job(mut s:State,move result:Outcome) needs {Native} {
+    s.transfer.active=false
+    s.transfer.cancel=false
+    if result.sequence!=0 && !result.cancelled && result.skipped==0 && result.completed>0 {
+        Native.clip_finish(result.sequence)
+        if result.sequence==s.transfer.clipboard.sequence {s.transfer.clipboard=Job {}}
+    }
+    s.say(outcome_message(result),result.skipped!=0||result.cancelled)
+    if !result.undo.items.is_empty() {
+        s.transfer.undo.push(move result.undo)
+        let weight=0u64
+        for batch in s.transfer.undo {weight+=batch.weight}
+        if s.transfer.undo.len()>24 || weight>175000 {
+            let batches=std.mem.replace(mut s.transfer.undo,[])
+            let left=batches.len()
+            for batch in move batches {
+                if left>1 && (left>24 || weight>175000) {weight-=batch.weight}
+                else {s.transfer.undo.push(move batch)}
+                left-=1
+            }
+        }
+    }
+    reload_visible(mut s,result.file)
+    if s.transfer.closing && !s.problem {s.quitting=true}
+    s.transfer.closing=false
+}
+fn paste_payload(mut s:State,move destination:str,drop:bool) needs {Native} {
+    if s.transfer.active {s.say("A file operation is running · Esc to cancel",true);return}
+    let source=if drop {1u32}else{0u32}
+    let m=Meta {}
+    let cap=Native.payload(source,mut m)
+    if m.error!=0 {s.say(os_error(m.error),true);return}
+    if cap==0 || cap>67108864 {s.say("No local files available to paste",true);return}
+    let b=std.buf.filled<u8>(cap,0)
+    let n=Native.take(source,mut std.buf.slice_u8_mut(mut b,0,cap))
+    let text=std.text.from_utf8_slice(std.buf.slice_u8(b,0,n)) ?? ""
+    if text=="" {s.say("Could not read the file list",true);return}
+    let paths=std.text.split(text,"\0")
+    for path in paths {
+        if root_len(path)==0 || path.len()<=root_len(path) {s.say("Choose files or folders with absolute paths",true);return}
+    }
+    if drop {
+        let moved_to_self=for path in paths {if parent(path)!=destination {break false}} else {true}
+        if moved_to_self {s.say("Already in this folder");return}
+    }
+    let cut=(m.flags&1)!=0
+    let job=Job {kind:if cut {.Move}else{.Copy},dest:destination,paths,sequence:if cut {m.stamp}else{0u64}}
+    if !drop && m.stamp!=0 && (m.stamp==s.transfer.clipboard.sequence || s.transfer.clipboard.sequence==18446744073709551615u64) {
+        job.listed=s.transfer.clipboard.listed.clone()
+    }
+    queue_job(mut s,move job)
+}
+fn transfers(mut s:State,send:std.sync.Channel<Job>,results:std.sync.Channel<Outcome>) -> bool needs {Native} {
+    let changed=false
+    if s.transfer.share {
+        s.transfer.share=false
+        let count=s.transfer.clipboard.paths.len()
+        let packed=std.text.join(s.transfer.clipboard.paths,"\0")
+        let cut=s.transfer.clipboard.kind is .Move
+        let seq=Native.clip_set(packed,if cut {1u32}else{0u32})
+        s.transfer.clipboard.sequence=seq
+        s.transfer.clipboard.paths.clear()
+        if seq==0 {s.say("Could not write files to the clipboard",true)}
+        else if seq==18446744073709551615u64 {s.say("Copied $count in Vena · system clipboard unavailable")}
+        else {s.say(if cut {"Cut $count · paste to move"}else{"Copied $count to clipboard"})}
+        changed=true
+    }
+    if s.transfer.paste!="" {
+        let path=std.mem.replace(mut s.transfer.paste,"")
+        let drop=s.transfer.drop
+        paste_payload(mut s,move path,drop)
+        changed=true
+    }
+    if s.transfer.queued {
+        Native.start()
+        let job=std.mem.replace(mut s.transfer.pending,Job {})
+        if send.send(move job) is .Err(_) {s.transfer.active=false;s.say("File worker unavailable",true)}
+        s.transfer.queued=false
+        changed=true
+    }
+    if s.transfer.active {
+        if s.transfer.cancel {Native.cancel()}
+        let count=Native.progress(0)
+        let bytes=Native.progress(1)
+        let full=Native.progress(2)
+        let label="${describe_change(s.transfer.kind,true)}  ${count_label(count)} / ${count_label(s.transfer.total)}"
+        if full>0 {label.push("    ${human_bytes(bytes)} / ${human_bytes(full)}")}
+        if s.transfer.cancel {label="Cancelling…"} else if s.transfer.closing {label.push("    ·    closing when complete")}
+        if label!=s.transfer.label {s.transfer.label=move label;changed=true}
+        if results.try_recv() is .Ok(done) {finish_job(mut s,move done);changed=true}
+    }
+    changed
+}

@@ -1,0 +1,30 @@
+namespace vena
+
+// Standalone benchmark in a disposable copy of the project. This replaces
+// only its entry point. Production read_preview and file I/O remain intact.
+fn probe_previews() -> u8 needs {Native, std.sys.Stdio, std.sys.Env} {
+    let args=std.os.args()
+    if args.len()!=3 {return 1}
+    let path=args[0].clone()
+    let count=std.num.parse_u64(args[1]) ?? 0
+    let passes=std.num.parse_u64(args[2]) ?? 0
+    let list=read_folder(path,Sort {})
+    if list.error!="" || count>list.files.len() || passes==0 {return 2}
+    std.sys.Stdio.eprintln("pass,index,extension,bytes,us,preview_w,preview_h")
+    for round in 0..passes {
+        for i in 0..count {
+            let item=list.files[i]
+            let job=Look {id:i+1,path:join(path,item.name),file:item.clone(),hidden:false}
+            let start=std.perf.now_ns()
+            let reply=read_preview(job)
+            let elapsed=(std.perf.now_ns()-start)/1000
+            let body=reply.body
+            std.sys.Stdio.eprintln("$round,$i,${extension(item.name)},${item.bytes},$elapsed,${body.width},${body.height}")
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Native,std.sys.Host } { probe_previews() }
+}

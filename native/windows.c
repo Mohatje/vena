@@ -1,0 +1,208 @@
+#include "win.h"
+
+wchar_t *wide(const uint8_t *s, size_t n) {
+    if (!n || n > 131068 || memchr(s, 0, n)) return NULL;
+    int m = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)s, (int)n, NULL, 0);
+    if (!m || m >= 32767) return NULL;
+    wchar_t *w = calloc((size_t)m + 1, sizeof(*w));
+    if (w && !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)s, (int)n, w, m)) {
+        free(w); return NULL;
+    }
+    return w;
+}
+size_t utf8(const wchar_t *w, uint8_t *dst, size_t cap) {
+    if (!w || !cap || cap > INT_MAX) return 0;
+    int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, -1, (LPSTR)dst, (int)cap, NULL, NULL);
+    return n > 0 ? (size_t)n - 1 : 0;
+}
+wchar_t *absolute_path(const uint8_t *s, size_t n) {
+    wchar_t *w = wide(s, n);
+    if (!w) return NULL;
+    for (wchar_t *p=w; *p; ++p) if (*p==L'/') *p=L'\\';
+    if (!wcsncmp(w, L"\\\\.\\", 4) || !wcsncmp(w, L"\\\\?\\", 4)) { free(w); return NULL; }
+    DWORD need = GetFullPathNameW(w, 0, NULL, NULL);
+    wchar_t *res = need && need < 32768 ? calloc(need, sizeof(wchar_t)) : NULL;
+    if (res) {
+        DWORD used=GetFullPathNameW(w, need, res, NULL);
+        if (!used || used>=need) { free(res); res=NULL; }
+        else while (used>3 && res[used-1]==L'\\') res[--used]=0;
+    }
+    free(w);
+    return res;
+}
+// Only use the extended prefix on fully resolved, absolute drive or UNC paths.
+wchar_t *extended(const uint8_t *s, size_t n, size_t spare) {
+    wchar_t *p = absolute_path(s,n);
+    if (!p) return NULL;
+    int unc = !wcsncmp(p,L"\\\\",2);
+    size_t size = wcslen(p)+spare+10;
+    wchar_t *result = calloc(size,sizeof(*result));
+    if (result) {
+        wcscpy_s(result,size,unc? L"\\\\?\\UNC\\" : L"\\\\?\\");
+        wcscat_s(result,size,p+(unc?2:0));
+    }
+    free(p);
+    return result;
+}
+DWORD win_hresult(HRESULT hr) {
+    return SUCCEEDED(hr) ? ERROR_SUCCESS : HRESULT_FACILITY(hr)==FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr;
+}
+uint64_t vena_path(uint32_t what, const uint8_t *src, size_t n, uint8_t *out, size_t cap) {
+    if (what<=VP_CONFIG) {
+        static const KNOWNFOLDERID *ids[]={&FOLDERID_Profile,&FOLDERID_Desktop,&FOLDERID_Downloads,
+            &FOLDERID_Documents,&FOLDERID_Pictures,&FOLDERID_Music,&FOLDERID_Videos,&FOLDERID_LocalAppData};
+        PWSTR path = NULL;
+        if (FAILED(SHGetKnownFolderPath(ids[what], KF_FLAG_DONT_VERIFY, NULL, &path))) return 0;
+        size_t used=utf8(path,out,cap); CoTaskMemFree(path); return used;
+    }
+    if (what==VP_CWD) { src=(const uint8_t *)"."; n=1; }
+    wchar_t *w=absolute_path(src,n);
+    size_t result=utf8(w,out,cap);
+    free(w);
+    return result;
+}
+uint64_t vena_error(uint32_t code, uint8_t *out, size_t cap) {
+    wchar_t text[1024]={0};
+    FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+        code, 0, text, 1024, NULL);
+    return utf8(text,out,cap);
+}
+uint32_t vena_drives(void) { return GetLogicalDrives(); }
+uint32_t vena_dark(void) {
+    DWORD light=0, size=sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    return !light;
+}
+uint64_t vena_local(uint64_t stamp) {
+    ULARGE_INTEGER t={.QuadPart=stamp};
+    FILETIME ft={t.LowPart,t.HighPart};
+    SYSTEMTIME utc, local;
+    if (!FileTimeToSystemTime(&ft,&utc) || !SystemTimeToTzSpecificLocalTime(NULL,&utc,&local)) return 0;
+    return ((((uint64_t)local.wYear*100+local.wMonth)*100+local.wDay)*100+local.wHour)*100+local.wMinute;
+}
+typedef struct { HANDLE h; WIN32_FIND_DATAW data; int first; } DirCursor;
+uint64_t vena_dir_open(const uint8_t *s, size_t n, FileInfo *meta) {
+    wchar_t *w=extended(s,n,3);
+    if (!w) { meta->error=ERROR_INVALID_NAME;return 0; }
+    // Wildcards and device paths must not be interpreted as directory names.
+    if (wcspbrk(w+4,L"*?")) { free(w);meta->error=ERROR_INVALID_NAME;return 0; }
+    size_t avail=wcslen(w)+3;
+    if (w[wcslen(w)-1]!=L'\\') wcscat_s(w,avail,L"\\");
+    wcscat_s(w,avail,L"*");
+    DirCursor *it=calloc(1,sizeof(*it));
+    if (!it) { free(w);meta->error=ERROR_OUTOFMEMORY;return 0; }
+    it->h=FindFirstFileExW(w,FindExInfoBasic,&it->data,FindExSearchNameMatch,NULL,FIND_FIRST_EX_LARGE_FETCH);
+    DWORD code=GetLastError();
+    free(w);
+    if (it->h==INVALID_HANDLE_VALUE) {
+        free(it);
+        meta->error=code==ERROR_FILE_NOT_FOUND ? 0 : code;
+        return 0;
+    }
+    it->first=1;
+    return (uintptr_t)it;
+}
+uint64_t vena_dir_next(uint64_t ref, FileInfo *meta, uint8_t *out, size_t cap) {
+    DirCursor *it=(DirCursor *)(uintptr_t)ref;
+    if (!it) return 0;
+    for (;;) {
+        if (!it->first && !FindNextFileW(it->h,&it->data)) {
+            DWORD err=GetLastError();
+            meta->error=err==ERROR_NO_MORE_FILES?0:err; return 0;
+        }
+        it->first=0;
+        const WIN32_FIND_DATAW *d=&it->data;
+        if (!wcscmp(d->cFileName,L".") || !wcscmp(d->cFileName,L"..")) continue;
+        size_t used=utf8(d->cFileName,out,cap);
+        if (!used) { meta->error=ERROR_NO_UNICODE_TRANSLATION; return 0; }
+        DWORD a=d->dwFileAttributes;
+        meta->flags=((a&FILE_ATTRIBUTE_DIRECTORY)?VF_DIR:0)
+            |((a&(FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM))||d->cFileName[0]==L'.'?VF_HIDDEN:0)
+            |((a&FILE_ATTRIBUTE_REPARSE_POINT)?VF_LINK:0)
+            |((a&(FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|FILE_ATTRIBUTE_RECALL_ON_OPEN))?VF_OFFLINE:0);
+        meta->bytes=((uint64_t)d->nFileSizeHigh<<32)|d->nFileSizeLow;
+        meta->stamp=((uint64_t)d->ftLastWriteTime.dwHighDateTime<<32)|d->ftLastWriteTime.dwLowDateTime;
+        return used;
+    }
+}
+void vena_dir_close(uint64_t ref) {
+    DirCursor *it=(DirCursor *)(uintptr_t)ref;
+    if (it) { FindClose(it->h); free(it); }
+}
+
+uint32_t vena_is_file(const uint8_t *s, size_t n) {
+    wchar_t *w=extended(s,n,0);
+    if (!w) return 0;
+    DWORD a=GetFileAttributesW(w); free(w);
+    return a!=INVALID_FILE_ATTRIBUTES && !(a&FILE_ATTRIBUTE_DIRECTORY);
+}
+uint32_t vena_launch(const uint8_t *s, size_t n) {
+    wchar_t *w = absolute_path(s,n);
+    if (!w) return ERROR_INVALID_NAME;
+    SHELLEXECUTEINFOW info={0};
+    info.cbSize=sizeof(info);
+    info.fMask=SEE_MASK_ASYNCOK|SEE_MASK_FLAG_NO_UI;
+    info.hwnd=GetActiveWindow();
+    info.lpFile=w;
+    info.nShow=SW_SHOWNORMAL;
+    DWORD code=ShellExecuteExW(&info)?0:GetLastError();
+    free(w);
+    return code;
+}
+
+uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, FileInfo *meta) {
+    wchar_t *path=extended(s,n,0);
+    if (!path || cap>MAXDWORD) { free(path);meta->error=ERROR_INVALID_NAME;return 0; }
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,
+        OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_SEQUENTIAL_SCAN|FILE_FLAG_OPEN_NO_RECALL,NULL);
+    DWORD code=GetLastError();
+    free(path);
+    if (file==INVALID_HANDLE_VALUE) { meta->error=code;return 0; }
+    BY_HANDLE_FILE_INFORMATION info;
+    DWORD got=0;
+    if (GetFileType(file)!=FILE_TYPE_DISK || !GetFileInformationByHandle(file,&info)
+        || info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_OFFLINE|
+                                    FILE_ATTRIBUTE_RECALL_ON_OPEN|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+        meta->error=ERROR_NOT_SUPPORTED;
+    else {
+        meta->bytes=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
+        meta->stamp=((uint64_t)info.ftLastWriteTime.dwHighDateTime<<32)|info.ftLastWriteTime.dwLowDateTime;
+        if (!ReadFile(file,out,(DWORD)cap,&got,NULL)) meta->error=GetLastError();
+    }
+    CloseHandle(file);
+    return got;
+}
+
+// Keep at most one non-recursive change notification per visible pane.
+// Network shares are explicitly refreshed on focus, never watched on the UI thread.
+uint64_t vena_watch(const uint8_t *s,size_t n) {
+    if (n<3 || s[1]!=':') return 0;
+    wchar_t root[]={s[0],L':',L'\\',0};
+    if (GetDriveTypeW(root)!=DRIVE_FIXED) return 0;
+    wchar_t *path=extended(s,n,0);
+    if (!path) return 0;
+    HANDLE h=FindFirstChangeNotificationW(path,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME|
+        FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_ATTRIBUTES);
+    free(path);
+    return h!=INVALID_HANDLE_VALUE ? (uintptr_t)h : 0;
+}
+uint32_t vena_changed(uint64_t ref) {
+    HANDLE h=(HANDLE)(uintptr_t)ref;
+    DWORD status=WaitForSingleObject(h,0);
+    if (status==WAIT_TIMEOUT) return 0;
+    if (status!=WAIT_OBJECT_0 || !FindNextChangeNotification(h)) return 2;
+    return 1;
+}
+void vena_unwatch(uint64_t ref) { if (ref) FindCloseChangeNotification((HANDLE)(uintptr_t)ref); }
+
+// Honor the user's renderer environment. The override only spans window creation.
+void vena_software(uint32_t enable) {
+    static BOOL overridden=FALSE;
+    if (enable && !GetEnvironmentVariableW(L"BLOOD_UI_PREFER_WARP",NULL,0)) {
+        overridden=SetEnvironmentVariableW(L"BLOOD_UI_PREFER_WARP",L"1");
+    } else if (!enable && overridden) {
+        SetEnvironmentVariableW(L"BLOOD_UI_PREFER_WARP",NULL);
+        overridden=FALSE;
+    }
+}

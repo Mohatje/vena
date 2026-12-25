@@ -1,0 +1,108 @@
+namespace vena
+
+const TOP: f32 = 30.0
+const BOTTOM: f32 = 22.0
+const PATH_H: f32 = 30.0
+const LABEL_H: f32 = 23.0
+const EDGE: f32 = 1.0
+const SIDE_W: f32 = 156.0
+const TILE_H: f32 = 80.0
+
+@derive(Copy)
+struct Layout {
+    side: f32
+    peek: f32
+    pane: f32
+    row: f32
+    content: f32
+    body: f32
+    start: f32
+    listing: f32
+    cols: u64
+    lines: u64
+    time: bool
+    sizes: bool
+}
+
+fn layout(s: State, grid: bool) -> Layout {
+    let split = s.split()
+    let side = if s.bar && s.width >= (if split { 920.0 } else { 718.0 }) { SIDE_W } else { 0.0 }
+    let peek = if s.peek && !split && s.width - side >= 762.0 { std.num.clamp(s.width * 0.25,242.0f32,420.0f32) } else { 0.0 }
+    let content = s.width - side - 2.0 * EDGE
+    let pane = if split { (content - EDGE) / 2.0 } else if peek > 0.0 { content - peek - EDGE } else { content }
+    let row = if grid { TILE_H } else if s.compact { 20.0 } else { 25.0 }
+    let body = s.height - TOP - BOTTOM
+    let listing = std.num.max(1.0f32,body - PATH_H - LABEL_H - 2.0)
+    let cols = if grid { std.num.max(1u64,((pane - 14.0)/120.0).to_u64()) } else { 1u64 }
+    let lines = std.num.max(1u64,(listing / row).to_u64())
+    Layout { side,peek,pane,row,content,body,start:EDGE+side,listing,cols,lines,time:pane>=480.0,sizes:pane>=324.0 }
+}
+fn reveal(mut s: State,t: u64,i: u64) {
+    let m = layout(s,s.tabs[t].panes[i].grid)
+    s.tabs[t].panes[i].reveal(m.lines,m.cols)
+}
+
+fn pad2(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+fn format_date(n: u64) -> str {
+    if n < 1000000000 { return "—" }
+    let mon = n / 1000000 % 100
+    if mon == 0 || mon > 12 { return "—" }
+    "${n/100000000}-${pad2(mon)}-${pad2(n/10000%100)}  ${pad2(n/100%100)}:${pad2(n%100)}"
+}
+
+fn prepare_dates(mut s: State) needs { Native } {
+    if s.dates.len()>8192 { s.dates.clear() }
+    let t = s.tab
+    for side in 0..(if s.split() {2u64} else {1u64}) {
+        let p = s.tabs[t].panes[side]
+        let m = layout(s,p.grid)
+        let end = std.num.min(p.rows.len(),p.top + m.lines*m.cols)
+        for i in p.top..end {
+            let at = p.row(i).stamp
+            if !s.dates.contains(at) { let _ = s.dates.insert(at,format_date(Native.local(at))) }
+        }
+        if p.cursor < p.rows.len() {
+            let at = p.row(p.cursor).stamp
+            if !s.dates.contains(at) { let _ = s.dates.insert(at,format_date(Native.local(at))) }
+        }
+    }
+}
+
+fn State.visible_rows(s: State) -> u64 {
+    let m = layout(s,s.active().grid)
+    m.lines*m.cols
+}
+
+fn scroll_pane(mut s: State, side: u64, steps: i64) {
+    let t = s.tab
+    let p = s.tabs[t].panes[side]
+    let m = layout(s,p.grid)
+    let count = (p.rows.len()+m.cols-1)/m.cols
+    let last = if count > m.lines { count - m.lines } else { 0u64 }
+    let line = std.num.clamp((p.top/m.cols).to_i64() + steps,0i64,last.to_i64())
+    s.tabs[t].panes[side].top = line.to_u64()*m.cols
+}
+fn move_cursor(mut s: State, steps: i64, selection: Selection = .Replace) {
+    let t = s.tab
+    let side = s.side()
+    let at = std.num.max(0i64,s.active().cursor.to_i64()+steps).to_u64()
+    s.tabs[t].panes[side].point(at,selection)
+    reveal(mut s,t,side)
+    s.last_click = 0
+}
+
+fn pane_side(s: State,x: f32) -> u64 {
+    let m = layout(s,false)
+    if s.split() && x >= m.start + m.pane + EDGE/2.0 { 1 } else { 0 }
+}
+
+fn row_at(s: State,side:u64,x:f32,y:f32) -> Option<u64> {
+    let p = s.tabs[s.tab].panes[side]
+    let m = layout(s,p.grid)
+    let inside = x - m.start - side.to_f32() * (m.pane + EDGE) - 7.0
+    let down = y - TOP - PATH_H - LABEL_H - 1.0
+    if inside < 0.0 || inside >= m.pane - 14.0 || down < 0.0 || down >= m.row*m.lines.to_f32() { return .None }
+    let col = (inside * m.cols.to_f32() / (m.pane-14.0)).to_u64()
+    let i = p.top + (down/m.row).to_u64()*m.cols + col
+    if i < p.rows.len() { .Some(i) } else { .None }
+}

@@ -1,0 +1,126 @@
+namespace vena
+
+// Both workload modes use the ordinary event loop, queue, cache and renderer.
+// Read pixels after each timed frame so measuring submission alone cannot win.
+struct MediaSample {
+    first:u64 = 0
+    ready:u64 = 0
+    cached:u64 = 0
+    count:u64 = 0
+    batches:u64 = 0
+    failures:u64 = 0
+    previous:u64 = 0
+    covered:u64 = 0
+    total_cells:u64 = 0
+    decoded:u64 = 0
+    uploads:u64 = 0
+    phase:u64 = 0
+    frames:Vec<u64> = []
+}
+fn report_media(s:State,elapsed:u64) needs {std.sys.Stdio} {
+    let g=s.gallery
+    std.sys.Stdio.eprintln("elapsed_us=$elapsed decoded=${g.decoded} fallback=${g.misses} discarded=${g.dropped} evicted=${g.evicted} cached_bytes=${g.memory} slots=${g.slots.len()} uploads=${g.uploads} videos=${g.videos} work_us=${g.decode_us} video_us=${g.video_us}")
+}
+fn sample_media(mut t:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -> u8
+        needs {ui.WindowHost,std.sys.Stdio} {
+    let g=s.gallery
+    let phase=t.media.phase
+    if phase==0 {
+        let p=s.active()
+        if t.first_us==0 || (t.media.first==0 && g.drawn>0) {
+            if !readback(mut t,sh) {return 3}
+            let elapsed=(std.perf.now_ns()-t.begin)/1000
+            if t.first_us==0 {t.first_us=elapsed}
+            if g.drawn>0 {t.media.first=elapsed}
+        }
+        if p.pending.id!=0 {return 0}
+        if t.full_us==0 {
+            if !readback(mut t,sh) {return 3}
+            t.full_us=(std.perf.now_ns()-t.begin)/1000
+        }
+        if !g.ready() {return 0}
+        if !readback(mut t,sh) {return 3}
+        let elapsed=(std.perf.now_ns()-t.begin)/1000
+        t.media.batches+=1
+        t.media.failures+=g.failed
+        if t.media.ready==0 {
+            t.media.ready=elapsed
+            t.media.count=g.drawn
+            std.sys.Stdio.eprintln("entries=${p.rows.len()} first_rows_us=${t.first_us} sorted_us=${t.full_us} first_picture_us=${t.media.first} viewport_us=$elapsed visible=${g.visible} shown=${g.drawn} failed=${g.failed} first_decodes=${g.decoded}")
+        }
+        if t.walk {
+            let m=layout(s,true)
+            if p.top>t.media.covered {return 3}
+            t.media.covered=std.num.min(p.rows.len(),p.top+s.visible_rows())
+            t.media.total_cells+=g.drawn
+            if t.media.batches%50==0 {
+                std.sys.Stdio.eprintln("batch=${t.media.batches} top=${p.top} rendered=${g.drawn} time_us=$elapsed memory=${g.memory}")
+            }
+            if p.top+s.visible_rows()>=p.rows.len() {
+                std.sys.Stdio.eprintln("pages=${t.media.batches} last=${p.rows.len()} covered=${t.media.covered} shown_cells=${t.media.total_cells} missing_cells=${t.media.failures}")
+                report_media(s,elapsed)
+                return 2
+            }
+            if p.top<t.media.previous || (t.media.batches>1 && p.top==t.media.previous) {return 3}
+            t.media.previous=p.top
+            scroll_pane(mut s,s.side(),m.lines.to_i64())
+            scene.invalidate()
+            return 1
+        }
+        t.media.phase=1
+    }
+    if t.media.phase==1 {
+        if g.busy() {return 0}
+        t.media.decoded=g.decoded
+        t.media.uploads=g.uploads
+        act(mut s,.Grid)
+        t.media.phase=2
+        scene.invalidate()
+        return 1
+    }
+    if phase==2 {
+        if !readback(mut t,sh) {return 3}
+        t.steady=std.perf.now_ns()
+        act(mut s,.Grid)
+        t.media.phase=3
+        scene.invalidate()
+        return 1
+    }
+    if phase==3 {
+        if !g.ready() {return 0}
+        if !readback(mut t,sh) {return 3}
+        t.media.cached=(std.perf.now_ns()-t.steady)/1000
+        if g.drawn!=t.media.count || g.decoded!=t.media.decoded {return 3}
+        std.sys.Stdio.eprintln("cached_us=${t.media.cached} reused=${g.hits} extra_decodes=${g.decoded-t.media.decoded} extra_uploads=${g.uploads-t.media.uploads}")
+        s.pointer_x=300.0
+        s.pointer_y=182.0
+        t.media.phase=4
+    }
+    if phase==4 {
+        if !readback(mut t,sh) {return 3}
+        let us=(std.perf.now_ns()-t.key_begin)/1000
+        t.media.frames.push(us)
+        if us>16667 {t.over_budget+=1}
+        t.worst_us=std.num.max(t.worst_us,us)
+    }
+    if t.media.phase==4 && t.media.frames.len()<120 {
+        t.key_begin=std.perf.now_ns()
+        route(mut s,sh,mut scene,ui.engine.HostEvent {kind:ui.engine.EV_SCROLL,mods:0,a:0,b:-120,t_ns:t.key_begin})
+        return 1
+    }
+    let g=s.gallery
+    let p=s.active()
+    t.media.phase=5
+    if !g.ready() {return 0}
+    if !readback(mut t,sh) {return 3}
+    let settled=(std.perf.now_ns()-t.key_begin)/1000
+    let duration=(std.perf.now_ns()-t.begin)/1000
+    let readings=""
+    for us in t.media.frames {readings.push(" $us")}
+    std.sys.Stdio.eprintln("scroll_samples_us$readings")
+    t.media.frames.sort()
+    let p95=t.media.frames[113]
+    std.sys.Stdio.eprintln("frames=${t.media.frames.len()} scroll_p95_us=$p95 over_16ms=${t.over_budget} worst_us=${t.worst_us} settle_us=$settled top=${p.top} end_shown=${g.drawn} end_failed=${g.failed}")
+    report_media(s,duration)
+    2
+}

@@ -1,0 +1,309 @@
+namespace vena
+
+test "image limits, extreme aspect ratios and malformed orientation segments are bounded" {
+    let (a,b)=fit(32768,1,192,112)
+    assert a==192 && b==1
+    let (c,d)=fit(1,32768,192,112)
+    assert c==1 && d==112
+    let (e,f)=fit(17,9,192,112)
+    assert e==17 && f==9
+    let (g,h)=fit(4032,3024,192,112)
+    assert g==149 && h==112
+    assert media_type("A.JpEG") is .Picture && media_type("clip.MOV") is .Video
+    assert media_type("clip.mp4.lnk") is .Other
+    let little:Vec<u8>=[73,73,42,0,8,0,0,0,1,0,18,1,3,0,1,0,0,0,6,0,0,0]
+    assert tiff_orientation(little.view_of())==6
+    let big:Vec<u8>=[255,216,255,225,0,30,69,120,105,102,0,0,
+        77,77,0,42,0,0,0,8,0,1,1,18,0,3,0,0,0,1,0,8,0,0]
+    assert orientation(big.view_of())==8
+    for i in 0..big.len() {assert orientation(big.view_of()[0..i])==1}
+    big[29]=0
+    assert orientation(big.view_of())==1
+    little[7]=255
+    assert tiff_orientation(little.view_of())==1
+}
+
+test "all eight EXIF orientations preserve RGBA, including mirrored portraits" {
+    // Source is two rows of three pixels. Keep channels distinguishable.
+    let order=["123456","321654","654321","456123","142536","415263","635241","362514"]
+    for i in 0..8u64 {
+        let r=Raster {w:3,h:2}
+        for j in 1..7u64 {
+            r.pixels.push(j.to_u8())
+            r.pixels.push(91)
+            r.pixels.push(15)
+            r.pixels.push(211)
+        }
+        orient_small(mut r,i+1)
+        if i>=4 {assert r.w==2 && r.h==3} else {assert r.w==3 && r.h==2}
+        for j in 0..6u64 {
+            assert r.pixels[j*4]==order[i].byte(j)-'0'
+            assert r.pixels[j*4+1]==91 && r.pixels[j*4+2]==15 && r.pixels[j*4+3]==211
+        }
+    }
+}
+
+fn mock_pictures(count:u64) -> Listing {
+    let folder=Listing {}
+    for i in 0..count {
+        let n="photo-$i.jpg"
+        folder.files.push(Entry {name:n.clone(),key:move n,bytes:1024,stamp:i+1})
+    }
+    folder
+}
+fn green_picture() -> Raster {
+    let r=Raster {w:32,h:32,pixels:Vec.filled<u8>(4096,0)}
+    for j in 0..1024u64 {
+        r.pixels[j*4+1]=255
+        r.pixels[j*4+3]=255
+    }
+    r
+}
+
+test "a large folder plans one screen plus margins, and ignores old versions and links" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(50000),false)
+    act(mut s,.Grid)
+    let g=Gallery {}
+    g.prepare(s,grid_signature(s))
+    assert g.visible==48 && g.foreground==48 && g.order.len()==54
+    assert g.order[0].stamp==1 && g.order[53].stamp==54
+    let old=g.order[0].clone()
+    let fresh=g.order[1].key.clone()
+    let _=g.inflight.insert(old.key.clone())
+    s.tabs[0].panes[0].files[0].stamp+=1
+    s.tabs[0].panes[0].files[2].flags=4
+    s.tabs[0].panes[0].files[3].flags=8
+    s.tabs[0].panes[0].files[4].bytes=IMAGE_BYTES+1
+    s.tabs[0].panes[0].files[5].bytes=0
+    s.tabs[0].panes[0].files[6].flags=1
+    s.tabs[0].panes[0].rescan(false)
+    assert g.signature!=grid_signature(s)
+    g.prepare(s,grid_signature(s))
+    assert g.visible==43 && g.order.len()==49 && g.order[0].key!=old.key
+    g.receive(Produced {key:move old.key,frame:green_picture()})
+    assert g.inflight.is_empty() && g.cache.is_empty() && g.dropped==1
+    g.next=g.order.len()
+    g.receive(Produced {key:fresh.clone(),skipped:true})
+    assert g.next==0
+    g.receive(Produced {key:move fresh,frame:green_picture()})
+    assert g.memory==4096 && g.slots.len()==1
+    scroll_pane(mut s,0,2000)
+    g.prepare(s,grid_signature(s))
+    assert g.order.len()==60 && g.foreground==48
+    assert g.order[0].stamp==12001
+}
+
+test "the cache evicts old screens while retaining the visible rows across two panes" {
+    let folders=mock_pictures(1800)
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,folders.clone(),false)
+    act(mut s,.Grid)
+    let g=Gallery {}
+    for page in 0..28u64 {
+        g.prepare(s,grid_signature(s))
+        for i in 0..g.order.len() {
+            let key=g.order[i].key.clone()
+            if !g.cache.contains(key) {g.receive(Produced {key:move key,frame:green_picture()})}
+        }
+        for item in g.order {assert g.cache.contains(item.key)}
+        assert g.slots.len()<=TILE_CACHE && g.memory==4096*g.slots.len()
+        assert g.slots.len()==g.cache.len()
+        if page<27 {scroll_pane(mut s,0,8)}
+    }
+    assert g.evicted>700
+    act(mut s,.Split)
+    let id=s.active().pending.id
+    assert s.tabs[0].panes[1].finish(id,move folders,false)
+    s.tabs[0].panes[1].top=s.tabs[0].panes[0].top
+    g.prepare(s,grid_signature(s))
+    assert g.foreground*2==g.visible
+    assert g.hits==g.foreground // identical files in both panes share a single lookup
+}
+
+test "expanded thumbnail storage contracts again when leaving a large display" {
+    let s=State {width:3840.0,height:2160.0,peek:false}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(900),false)
+    act(mut s,.Grid)
+    let g=Gallery {}
+    g.prepare(s,grid_signature(s))
+    assert g.visible==750
+    for i in 0..g.order.len() {
+        let key=g.order[i].key.clone()
+        g.receive(Produced {key:move key,frame:green_picture()})
+    }
+    assert g.slots.len()>TILE_CACHE
+    let retained=g.memory
+    act(mut s,.Grid)
+    g.prepare(s,grid_signature(s))
+    assert g.memory==retained && g.order.is_empty() && g.parked_until>0
+    act(mut s,.Grid)
+    g.prepare(s,grid_signature(s))
+    assert g.hits==750 && g.memory==retained && g.parked_until==0
+    s.width=1200.0;s.height=750.0
+    g.prepare(s,grid_signature(s))
+    assert g.slots.len()==g.order.len() && g.slots.len()<=TILE_CACHE
+    assert g.memory==g.slots.len()*4096
+    for task in g.order {assert g.cache.contains(task.key)}
+}
+
+test "F5 refreshes identical metadata and rejects delayed replies from before refresh" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(2),false)
+    act(mut s,.Grid)
+    let g=Gallery {}
+    g.prepare(s,grid_signature(s))
+    let bad=g.order[0].key.clone()
+    let delayed=g.order[1].key.clone()
+    g.receive(Produced {key:bad.clone()})
+    assert g.cache.contains(bad)
+    s.gallery=move g
+    act(mut s,.Reload)
+    let id=s.active().pending.id
+    assert s.tabs[0].panes[0].finish(id,mock_pictures(2),false)
+    let plan=std.mem.replace(mut s.gallery,Gallery {})
+    plan.prepare(s,grid_signature(s))
+    assert plan.hits==0 && !plan.wanted.contains(bad)
+    assert !plan.cache.contains(plan.order[0].key)
+    plan.receive(Produced {key:move delayed,frame:green_picture()})
+    assert plan.dropped==1 && plan.memory==0
+}
+
+fn verify_green(sh:ui.Window,x:u64,y:u64) needs {ui.WindowHost} {
+    let size=sh.pixel_size()
+    let n=size.w.to_u64()*size.h.to_u64()*4
+    let rgba=std.buf.filled<u8>(n,0)
+    assert sh.read_pixels(mut std.buf.slice_u8_mut(mut rgba,0,n))==n
+    let i=(y*size.w.to_u64()+x)*4
+    assert rgba[i+1]>230 && rgba[i]<20 && rgba[i+2]<20
+}
+
+test "rendered thumbnails remain clickable, scroll with the file and survive a grid toggle" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixtures")
+        assert s.tabs[0].panes[0].finish(1,mock_pictures(90),false)
+        let sh=ui.Window.open(s.width,s.height,"Grid",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        press(mut s,sh,mut scene,50,1)
+        let g=Gallery {}
+        g.prepare(s,grid_signature(s))
+        for i in 0..g.order.len() {
+            let key=g.order[i].key.clone()
+            g.receive(Produced {key:move key,frame:green_picture()})
+        }
+        s.gallery=move g
+        let q=Pipeline.new(true)
+        for _i in 0..20u64 {
+            let _=thumbnails(mut s,mut sh,q)
+            if s.gallery.ready() {break}
+        }
+        assert s.gallery.ready() && s.gallery.drawn==48
+        paint(mut s,mut sh,mut scene)
+        verify_green(sh,346,115)
+        click(mut s,sh,mut scene,346,115)
+        assert s.active().name()=="photo-1.jpg"
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,466,115,1)
+        assert s.active().marked.len()==2
+        let uploads=s.gallery.uploads
+        press(mut s,sh,mut scene,49,1)
+        assert thumbnails(mut s,mut sh,q)
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,50,1)
+        assert thumbnails(mut s,mut sh,q)
+        assert s.gallery.uploads==uploads && s.gallery.drawn==48
+        paint(mut s,mut sh,mut scene)
+        verify_green(sh,346,115)
+        send_input(mut s,sh,mut scene,ui.engine.EV_SCROLL,0,-120)
+        assert s.active().top==6
+        assert thumbnails(mut s,mut sh,q)
+        assert s.gallery.uploads==uploads+1
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,346,115)
+        assert s.active().name()=="photo-7.jpg"
+        verify_green(sh,346,115)
+        press(mut s,sh,mut scene,49,1)
+        let _=thumbnails(mut s,mut sh,q)
+        s.gallery.parked_until=1
+        let _=thumbnails(mut s,mut sh,q)
+        assert s.gallery.parked_until==0 && s.gallery.rows[0].is_empty()
+        assert s.gallery.spare.is_empty() && s.gallery.memory>0
+        free_strips(s.gallery,mut sh)
+        q.close()
+        q.release()
+    }
+}
+
+
+// The version in an asynchronous request must describe the file actually
+// opened. Simulate a replacement after enumeration, before the worker runs.
+test "a queued picture cannot cache a changed file under its old version" {
+    provide { Native,std.sys.Host } {
+        let temp=std.r#test.TempDir.with_prefix("vena-media")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let path=join(dir,"photo.ppm")
+        std.sys.write_text(path,"P3\n2 1\n255\n255 0 0 0 255 0\n")?
+        let s=State {}
+        s.visit(dir.clone())
+        assert s.tabs[0].panes[0].finish(1,read_folder(dir,Sort {}),false)
+        act(mut s,.Grid)
+        let g=Gallery {}
+        g.prepare(s,grid_signature(s))
+        assert g.order.len()==1
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        q.generation.store(g.epoch,.Release)
+        let first=produce(g.order[0].clone(),q.generation,q.heavy)
+        assert !first.skipped && first.frame.w==2 && first.frame.h==1
+        assert first.frame.pixels[0]==255 && first.frame.pixels[5]==255
+        let fake=g.order[0].clone()
+        fake.stamp+=1
+        assert produce(move fake,q.generation,q.heavy).frame.pixels.is_empty()
+        std.sys.write_text(path,"P3\n1 1\n255\n0 0 255\n")?
+        let obsolete=produce(g.order[0].clone(),q.generation,q.heavy)
+        assert obsolete.frame.pixels.is_empty()
+        q.generation.store(g.epoch+1,.Release)
+        assert produce(g.order[0].clone(),q.generation,q.heavy).skipped
+    }
+}
+
+fn close_media_queue(q:Pipeline,jobs:std.sync.Channel<Thumbnail>,replies:std.sync.Channel<Produced>,
+                     generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>)
+        needs {Native,std.tasks.Tasks} {
+    generation.store(1,.Release)
+    for _i in 0..TILE_HEAVY {assert heavy.try_send(1) is .Ok(_)}
+    for i in 0..TILE_QUEUE {
+        assert jobs.try_send(Thumbnail {key:"key-$i",path:"",bytes:1,stamp:1,kind:.Video,epoch:1}) is .Ok(_)
+        assert replies.try_send(Produced {key:"busy-$i"}) is .Ok(_)
+    }
+    scope(max_concurrency=4) {
+        let a=fork {thumbnail_worker(jobs,replies,generation,heavy,0)}
+        let b=fork {thumbnail_worker(jobs,replies,generation,heavy,0)}
+        let begin=std.perf.now_ns()
+        while std.perf.now_ns()-begin<5000000 {
+            if jobs.try_send(Thumbnail {key:"last",path:"",bytes:1,stamp:1,kind:.Video,epoch:1}) is .Ok(_) {break}
+        }
+        q.close()
+        let _=a.join()
+        let _=b.join()
+    }
+    assert generation.load(.Acquire)==0
+}
+test "shutting down with all heavy decoder slots and reply queues occupied unblocks workers" {
+    provide { Native, std.tasks.Tasks=std.tasks.PoolTasks } {
+        if std.tasks.Tasks.width()<2 || std.tasks.Tasks.carrier_limit()<4 {return}
+        let q=Pipeline.new(false,2)
+        close_media_queue(q,q.thumbs,q.pictures,q.generation,q.heavy)
+        q.release()
+    }
+}
