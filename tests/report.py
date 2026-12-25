@@ -168,6 +168,64 @@ def pair_details(sets, rows):
     return charts
 
 
+def summary_bytes(rows):
+    out=io.StringIO(newline="")
+    summary_file=csv.writer(out)
+    summary_file.writerow(["group","case","metric",*(f"{label}_{key}" for label in ("old","new") for key in ("n","median","p95","min","max"))])
+    summary_file.writerows(rows)
+    return out.getvalue().encode("utf-8")
+
+
+REPEATED = ("media","sizes")
+
+
+def repeat_media(directory, bundle, metadata):
+    """Keep the repeat alongside the primary comparison without pooling samples."""
+    if not (directory/"repeat").exists():
+        if "repeat" in metadata:
+            raise ValueError("Missing second media run")
+        return None
+    sets = []
+    runs = warmups = 0
+    for group,names,n,warm in PLAN:
+        if group not in REPEATED:
+            continue
+        name = f"repeat/{group}.csv"
+        path = directory/name
+        data,hashes = rows_for(path,names.split(),n,warm)
+        if hashes != metadata["binary_hashes"].get(group):
+            raise ValueError(f"{group} was repeated with different executables")
+        content = path.read_bytes()
+        if content == bundle[f"raw/{group}.csv"]:
+            raise ValueError("Expected an independent media run")
+        bundle[name] = content
+        for case in names.split():
+            sets.append((group,case,data[case]))
+            runs += n*2
+            warmups += warm*2
+    info = dict(workloads=len(sets),measured_processes=runs,warmup_processes=warmups)
+    if metadata.setdefault("repeat",info) != info:
+        raise ValueError("Inconsistent repeat metadata")
+    rows = summary(sets)
+    bundle["repeat/summary.csv"] = summary_bytes(rows)
+    return dict(rows=rows,charts=pair_details(sets,rows))
+
+
+def windows_icons(directory, bundle, metadata):
+    name = "windows-icons.csv"
+    if not (directory/name).exists():
+        if "windows_icons" in metadata:
+            raise ValueError("Missing Windows icon results")
+        return None
+    from icon_library import summarize
+    data = (directory/name).read_bytes()
+    result = summarize(data,metadata["executables"]["new"])
+    if metadata.setdefault("windows_icons",result) != result:
+        raise ValueError("Inconsistent icon statistics")
+    bundle[name] = data
+    return result
+
+
 def generate(directory, output, partial=False):
     metadata=json.loads((directory/"metadata.json").read_text(encoding="utf-8"))
     quick=metadata.get("quick",False)
@@ -199,15 +257,14 @@ def generate(directory, output, partial=False):
     sessions=collect(directory,bundle,metadata)
     keyboard=collect_keyboard(directory,bundle,metadata)
     rows=summary(sets)
-    out=io.StringIO(newline="")
-    summary_file=csv.writer(out)
-    summary_file.writerow(["group","case","metric",*(f"{label}_{key}" for label in ("old","new") for key in ("n","median","p95","min","max"))])
-    summary_file.writerows(rows)
-    bundle["summary.csv"]=out.getvalue().encode("utf-8")
+    bundle["summary.csv"]=summary_bytes(rows)
+    repeat=repeat_media(directory,bundle,metadata)
+    icons=windows_icons(directory,bundle,metadata)
     bundle["metadata.json"]=(json.dumps(metadata,indent=2,ensure_ascii=False)+"\n").encode("utf-8")
     bundle["README.md"]=(HERE/"report_readme.md").read_bytes()
     source=(HERE/"report.html").read_text(encoding="utf-8")
     payload=json.dumps(dict(rows=rows,charts=pair_details(sets,rows),sessions=sessions,keyboard=keyboard,
+                              repeat=repeat,icons=icons,
                               meta={k:v for k,v in metadata.items() if k!="binary_hashes"}),
                        ensure_ascii=False,separators=(",",":"),allow_nan=False).replace("<","\\u003c")
     if source.count("/* DATA */")!=1:

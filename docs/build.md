@@ -4,7 +4,7 @@ Use the [Blood 0.0.22 release](https://github.com/anomalyco/blood/releases/tag/v
 
 ## Windows x64
 
-Install Visual Studio Build Tools with C++ desktop tools and a Windows SDK. Add Blood, Clang and lld-link to PATH. Clang 21.1.8 and the 10.0.26100 Windows SDK were used for this build. The [Blood Windows guide](https://github.com/anomalyco/blood/blob/v0.0.22/docs/windows-bootstrap.md) describes the native toolchain. A local `.local/bin/blood.exe` and `.local/llvm/bin` take precedence when present.
+Install Visual Studio Build Tools with C++ desktop tools and a Windows SDK. Add Blood, Clang and lld-link to PATH. The local probes used Clang 21.1.8 and the 10.0.26100 Windows SDK. The Windows 0.2.0 candidate used Clang 20.1.8 on GitHub Actions. The [Blood Windows guide](https://github.com/anomalyco/blood/blob/v0.0.22/docs/windows-bootstrap.md) describes the native toolchain. A local `.local/bin/blood.exe` and `.local/llvm/bin` take precedence when present.
 
 From the project directory in PowerShell, run each script in its own process. The test script creates only temporary fixture files, including a recycle and restore check on a fixed drive.
 
@@ -49,27 +49,47 @@ A source build runs the native display-independent smoke checks. On X11 or Wayla
 
 ## Apple silicon macOS
 
-Use macOS 15+ with Xcode Command Line Tools 16.3 or newer. Run `VENA_TEST=1 sh scripts/build.sh` to build and ad-hoc sign `dist/Vena.app` locally. The macOS instructions and native integration await testing on macOS. No signed or notarized distribution is supplied.
+Use macOS 15+ with Xcode Command Line Tools 16.3 or newer. Run `VENA_TEST=1 sh scripts/build.sh` to build and ad-hoc sign `dist/Vena.app` locally. The script builds the icon using AppKit and `iconutil`, then verifies the packaged build in CI on Apple silicon. The app is ad-hoc signed. Developer ID signing, notarization and manual Finder testing remain outstanding.
 
 ## Project map
 
 | Files | Responsibility |
 | --- | --- |
-| `src/main.blood`, `pipeline.blood`, `work.blood` | Native event loop, cancellation, bounded worker queues and directory reads |
-| `src/model.blood`, `files.blood`, `completion.blood` | Panes, history, marks, paths, sorting and path completion |
-| `src/view.blood`, `ink.blood`, `layout.blood`, `prompt.blood` | Dense Blood UI, theme, geometry, vector glyphs and dialogs |
-| `src/commands.blood`, `keys.blood`, `pointer.blood`, `menu.blood` | Shared actions for keyboard, mouse, command and context menus |
+| `src/main.blood`, `pipeline.blood`, `work.blood`, `search.blood` | Native event loop, cancellation, bounded worker queues and directory reads |
+| `src/model.blood`, `files.blood`, `order.blood`, `name_order.blood`, `watch.blood`, `completion.blood` | Panes, history, marks, paths, sorting and path completion |
+| `src/view.blood`, `ink.blood`, `layout.blood`, `prompt.blood`, `window_bar.blood` | Blood UI, theme, geometry, vector glyphs, tab strip and dialogs |
+| `src/display.blood`, `columns.blood`, `options.blood`, `settings.blood` | Per-folder views, Details columns, zoom and saved preferences |
+| `src/find.blood`, `jump.blood` | In-place matching, next and previous navigation and type-to-select |
+| `src/commands.blood`, `keys.blood`, `pointer.blood`, `menu.blood`, `context.blood` | Shared actions for keyboard, mouse, command and context menus |
 | `src/inspect.blood`, `preview.blood`, `raster.blood` | Bounded preview reads, scaled decoding, orientation and drawing |
-| `src/thumbnails.blood`, `media_timing.blood` | Visible tiles, worker admission, cancellation, cache, GPU strips and benchmarks |
+| `src/thumbnails.blood`, `app_icons.blood`, `preload.blood`, `media_timing.blood` | Visible tiles, worker admission, cancellation, cache, GPU strips and benchmarks |
+| `native/frame_win.h`, `native/desktop_win.c` | Window frame, shell context menus, clipboard, drops and mouse events on Windows |
 | `native/media_win.c`, `video_win.c`, `video_linux.c`, `mac.m` | Optional photo and video decoders for each platform |
-| `src/changes.blood`, `operations.blood` | Exclusive file operations, progress, cancellation and session undo |
+| `src/changes.blood`, `copy_batch.blood`, `operations.blood` | Exclusive file operations, progress, cancellation and session undo |
 | `src/platform.blood`, `native/` | Counted UTF-8 ABI and OS-specific filesystem, clipboard, drag, watch and trash calls |
 | `src/*_tests.blood`, `tests/` | Application tests, desktop adapters, repeatable workloads and screenshot capture |
 
 The original design notes in `DESIGN.md` describe the research. The HTML concept is an early sketch and is never loaded by Vena.
 
-For the media workloads, benchmark commands and pixel tests, see the [thumbnail report](media.md).
+For the paired measurements, diagnostic binaries, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
 
 ## Packaging
 
 `python scripts/archive.py --windows dist/Vena.exe` produces the Windows and source archives with SHA-256 checksums. To also create a Linux archive, pass `--linux path/to/vena path/to/libwgpu_native.so` in the same invocation. The Linux executable needs an `$ORIGIN/lib` runtime search path if the library is bundled.
+
+## GitHub releases
+
+[Build and release](https://github.com/Mohatje/vena/actions/workflows/build.yml) runs for pushes to `main`, pull requests, manual runs and version tags. Each native job downloads the matching Blood archive, verifies its SHA-256, builds locked dependencies, runs the test suite, launches the built app and tests the distribution package. The job summary includes a small timing and coverage check. Each job tests rendered pixels and saves 25 native frames in a separate Actions artifact for three days. Linux and macOS also check H.264 frames. On Windows with Media Foundation and `imageio-ffmpeg`, use `python tests/media_render.py dist/Vena.exe --videos --full --formats` to exercise local video, TIFF and AVIF support. Hardware, software graphics and hosted-runner load vary. Compare release candidates on the same machine before making performance claims.
+
+- Windows Server 2025 builds an x64 ZIP and a per-user MSI with the WiX tools on the runner. The MSI installs to `%LOCALAPPDATA%\Vena`, adds a Start menu shortcut and registers an uninstall entry. Keep the product upgrade code stable between releases. CI reads back the packaged icon, installs a test MSI with an older version number and upgrades it. It checks the old registration and a retired file are gone, checks the installed executable and the Start menu target, then starts the app and removes the MSI. Preferences must survive both upgrade and removal.
+- Ubuntu 24.04 x64 tests on Vulkan, starts an X11 window under Xvfb, builds a tarball and a Debian package, verifies the desktop entry, then installs, launches and removes the package on the hosted runner. The Debian package installs to `/opt/vena` with a `/usr/bin/vena` symlink.
+- Apple silicon macOS 15 runs the native tests, builds the app bundle, and checks its ad-hoc signature, icon and executable after unzipping.
+
+Only a push of a matching `vMAJOR.MINOR.PATCH` tag can publish. To cut a release, update `VERSION`, both version fields in `scripts/Info.plist` and the heading and notes in `RELEASE.md`. Increment the macOS bundle build number. Update the trial version in the README. A matching `benchmarks/MAJOR.MINOR.PATCH.zip` is optional and is published separately from all app downloads. For the paired report, the Linux job recomputes the statistics and the interactive HTML from the archived trials before publishing. See [the reproduction instructions](performance.md#reproduce-the-comparison). Run `python scripts/package_release.py check`, commit, push and confirm the three native jobs. From the tested commit, use the following commands with the new version.
+
+```sh
+git tag -a vMAJOR.MINOR.PATCH -m "Vena MAJOR.MINOR.PATCH"
+git push origin vMAJOR.MINOR.PATCH
+```
+
+The tag rebuilds each target. Only the final publish job has write access. It checks the complete artifact list and ZIP integrity, calculates and verifies `SHA256SUMS.txt`, and publishes the files on [GitHub Releases](https://github.com/Mohatje/vena/releases). No upload credentials are stored in the repository. The checksums help detect damaged downloads. They do not authenticate a publisher independently of GitHub.

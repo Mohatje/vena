@@ -91,6 +91,9 @@ tr:has(.trigger){cursor:pointer}
 tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{background:var(--hover)}
 .trigger+.data{padding-left:12px}
 .caption{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 14px;margin-bottom:8px}
+.axis+.caption{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}
+.repeat{color:var(--muted);font-size:12px;margin-left:6px;white-space:nowrap}
+#icons ul{padding-inline-start:20px;line-height:1.75}
 .caption code{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
 .plot{display:flex;align-items:stretch;border-bottom:1px solid var(--border);height:93px;background:linear-gradient(to bottom,var(--border) 1px,transparent 1px);background-size:100% 50%}
 .pair{position:relative;display:flex;flex:1;align-items:flex-end;justify-content:center;gap:2%;max-width:100%;height:auto;padding:0;border:0;background:none;color:var(--muted);cursor:crosshair}
@@ -180,11 +183,17 @@ tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{
 </table>
 <div id="empty" hidden>No matches in this selection. <button id="clear">Show highlights</button></div>
 </div>
+<details id="icons" hidden>
+ <summary>Windows application icons · 0.2.0 only</summary>
+ <p>Each run opens a folder of 2,025 paths and waits for every icon on every page. The files are hard links to one local application, one shortcut and one icon file. This tests scrolling and resource extraction with repeated artwork. The numbers are medians after a warm-up at each size.</p>
+ <ul id="art"></ul>
+</details>
 <details>
  <summary>How to read these measurements</summary>
  <p>Each row compares the two builds on one machine. <b>n</b> counts runs per build, excluding warm-ups. Median is the middle value. p95 is the nearest-rank 95th percentile across runs, which can be the highest sample when n is small. A row for a frame p95 summarizes each run’s frame p95. The OS may keep files cached. Fresh processes do not simulate cold boots.</p>
  <p>For elapsed time, <b>2×</b> means 0.2.0 took half the time. For throughput the ratio is inverted. Change for coverage is in percentage points (pp). Memory is shown in MiB with percent change. Other counters have no preferred direction. A dash means a value was unavailable or a ratio would be undefined. Hover over numbers to see the observed range. Select a row for individual trials, then point to or focus a pair of bars to see both results and which build ran first.</p>
  <p>Desktop, idle and thumbnail timings use the packaged applications. Model, action, file operation, external edit, time-to-fill and motion tests use separate builds with probes. Rendered frames include readback. Motion records the fraction of visible tiles painted at successive inputs. The 16 ms interval is a minimum. The full library tests wait for every visible cell on each page.</p>
+ <p id="repeated" hidden></p>
  <p>See <code>README.md</code> in the archive for workload definitions, <code>metadata.json</code> for binary hashes, <code>summary.csv</code> for raw units and <code>raw/</code> for the individual runs. The report works offline.</p>
 </details>
 <footer id="machine"></footer>
@@ -318,6 +327,19 @@ function tag(parent,type,text,cls="") {
  return el;
 }
 const charts=new Map(rows.map((row,i)=>[key(row),DATA.charts[i]]));
+const repeats=new Map();
+if(DATA.repeat){
+ DATA.repeat.rows.forEach((row,i)=>repeats.set(key(row),[row,DATA.repeat.charts[i]]));
+ $("repeated").hidden=false;
+ $("repeated").textContent="Rows marked ↻ include a second measurement of the same workload. Expand a row to compare both sets of trials on one scale. Only the original runs enter the main table. The other "+digits(meta.repeat.measured_processes)+" measured processes and their summary are in repeat/.";
+}
+if(DATA.icons){
+ $("icons").hidden=false;
+ for(const r of DATA.icons){
+   const ms=k=>format(r[k],[1000," ms"]);
+   tag($("art"),"li",digits(r.width)+" × "+digits(r.height)+" · "+r.trials+" runs · first icon "+ms("first_picture_us")+" · "+r.visible+" icons "+ms("viewport_us")+" · full folder "+ms("elapsed_us"));
+ }
+}
 let openKey="";
 function expand(row,button,tr){
  const previous=document.querySelector(".trace");
@@ -327,40 +349,46 @@ function expand(row,button,tr){
  if(openKey===key(row)){openKey=""; return}
  openKey=key(row);
  button.setAttribute("aria-expanded","true");
- const [offset,pairs]=charts.get(openKey);
- const metric=row[2],unit=scale(metric,row[7],row[12]);
- const max=Math.max(0,...pairs.flat().filter(x=>x!=null));
- const valid=pairs.filter(p=>p.every(x=>x!=null));
- const elapsed=type(metric)==="time";
- const more=["before_next_pct","at_input_pct","cells_per_sec"].includes(metric);
- const relation=elapsed?"Less time":more?"Higher":"Lower";
- const better=valid.filter(([a,b])=>more?b>a:b<a).length;
- const ties=valid.filter(([a,b])=>a===b).length;
+ const tracks=[[row,charts.get(openKey)]];
+ if(repeats.has(openKey)) tracks.push(repeats.get(openKey));
+ const metric=row[2];
+ const max=Math.max(0,...tracks.map(([r])=>Math.max(r[7]||0,r[12]||0)));
+ const unit=scale(metric,max,max);
  const extra=document.createElement("tr");
  extra.className="trace";
  const cell=tag(extra,"td");
  cell.colSpan=compact.matches?4:6;
- const headline=tag(cell,"div",null,"caption");
- tag(headline,"strong",valid.length?"0.2.0 · "+relation+" in "+better+" of "+valid.length+" pairs"+(ties?" · "+ties+" tied":""):"No complete pairs");
- tag(headline,"code",openKey);
- const plot=tag(cell,"div",null,"plot");
- const axis=tag(cell,"div",null,"axis");
- tag(axis,"span","Range 0 – "+format(max,unit));
- const cursor=tag(axis,"span",null,"readout");
- pairs.forEach(([a,b],index)=>{
-   const pair=tag(plot,"button",null,"pair");
-   const msg="Trial "+(index+1)+" · "+format(a,unit)+" → "+format(b,unit)+" · "+((index+offset)%2?"0.2.0":"0.1.1")+" first";
-   pair.setAttribute("aria-label",msg);
-   pair.title=msg;
-   const move=()=>{cursor.textContent=msg};
-   pair.onmouseenter=pair.onfocus=pair.onclick=move;
-   if(!index) move();
-   for(const [x,shade] of [[a,"old"],[b,"new"]]){
-      const bar=tag(pair,"span",null,shade);
-      bar.style.height=(max ? 100*(x||0)/max : 0)+"%";
-      bar.style.minHeight=x>0?"1px":"0";
-   }
-   tag(pair,"b",index+1);
+ tracks.forEach(([r,[offset,pairs]],i)=>{
+   const valid=pairs.filter(p=>p.every(x=>x!=null));
+   const more=["before_next_pct","at_input_pct","cells_per_sec"].includes(metric);
+   const relation=type(metric)==="time"?"Less time":more?"Higher":"Lower";
+   const better=valid.filter(([a,b])=>more?b>a:b<a).length;
+   const ties=valid.filter(([a,b])=>a===b).length;
+   const headline=tag(cell,"div",null,"caption");
+   const result=valid.length?relation+" in "+better+" of "+valid.length+" pairs"+(ties?" · "+ties+" tied":""):"No complete pairs";
+   const stat=format(r[p95?5:4],unit)+" → "+format(r[p95?10:9],unit);
+   const prefix=tracks.length===2?(i?"Repeat":"Original")+" · "+(p95?"p95 ":"Median ")+stat+" · ":"";
+   tag(headline,"strong",prefix+"0.2.0 · "+result);
+   tag(headline,"code",openKey);
+   const plot=tag(cell,"div",null,"plot");
+   const axis=tag(cell,"div",null,"axis");
+   tag(axis,"span","Range 0 – "+format(max,unit));
+   const cursor=tag(axis,"span",null,"readout");
+   pairs.forEach(([a,b],index)=>{
+     const pair=tag(plot,"button",null,"pair");
+     const msg="Trial "+(index+1)+" · "+format(a,unit)+" → "+format(b,unit)+" · "+((index+offset)%2?"0.2.0":"0.1.1")+" first";
+     pair.setAttribute("aria-label",msg);
+     pair.title=msg;
+     const move=()=>{cursor.textContent=msg};
+     pair.onmouseenter=pair.onfocus=pair.onclick=move;
+     if(!index) move();
+     for(const [x,shade] of [[a,"old"],[b,"new"]]){
+        const bar=tag(pair,"span",null,shade);
+        bar.style.height=(max ? 100*(x||0)/max : 0)+"%";
+        bar.style.minHeight=x>0?"1px":"0";
+     }
+     tag(pair,"b",index+1);
+   });
  });
  tr.after(extra);
 }
@@ -389,6 +417,7 @@ function draw() {
      const k=r[2],a=r[p95?5:4],b=r[p95?10:9],unit=scale(k,a,b);
      const label=tag(tr,"th");
      const button=tag(label,"button",showPicks?names.get(key(r)):title(r),"trigger");
+     if(repeats.has(key(r))) tag(button,"span","↻","repeat").title="Includes a second set of trials";
      button.setAttribute("aria-expanded","false");
      tr.onclick=()=>expand(r,button,tr);
      label.scope="row";
@@ -417,6 +446,7 @@ function draw() {
  $("tail").setAttribute("aria-pressed",String(p95));
  $("tally").textContent=(p95?"p95":"Median")+" · "+digits(count)+" of "+digits(rows.length)+" metrics"+(!showPicks && selected==="highlights"?" · all workloads":"");
  $("note").textContent=p95?"Across runs. With fewer than 20 samples, p95 is the highest value.":"Shorter times are better. Each pair of bars has its own scale.";
+ if(repeats.size) $("note").textContent+= " ↻ Expand for the repeat.";
 }
 function reset(){
  $("query").value="";

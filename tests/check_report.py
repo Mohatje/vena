@@ -4,7 +4,7 @@ import tempfile
 import zipfile
 
 from compare import HERE, PLAN
-from report import generate
+from report import REPEATED, generate
 from session_data import NAMES
 from keyboard import NAME as KEYBOARD
 
@@ -17,6 +17,11 @@ def verify(filename):
             raw.update(NAMES)
         if KEYBOARD in bundle.namelist():
             raw.add(KEYBOARD)
+        if "windows-icons.csv" in bundle.namelist():
+            raw.add("windows-icons.csv")
+        if any(name.startswith("repeat/") for name in bundle.namelist()):
+            raw.update(f"repeat/{name}.csv" for name in REPEATED)
+            expected.add("repeat/summary.csv")
         if sorted(bundle.namelist()) != sorted(expected | raw):
             raise ValueError(f"Unexpected report contents in {filename.name}")
         if sum(item.file_size for item in bundle.infolist()) > 64*1024*1024:

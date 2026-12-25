@@ -38,6 +38,12 @@ Each round replays the 67 checked commands in the 100,000-entry folder and opens
 - `find` drives the native event loop at 1200 × 750. It checks the current row, query, result count and mode. Each time includes a full frame readback before the next key. The jump uses `;` and `t` with a separate frame for each. The next match is 87,500 entries away. After Home, `/test` highlights 12,500 rows. Enter accepts, n advances, N goes back, Esc clears and Home resets the cursor. These times exclude physical input, monitor scanout and panel response.
 - `names` uses generated names in memory, without rendering. The first sequence jumps to the final name using `;z`. The next one uses `/t` and initially matches every entry. Then the probe types `est` and accepts the query. The per-key value for n and N is the time for 500 forward and backward pairs divided by 1,000.
 
+## Repeat measurements
+
+If present, `repeat/` contains a separate set of paired runs of every case in `media` and `sizes`, using the same two executables. The second pass has its own summary, warm-ups and alternating order. Expand any row marked ↻ to see both sets of pairs on the same scale. Only the first set contributes to the main table and headline totals.
+
+The optional `windows-icons.csv` measures a feature new to the Windows build. Each fresh process walks a folder containing 675 hard links each to a temporary copy of Vena, a local shortcut to that copy and its icon file. This measures the cost of 2,025 distinct paths to three files. It does not approximate reading 2,025 distinct binaries from disk. Skip trial zero for the median at each resolution. The script checks complete coverage, icons drawn and no fallback.
+
 ## Reproduction
 
 The repository at https://github.com/Mohatje/vena contains the complete workflow in `docs/performance.md`. The app uses no telemetry or remote performance service. The optional photograph set comes from the NASA Image and Video Library at https://images.nasa.gov/ and is identified by file and credit in `tests/space_photos.json`. All other media inputs are generated locally.

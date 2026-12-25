@@ -1,5 +1,7 @@
 # Vena 0.1.0 trial notes
 
+> These results describe Vena 0.1.0. See the [0.2.0 report](performance.md) for updated measurements, current codec limits and packaging tests.
+
 Tested on 24–25 December 2026. Use disposable files for your first transfers. Keep backups for anything important. Vena is an early desktop application built on a pre-alpha compiler.
 
 ## Platform coverage
@@ -68,7 +70,7 @@ blood test -k 'while a worker reply' --release --show-output
 
 The optional Windows density check uses Pillow to measure the row numbers in real renders. Run `python tests/density.py dist/Vena.exe`. For a 2× check, in a disposable source copy change `.Scale1x` to `.Retina2x` in `src/main.blood`, `src/window_tests.blood` and `src/journey_tests.blood`. Run `blood pkg fetch`, `blood check`, `blood --frozen test --release --timeout 120`, `blood --frozen build --release -o vena-2x.exe` and `python tests/density.py vena-2x.exe --scale 2`. The standard packaging smoke test expects a 1× build.
 
-To rerun the optional 6,400-cycle Windows session, work in a disposable copy of the source tree. Copy `tests/session.blood` to `src/exercise_tests.blood`. Run `blood test -k "long desktop session" --release --timeout 300 --show-output`. Each cycle reads the rendered pixels once. The same file includes the separate shutdown test. Run `blood test -k "closing during a transfer" --release --timeout 90 --show-output`. These two optional tests run separately from the short suite.
+To rerun the optional 6,400-cycle Windows session, work in a disposable copy of the source tree. Copy `tests/session.blood` to `src/exercise_tests.blood`. Run `blood test -k "long desktop session" --release --timeout 300 --show-output`. Each cycle reads the rendered pixels once. The Windows shutdown check now runs in the ordinary suite. It closes a hidden window with a 96-file transfer pending, joins the workers and verifies the contents of both folders.
 
 To isolate graphics startup, compile `tests/device_win.c` with `clang -std=c23 -O2 tests/device_win.c -ld3d12 -ldxgi -luuid -o out/device.exe`. Run `out/device.exe` for hardware or `out/device.exe warp` for software. Each process emits the adapter vendor ID, enumeration time, device creation time and total time in milliseconds.
 

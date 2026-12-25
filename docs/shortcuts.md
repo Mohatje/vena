@@ -2,14 +2,18 @@
 
 Press the keys in sequence for commands with spaces, such as **g d**. A plus sign means hold the keys together. On macOS, use Command for the primary modifier where the desktop allows it.
 
+Vim keys are on by default. Press **;** and then **g** to jump to the next name beginning with G. Press **Enter** to open it. Only one letter goes to the jump, so **; j** selects a J name and the next **j** moves down. Repeat **; g** to cycle through G names. Press **Esc** to cancel a pending jump.
+
+Press **F8** or click **Vim keys** in the status bar to switch to type-to-select. The setting persists. In this mode, ordinary letters select a name directly, a repeated initial cycles through matches, and a quickly typed prefix narrows the jump. **Backspace** edits a live prefix. A pause of 1.25 seconds ends it. For commands bound to plain letters use their modified shortcuts or **Ctrl+P**.
+
 ## Navigate
 
 | Keys | Action |
 | --- | --- |
 | j / k, ↓ / ↑ | Move down or up. j and k keep marks. Arrows start a fresh selection. |
-| h, Backspace, Alt+↑ | Go to the parent folder |
-| l, Enter | Open the folder or launch the file in its default application |
-| ← / → | Parent / open in details, adjacent tile in grid |
+| h / l, ← / → | In Details, parent / open. In Tiles, List and Gallery, one cell left / right. |
+| Backspace, Alt+↑ | Go to the parent folder in any view |
+| Enter | Open the current folder or launch the current file in its default application |
 | Alt+← / Alt+→ | Back / forward, with selection and filter |
 | Home, g g / End, G | First / last item |
 | 12j, 5k, 27G | Move 12 rows down, 5 up, or jump to item 27 |
@@ -21,23 +25,43 @@ Press the keys in sequence for commands with spaces, such as **g d**. A plus sig
 
 Entering a filename with **Ctrl+L** selects it in its folder. A directly addressed hidden file becomes visible in that pane without changing the general hidden-file preference. You can paste a quoted path from Windows.
 
-## Find and arrange
+## Find names
 
 | Keys | Action |
 | --- | --- |
-| / or f | Filter visible names in memory. Up and Down choose a result. Enter opens it. Tab keeps the filter and returns focus to the list. Esc cancels edits. |
-| Ctrl+F or s | Search filenames below the current folder. Space-separated words must all match. An extension term like `*.md` matches the suffix. |
-| Alt+Enter | Show the current result in its containing folder |
-| . or Ctrl+H | Toggle hidden entries |
+| ; then one character | Jump by initial. Matching ignores case, starts after the cursor and wraps. |
+| / then text | Highlight matching names in place as you type. All rows and marks stay visible. |
+| ↑ / ↓ while finding | Visit the previous or next match |
+| Enter while finding | Keep the highlights. A second Enter opens the focused item. An empty query repeats the previous find. |
+| n / N | Next / previous highlighted name. Counts work, including **3n**. You can also use **Ctrl+G** and **Ctrl+Shift+G**. |
+| Esc | Cancel the current find and restore the previous cursor. After accepting, clear the highlights. |
+| f or Ctrl+Shift+F | Filter the list to matching rows. Use ↑ / ↓ to choose, Enter to open, Tab to keep the filter or Esc to undo your edit. |
+| Ctrl+F or s | Search filenames below the current folder. All space-separated words must match. A term like `*.md` matches the suffix. |
+| Alt+Enter | Show a result in its containing folder |
+
+For example, type **/report**, press **Enter**, then use **n** and **N** to move between reports without losing sight of neighboring files. The status bar shows your position among the matches and has buttons to step or clear. Each pane keeps its own highlights. Sorting and refreshing rebuild the matches in display order. [See the highlighted rows in Vena](https://github.com/Mohatje/vena/blob/v0.2.0/assets/find.png).
+
+## View and appearance
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 | Details / Tiles / Multi-column list / Large gallery |
+| Ctrl+comma | Open Appearance. Choose zoom, theme, row density, sidebar, preview and keyboard behavior. On Windows you can also turn off app icons. |
+| Ctrl+plus / Ctrl+minus / Ctrl+0 | Zoom in / out / reset. Ctrl+wheel also zooms. |
+| Ctrl+Shift+comma | Edit Details columns. Also available by right-clicking a heading. |
 | , n / , t / , m / , s | Sort by name / type / modified / size. Repeat to reverse. Folders stay first. |
-| Ctrl+1 / Ctrl+2 | Details / thumbnail grid |
+| . or Ctrl+H | Toggle hidden entries |
 | F3 | Toggle the preview. From split view, keep the active side and show its preview. |
-| Ctrl+B | Toggle places |
+| Ctrl+B | Toggle Places |
 | ?, Ctrl+P, Ctrl+K, F1 | Search commands and settings |
 | Shift+F10 | Actions for the selection, or the folder if empty |
 | Esc | Back out of a field, stop work, clear marks or filter, or leave search |
 
-In the grid, use the four arrow keys to select adjacent tiles. **F3** expands or hides the inspector, and **F5** forces a thumbnail refresh even if an editor kept the file size and modification time. Long tile names keep both ends visible. The preview header and status bar show the selected name and path. See [media support](media.md) for codec and size limits.
+The view button in each path bar offers **Use default view** to clear that folder’s choice and **Make this the default** for folders without a saved choice. View changes made in recursive results are temporary. Density, zoom, column widths and order apply throughout the app.
+
+In the columns menu, use ↑ / ↓ to choose a field, **Space** or **Enter** to toggle it, ← / → to change its width, and **Shift+← / →** to change its position. You can also drag a heading or its divider. **Name** fills the available space. **Narrow** means a checked column will return when space permits. You can select Type, Modified, Size, Extension, Bytes, Attributes and Location. The attributes are directory (D), read-only (R), hidden (H), system (S), archive (A), compressed (C), link (L) and offline (O), where the platform reports them.
+
+**F5** forces a thumbnail refresh even if an editor kept the file size and modification time. Long tile names keep both ends visible. See [media support](performance.md#media-support) for codec and size limits.
 
 The list renders only complete rows. Places and preview make room for the list when the window narrows. The preview loads on demand after movement settles. It shows a limited text excerpt, a bounded image or video preview, or up to 96 folder entries. Scroll the preview separately. Select a child folder to enter it, or a child file to reveal it.
 
@@ -76,6 +100,8 @@ Marks take precedence over the cursor for batch actions. Changing a filter clear
 
 ## Mouse
 
-Double-click to open. Shift-click selects a range and Ctrl-click toggles individual items. Click a column to sort, a breadcrumb to jump, a tab to switch or **…** for folder actions. Drag the scrollbar thumb for long jumps.
+Double-click to open. Shift-click selects a range and Ctrl-click toggles individual items. Click a heading to sort, a breadcrumb to jump, a tab to switch or **…** for folder actions. Drag the scrollbar thumb for long jumps.
 
-On Windows, right-click for actions, then choose **Windows menu…** for shell extensions. The middle button opens folders in new tabs or closes a tab. Mouse side buttons navigate history. Drag into a folder or the other pane to copy. Hold Shift while dropping to request a move. An external destination controls its own drop behavior.
+On Windows, right-click a file, selection, empty area, breadcrumb, tab, preview child, sidebar folder or drive for the classic shell menu. **Shift+right-click** requests extended commands. The **Vena** submenu contains app actions for that target. Shell extensions vary by installation. If the shell cannot supply a menu, Vena can fall back to its own actions. Commands run directly by the shell have their own confirmation and undo behavior.
+
+The Windows title bar shares the tab row. Drag a free area to move the window, double-click to maximize or restore, and use the standard window buttons at the right. Middle-click a folder for a new tab or a tab to close it. Mouse side buttons navigate history. Drag into a folder or the other pane to copy. Hold Shift while dropping to request a move. An external destination controls its own drop behavior.

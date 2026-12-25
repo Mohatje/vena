@@ -1,5 +1,7 @@
 # Vena 0.1.1 • Browsing large media folders
 
+> These results describe Vena 0.1.1. See the [0.2.0 report](performance.md) for updated measurements, current codec limits and packaging tests.
+
 Open a folder and press **Ctrl+2**. The first page fills in place, starting with the files on screen. **F3** toggles the inspector. At 1200 × 750 that gives 48 tiles with the inspector or 64 without it. **Space** marks files, **/** filters the folder, **Ctrl+1** switches to details, and **F5** refreshes and retries failed thumbnails.
 
 On the test PC, opening a 50,000-file folder in a running window took **12.7 ms to the first thumbnail** and **66.5 ms to all 48 on screen** at the median. A forced visit to every page took **42.05 seconds**, including rendering. The three passes each decoded all 50,000 files. Normal browsing skips work for pages you never visit.
