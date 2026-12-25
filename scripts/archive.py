@@ -40,7 +40,7 @@ def source():
     files = list(contents())
     for name in (".gitignore",".gitattributes","RELEASE.md","package.blood","package.lock","DESIGN.md","explorer-concept.html"):
         files.append((name, ROOT/name))
-    for folder in ("src","native","scripts","tests"):
+    for folder in ("src","native","scripts","tests",".github/workflows","assets"):
         files.extend(collect(folder))
     return write_zip(DIST/(PREFIX+"-source.zip"),files)
 

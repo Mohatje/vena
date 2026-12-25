@@ -19,7 +19,10 @@ case "$os" in
             BLOOD_NO_VERDICT_CACHE=1 blood --frozen test --release --timeout 90
         fi
         app=dist/Vena.app
-        mkdir -p "$app/Contents/MacOS"
+        mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" out/Vena.iconset
+        xcrun clang -fobjc-arc -framework AppKit -framework CoreGraphics scripts/icon.m -o out/vena-icon
+        out/vena-icon out/Vena.iconset
+        iconutil -c icns out/Vena.iconset -o "$app/Contents/Resources/Vena.icns"
         cp scripts/Info.plist "$app/Contents/Info.plist"
         blood --frozen build --release -o "$app/Contents/MacOS/Vena"
         codesign --force --sign - "$app"

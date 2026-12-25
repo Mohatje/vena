@@ -5,11 +5,11 @@ namespace vena
 @derive(Copy)
 struct NameKey {hi:u64,lo:u64,id:u64}
 
-fn name_key(e:Entry,id:u64) -> NameKey {
+fn name_key(e:Entry,id:u64,offset:u64=0) -> NameKey {
     let parts=[0u64,0u64]
     if !e.folder() {parts[0]=1u64<<56}
     let pos=1u64
-    let i=0u64
+    let i=offset
     let name=e.key
     while i<name.len() && pos<16 {
         let c=name.byte(i)
@@ -49,24 +49,112 @@ fn name_key(e:Entry,id:u64) -> NameKey {
     NameKey {hi:parts[0],lo:parts[1],id}
 }
 
+// Long paths, export labels and camera timestamps often consume an entire
+// key. Only refine tied runs. Never skip part of a number, since another
+// digit can change the magnitude of the whole run.
+fn shared_prefix(files:Vec<Entry>,keys:[NameKey],start:u64) -> u64 {
+    let a=files[keys[0].id].key
+    let end=a.len()
+    for i in 1..keys.len() {
+        let b=files[keys[i].id].key
+        end=std.num.min(end,b.len())
+        let j=start
+        while j<end && a.byte(j)==b.byte(j) {j+=1}
+        end=j
+        if end==start {return start}
+    }
+    while end>start && digit(a.byte(end-1)) {end-=1}
+    end
+}
+
+// Examine the most significant differing byte, then spend time only on
+// populated buckets. Short runs are cheaper to compare directly. At most
+// 16 byte levels share one temporary buffer, independent of path length.
+fn sort_leading(mut keys:[NameKey],mut scratch:[NameKey],start:u64) {
+    if keys.len()<1024 {
+        std.slice.sort_unstable_by(mut keys) {a,b=>
+            if a.hi!=b.hi {compare_num(a.hi,b.hi)}
+            else {compare_num(a.lo,b.lo)}
+        }
+        return
+    }
+    let upper=0u64
+    let lower=0u64
+    for k in keys {
+        upper|=k.hi^keys[0].hi
+        lower|=k.lo^keys[0].lo
+    }
+    let pos=start
+    while pos<16 {
+        let v=if pos<8 {upper}else{lower}
+        if ((v>>((7-pos%8)*8))&255)!=0 {break}
+        pos+=1
+    }
+    if pos==16 {return}
+    let shift=(7-pos%8)*8
+    let cursor=[0u64;256]
+    for k in keys {
+        let part=if pos<8 {k.hi}else{k.lo}
+        cursor[(part>>shift)&255]+=1
+    }
+    let n=0u64
+    for i in 0..256u64 {
+        let count=cursor[i]
+        cursor[i]=n
+        n+=count
+    }
+    for k in keys {
+        let part=if pos<8 {k.hi}else{k.lo}
+        let bucket=(part>>shift)&255
+        scratch[cursor[bucket]]=k
+        cursor[bucket]+=1
+    }
+    for i in 0..keys.len() {keys[i]=scratch[i]}
+    let a=0u64
+    for b in cursor {
+        if b>a+1 {sort_leading(mut keys[a..b],mut scratch[a..b],pos+1)}
+        a=b
+    }
+}
+
+fn sort_prefixes(files:Vec<Entry>,mut keys:[NameKey],mut scratch:[NameKey],start:u64,depth:u64) {
+    sort_leading(mut keys,mut scratch,0)
+    let i=0u64
+    while i<keys.len() {
+        let end=i+1
+        while end<keys.len() && keys[i].hi==keys[end].hi && keys[i].lo==keys[end].lo {end+=1}
+        if end>i+1 {
+            let advance=if end-i>=12 && depth<4 {shared_prefix(files,keys[i..end],start)}else{start}
+            if advance>start {
+                for j in i..end {
+                    let id=keys[j].id
+                    keys[j]=name_key(files[id],id,advance)
+                }
+                sort_prefixes(files,mut keys[i..end],mut scratch[0..end-i],advance,depth+1)
+            } else {
+                std.slice.sort_unstable_by(mut keys[i..end]) {a,b=>compare_entries(files[a.id],files[b.id],Sort {})}
+            }
+        }
+        i=end
+    }
+}
+
 fn arrange_names(mut files:Vec<Entry>) {
     let keys:Vec<NameKey>=[]
     keys.reserve(files.len())
     for i in 0..files.len() {keys.push(name_key(files[i],i))}
-    keys.sort_unstable_by {a,b=>
-        if a.hi!=b.hi {compare_num(a.hi,b.hi)}
-        else if a.lo!=b.lo {compare_num(a.lo,b.lo)}
-        else {compare_entries(files[a.id],files[b.id],Sort {})}
-    }
-    // Each swap places at least one entry in its final position.
-    let rank=std.buf.filled<u64>(files.len(),0)
-    for i in 0..files.len() {rank[keys[i].id]=i}
+    let scratch=Vec.filled<NameKey>(keys.len(),keys[0])
+    sort_prefixes(files,mut keys.view_of_mut(),mut scratch.view_of_mut(),0,0)
+    // Each key says which source slot belongs at this position. Mark the
+    // cycle in the keys themselves, avoiding a separate inverse permutation.
     for i in 0..files.len() {
-        while rank[i]!=i {
-            let at=rank[i]
-            files.swap(i,at)
-            rank[i]=rank[at]
-            rank[at]=at
+        let j=i
+        while keys[j].id!=i {
+            let from=keys[j].id
+            files.swap(j,from)
+            keys[j].id=j
+            j=from
         }
+        keys[j].id=j
     }
 }

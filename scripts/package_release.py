@@ -50,6 +50,10 @@ def included(folder):
         shutil.copyfile(local, dest)
 
 
+def hosted_runner():
+    return os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
+
+
 def smoke(exe):
     run(sys.executable, ROOT/"tests/smoke.py", exe)
 
@@ -115,21 +119,27 @@ def package_windows(temp):
     run(wix/"candle.exe", "-nologo", "-arch", "x64", "-out", obj, definition)
     run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
     # This branch runs only on a fresh GitHub-hosted VM.
-    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+    if hosted_runner():
         installed = Path(os.environ["LOCALAPPDATA"])/"Vena/Vena.exe"
         link = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Vena.lnk"
-        if installed.exists() or link.exists():
+        settings = installed.with_name("settings.json")
+        sentinel = b'{"version":1,"trial":"keep through uninstall"}'
+        if installed.exists() or link.exists() or settings.exists():
             raise SystemExit("Unexpected pre-existing install on the runner")
         run("msiexec.exe", "/i", msi, "/qn", "/norestart")
         try:
             if installed.read_bytes() != exe.read_bytes() or not link.is_file():
                 raise RuntimeError("Installer output differs from build")
             smoke(installed)
+            with settings.open("xb") as user_data:
+                user_data.write(sentinel)
         finally:
             run("msiexec.exe", "/x", msi, "/qn", "/norestart")
         if installed.exists() or link.exists():
             raise RuntimeError("Uninstall failed to remove app or shortcut")
-        print("Installed, launched and removed the per-user MSI")
+        if settings.read_bytes()!=sentinel:
+            raise RuntimeError("The uninstall changed preferences")
+        print("Installed, launched and removed the per-user MSI, keeping preferences")
     with zipfile.ZipFile(OUTPUT/"Vena-windows-x64.zip") as z:
         z.extractall(temp/"portable")
     smoke(temp/"portable/Vena.exe")
@@ -171,6 +181,21 @@ Description: Keyboard-driven graphical file explorer built with Blood
     run("dpkg-deb", "--root-owner-group", "--build", root, deb)
     run("dpkg-deb", "--extract", deb, temp/"installed")
     smoke(temp/"installed/usr/bin/vena")
+    if hosted_runner():
+        command = Path("/usr/bin/vena")
+        if command.exists() or command.is_symlink() or Path("/opt/vena").exists():
+            raise SystemExit("Unexpected pre-existing install on the runner")
+        run("sudo", "-n", "dpkg", "--install", deb)
+        try:
+            if command.resolve()!=Path("/opt/vena/vena") or command.read_bytes()!=exe.read_bytes():
+                raise RuntimeError("Debian package output differs from build")
+            run("desktop-file-validate", "/usr/share/applications/vena.desktop")
+            smoke(command)
+        finally:
+            run("sudo", "-n", "dpkg", "--remove", "vena")
+        if command.exists() or command.is_symlink() or Path("/opt/vena/vena").exists():
+            raise RuntimeError("Installed Debian files were left behind")
+        print("Installed, launched and removed the Debian package")
     run("tar", "-xzf", OUTPUT/"Vena-linux-x64.tar.gz", "-C", temp)
     smoke(temp/"Vena/vena")
 
@@ -185,12 +210,24 @@ def package_mac(temp):
     run("ditto", "-x", "-k", package, extracted)
     app = extracted/"Vena.app"
     run("codesign", "--verify", "--deep", "--strict", app)
+    run("iconutil", "-c", "iconset", app/"Contents/Resources/Vena.icns", "-o", temp/"verify.iconset")
+    if not (temp/"verify.iconset/icon_512x512@2x.png").is_file():
+        raise RuntimeError("Missing large application icon")
     smoke(app/"Contents/MacOS/Vena")
 
 
 def verify():
+    expected = ARTIFACTS.copy()
+    # Optional version-specific measurements stay outside all app packages.
+    data = ROOT / "benchmarks" / f"{VERSION}.zip"
+    if data.is_file() and not data.is_symlink():
+        with zipfile.ZipFile(data) as z:
+            if not {"README.md", "metadata.json", "report.html"} <= set(z.namelist()):
+                raise SystemExit("Incomplete performance report")
+        shutil.copyfile(data, OUTPUT / "Vena-benchmarks.zip")
+        expected.add("Vena-benchmarks.zip")
     files = sorted(OUTPUT.iterdir())
-    if {p.name for p in files} != ARTIFACTS:
+    if {p.name for p in files} != expected:
         raise SystemExit(f"Unexpected release files {files}")
     hashes = []
     for path in files:

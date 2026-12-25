@@ -359,3 +359,28 @@ test "startup can use a partial listing without losing a queued final reply" {
     assert none.keys.is_empty() && none.reply is .None
     assert q.results.try_recv() is .Ok(last) && !last.early && last.listing.files.len()==500
 }
+
+test "sorting by significant bytes handles common digits and nested prefix collisions" {
+    let source:Vec<Entry>=[]
+    for i in 0..12289u64 {
+        let j=i*1747%12289
+        let stub=match j%6 {
+            0=>"camera 020260003"
+            1=>"common series 0000000000000000000000000"
+            2=>"root/Subfolder abcdefghijklmnopqrst/Å/Group 42/"
+            3=>"report.xls.é.項目.資料.👓."
+            4=>"item00000000000000000000000000000000"
+            _=>"client 02024000000000000000000000000001234567"
+        }
+        let name="$stub${j%53} — long unchanging label ${j%7} number $j.jpg"
+        let flags=if j%3==0 {1u32}else{0u32}
+        source.push(Entry {name:name.clone(),key:lower(name),flags})
+    }
+    let expected=source.clone()
+    expected.sort_unstable_by {a,b=>compare_entries(a,b,Sort {})}
+    arrange(mut source,Sort {})
+    for i in 0..source.len() {assert expected[i].name==source[i].name}
+    let same=Vec.filled<Entry>(2048,Entry {name:"identical",key:"identical"})
+    arrange_names(mut same)
+    for item in same {assert item.name=="identical"}
+}
