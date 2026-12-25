@@ -58,15 +58,15 @@ def smoke(exe):
     run(sys.executable, ROOT/"tests/smoke.py", exe)
 
 
-def write_wix(filename, exe):
+def write_wix(filename, exe, *, prior_id=None):
     """Per-user only. No shell extensions, elevation or file associations."""
     upgrade = "7D206106-6F35-439C-9C51-4E41153251DF"
     def identity(name):
         return str(uuid.uuid5(uuid.UUID(upgrade), name)).upper()
     add = ET.SubElement
     top = ET.Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
-    product = add(top, "Product", Name="Vena", Id="*", Manufacturer="Mohatje", Version=VERSION,
-                  Language="1033", UpgradeCode=upgrade)
+    product = add(top, "Product", Name="Vena", Id=prior_id or "*", Manufacturer="Mohatje",
+                  Version="0.0.1" if prior_id else VERSION, Language="1033", UpgradeCode=upgrade)
     add(product, "Package", InstallerVersion="500", Compressed="yes", InstallScope="perUser",
         InstallPrivileges="limited")
     add(product, "MajorUpgrade", DowngradeErrorMessage="A newer Vena is already installed.")
@@ -108,43 +108,84 @@ def write_wix(filename, exe):
         if main:
             add(file, "Shortcut", Id="VenaShortcut", Directory="ProgramMenuFolder", Name="Vena",
                 WorkingDirectory="APPLICATIONFOLDER", Advertise="no", Icon="Vena.ico")
+    if prior_id:
+        # Only the disposable upgrade fixture has this file. A successful
+        # upgrade must remove it and leave the unowned settings file intact.
+        retired = filename.with_name("obsolete-test-file.txt")
+        retired.write_bytes(b"CI fixture")
+        _, unit = directory("")
+        add(unit, "File", Id="OldDocumentation", Name=retired.name, Source=str(retired))
     ET.ElementTree(top).write(filename, encoding="utf-8", xml_declaration=True)
+
+
+def compile_msi(temp, exe, msi, *, prior_id=None):
+    definition = temp/(msi.stem+".wxs")
+    obj = definition.with_suffix(".wixobj")
+    write_wix(definition, exe, prior_id=prior_id)
+    wix = Path(os.environ["WIX"])/"bin"
+    run(wix/"candle.exe", "-nologo", "-arch", "x64", "-out", obj, definition)
+    run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
+
+
+def exercise_msi(temp, exe, msi):
+    # Only called in a fresh hosted Windows VM. Never install on a developer PC.
+    import ctypes
+
+    installed = Path(os.environ["LOCALAPPDATA"])/"Vena/Vena.exe"
+    link = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Vena.lnk"
+    settings = installed.with_name("settings.json")
+    marker = installed.with_name("obsolete-test-file.txt")
+    sentinel = b'{"version":1,"trial":"keep through upgrade and uninstall"}'
+    if any(p.exists() for p in (installed, link, settings, marker)):
+        raise SystemExit("Unexpected pre-existing install on the runner")
+
+    previous = temp/"previous.msi"
+    prior_id = str(uuid.uuid4()).upper()
+    compile_msi(temp, exe, previous, prior_id=prior_id)
+    state = ctypes.windll.msi.MsiQueryProductStateW
+    state.argtypes = [ctypes.c_wchar_p]
+    state.restype = ctypes.c_int
+    code = "{"+prior_id+"}"
+    run("msiexec.exe", "/i", previous, "/qn", "/norestart")
+    try:
+        if state(code)!=5 or not marker.is_file() or not link.is_file():
+            raise RuntimeError("The previous-version fixture did not install")
+        with settings.open("xb") as user_data:
+            user_data.write(sentinel)
+        run("msiexec.exe", "/i", msi, "/qn", "/norestart")
+        try:
+            if state(code)!=-1 or marker.exists() or settings.read_bytes()!=sentinel:
+                raise RuntimeError("Upgrade did not replace the old product cleanly")
+            if installed.read_bytes()!=exe.read_bytes() or not link.is_file():
+                raise RuntimeError("Installer output differs from build")
+            run("powershell.exe", "-NonInteractive", "-NoProfile", "-Command",
+                "$ErrorActionPreference='Stop'; "
+                "$shell=New-Object -ComObject WScript.Shell; "
+                "$link=$shell.CreateShortcut($env:VENA_TEST_LINK); "
+                "if ($link.TargetPath -ne $env:VENA_TEST_TARGET) {throw 'Wrong target'}",
+                env=dict(os.environ,VENA_TEST_LINK=str(link),VENA_TEST_TARGET=str(installed)))
+            smoke(installed)
+        finally:
+            run("msiexec.exe", "/x", msi, "/qn", "/norestart")
+    finally:
+        if state(code)==5:
+            run("msiexec.exe", "/x", previous, "/qn", "/norestart")
+    if installed.exists() or link.exists():
+        raise RuntimeError("Uninstall failed to remove app or shortcut")
+    if settings.read_bytes()!=sentinel:
+        raise RuntimeError("The uninstall changed preferences")
+    print("Installed an earlier-version fixture, upgraded, launched and removed the MSI, keeping preferences")
 
 
 def package_windows(temp):
     exe = DIST/"Vena.exe"
     shutil.copyfile(windows(exe), OUTPUT/"Vena-windows-x64.zip")
-    definition = temp/"Vena.wxs"
-    obj = temp/"Vena.wixobj"
     msi = OUTPUT/"Vena-windows-x64.msi"
-    write_wix(definition, exe)
-    wix = Path(os.environ["WIX"])/"bin"
-    run(wix/"candle.exe", "-nologo", "-arch", "x64", "-out", obj, definition)
-    run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
+    compile_msi(temp, exe, msi)
     run(sys.executable, ROOT/"tests/icons_win.py", exe, msi)
     print(f"Windows package {msi.stat().st_size:,} bytes for {exe.stat().st_size:,} executable bytes")
-    # This branch runs only on a fresh GitHub-hosted VM.
     if hosted_runner():
-        installed = Path(os.environ["LOCALAPPDATA"])/"Vena/Vena.exe"
-        link = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Vena.lnk"
-        settings = installed.with_name("settings.json")
-        sentinel = b'{"version":1,"trial":"keep through uninstall"}'
-        if installed.exists() or link.exists() or settings.exists():
-            raise SystemExit("Unexpected pre-existing install on the runner")
-        run("msiexec.exe", "/i", msi, "/qn", "/norestart")
-        try:
-            if installed.read_bytes() != exe.read_bytes() or not link.is_file():
-                raise RuntimeError("Installer output differs from build")
-            smoke(installed)
-            with settings.open("xb") as user_data:
-                user_data.write(sentinel)
-        finally:
-            run("msiexec.exe", "/x", msi, "/qn", "/norestart")
-        if installed.exists() or link.exists():
-            raise RuntimeError("Uninstall failed to remove app or shortcut")
-        if settings.read_bytes()!=sentinel:
-            raise RuntimeError("The uninstall changed preferences")
-        print("Installed, launched and removed the per-user MSI, keeping preferences")
+        exercise_msi(temp, exe, msi)
     with zipfile.ZipFile(OUTPUT/"Vena-windows-x64.zip") as z:
         z.extractall(temp/"portable")
     smoke(temp/"portable/Vena.exe")
