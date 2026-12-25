@@ -241,28 +241,6 @@ uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFil
     return got;
 }
 
-// Keep at most one non-recursive change notification per visible pane.
-// Network shares are explicitly refreshed on focus, never watched on the UI thread.
-uint64_t vena_watch(const uint8_t *s,size_t n) {
-    if (n<3 || s[1]!=':') return 0;
-    wchar_t root[]={s[0],L':',L'\\',0};
-    if (GetDriveTypeW(root)!=DRIVE_FIXED) return 0;
-    wchar_t *path=extended(s,n,0);
-    if (!path) return 0;
-    HANDLE h=FindFirstChangeNotificationW(path,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME|
-        FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_ATTRIBUTES);
-    free(path);
-    return h!=INVALID_HANDLE_VALUE ? (uintptr_t)h : 0;
-}
-uint32_t vena_changed(uint64_t ref) {
-    HANDLE h=(HANDLE)(uintptr_t)ref;
-    DWORD status=WaitForSingleObject(h,0);
-    if (status==WAIT_TIMEOUT) return 0;
-    if (status!=WAIT_OBJECT_0 || !FindNextChangeNotification(h)) return 2;
-    return 1;
-}
-void vena_unwatch(uint64_t ref) { if (ref) FindCloseChangeNotification((HANDLE)(uintptr_t)ref); }
-
 // Honor the user's renderer environment. The override only spans window creation.
 void vena_software(uint32_t enable) {
     static BOOL overridden=FALSE;

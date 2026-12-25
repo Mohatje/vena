@@ -6,7 +6,7 @@
 // Blood's Win32 host owns its HWND and primary-button stream. The subclass
 // adds desktop-only events and never touches the host's internal structs.
 extern uint64_t blood_ui_post_event(uint64_t,uint64_t,uint64_t,int64_t,int64_t);
-enum { V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT };
+enum { V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT,V_WATCH };
 static struct {
     HWND hwnd;
     uint64_t host;
@@ -153,6 +153,65 @@ void vena_detach(void) {
     if (window.ole) OleUninitialize();
     clear_files();
     memset(&window,0,sizeof(window));
+}
+
+// The window owns the notification handles. A thread pool callback posts
+// only a hint. The main thread still consumes every change, including when
+// checking a cached listing before a queued hint arrives.
+typedef struct {
+    HANDLE change;
+    PTP_WAIT wait;
+} DirectoryWatch;
+
+static VOID CALLBACK directory_ready(PTP_CALLBACK_INSTANCE instance, PVOID host,
+                                     PTP_WAIT wait, TP_WAIT_RESULT status) {
+    (void)instance;
+    (void)wait;
+    if (status==WAIT_OBJECT_0)
+        blood_ui_post_event((uint64_t)(uintptr_t)host,V_WATCH,0,0,0);
+}
+
+// Network shares are explicitly refreshed on focus, never watched on the UI thread.
+uint64_t vena_watch(const uint8_t *s,size_t n) {
+    if (n<3 || s[1]!=':') return 0;
+    wchar_t root[]={s[0],L':',L'\\',0};
+    if (GetDriveTypeW(root)!=DRIVE_FIXED) return 0;
+    wchar_t *path=extended(s,n,0);
+    if (!path) return 0;
+    HANDLE h=FindFirstChangeNotificationW(path,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME|
+        FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_ATTRIBUTES);
+    free(path);
+    if (h==INVALID_HANDLE_VALUE) return 0;
+    DirectoryWatch *w=calloc(1,sizeof(*w));
+    if (!w) {FindCloseChangeNotification(h);return 0;}
+    w->change=h;
+    // Headless callers and a failed wait allocation retain regular polling.
+    if (window.host) {
+        w->wait=CreateThreadpoolWait(directory_ready,(PVOID)(uintptr_t)window.host,NULL);
+        if (w->wait) SetThreadpoolWait(w->wait,h,NULL);
+    }
+    return (uintptr_t)w;
+}
+int32_t vena_watch_descriptor(uint64_t ref) { (void)ref;return -1; }
+uint32_t vena_changed(uint64_t ref) {
+    DirectoryWatch *w=(DirectoryWatch*)(uintptr_t)ref;
+    if (!w) return 2;
+    DWORD status=WaitForSingleObject(w->change,0);
+    if (status==WAIT_TIMEOUT) return 0;
+    if (status!=WAIT_OBJECT_0 || !FindNextChangeNotification(w->change)) return 2;
+    if (w->wait) SetThreadpoolWait(w->wait,w->change,NULL);
+    return 1;
+}
+void vena_unwatch(uint64_t ref) {
+    DirectoryWatch *w=(DirectoryWatch*)(uintptr_t)ref;
+    if (!w) return;
+    if (w->wait) {
+        SetThreadpoolWait(w->wait,NULL,NULL);
+        WaitForThreadpoolWaitCallbacks(w->wait,TRUE);
+        CloseThreadpoolWait(w->wait);
+    }
+    FindCloseChangeNotification(w->change);
+    free(w);
 }
 
 static HRESULT shell_items(const uint8_t *s,size_t n,IShellItemArray **out) {

@@ -1,9 +1,10 @@
 """Alternate two or more release builds, with optional diagnostic probes.
 
-Inputs are Vena's generated fixtures. All non-operations tests are read-only.
-The operation suite creates a separate, automatically cleaned tree per run.
+Inputs are Vena's generated fixtures. File operations and external edit tests
+use separate disposable directories. Other tests are read-only.
 """
 import argparse
+from contextlib import ExitStack
 import csv
 from hashlib import sha256
 import json
@@ -19,6 +20,7 @@ import psutil
 
 import measure_media
 import perf
+import external_edits
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / ".local/fixtures"
@@ -44,6 +46,7 @@ CASES = {
 EXTRA = ("scroll1","scroll100","scroll4k","scroll_warp","idle1","idle100","idle_warp")
 DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "listing":"-listing", "keys":"-keys", "operations":"-ops"}
 DIAGNOSTIC.update({"fill_"+name:"-fill" for name in ("mixed","grid4k","camera","screens","uhd","space","clips","films4k")})
+DIAGNOSTIC.update({case:"-edits" for case in external_edits.COUNTS})
 DEFAULT = [*CASES,"scroll100","mixed"]
 
 
@@ -203,17 +206,23 @@ def compare(args):
            for name,path in targets.items() for case in args.cases}
     hashes={path:sha256(path.read_bytes()).hexdigest() for path in set(paths.values())}
     args.output.parent.mkdir(exist_ok=True,parents=True)
-    with args.output.open("x",newline="") as out:
+    with args.output.open("x",newline="") as out, ExitStack() as fixtures:
         writer=csv.writer(out)
         writer.writerow(["case","trial","slot","label","sha256","values","frames"])
         for c,case in enumerate(args.cases):
+            count=external_edits.COUNTS.get(case)
+            if count:
+                live=fixtures.enter_context(external_edits.directory(case))
             for i in range(1-args.warmup,args.rounds+1):
                 start=(i-1+c)%len(labels)
                 order=labels[start:]+labels[:start]
                 for pos,label in enumerate(order):
                     path=paths[label,case]
                     psutil.cpu_percent()
-                    data,frames=record(path,case)
+                    if count:
+                        data,frames=external_edits.observe(path,live,count,i)
+                    else:
+                        data,frames=record(path,case)
                     if "system_cpu_pct" not in data:
                         data["system_cpu_pct"]=psutil.cpu_percent()
                     writer.writerow([case,i,pos+1,label,hashes[path],json.dumps(data,sort_keys=True),

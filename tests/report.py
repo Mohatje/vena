@@ -42,6 +42,16 @@ def validate(case, group, values, frames):
         if not (values["entries"]==COUNTS[target] and values["cell_counts"]==values["assembled"]==expected
                 and 0<times[0] and times==sorted(times)):
             raise ValueError(f"Incorrect screen coverage {case}")
+    if group=="edits":
+        names=("create","write","replace","rename","add_64","remove_64","delete")
+        if not (len(frames)==values["edits"]==28 and min(frames)>0 and values["redraws"]>=28
+                and values["entries"]=={"changes1":1000,"changes50":50000}[case]
+                and values["edit_us"]==median(frames) and values["edit_p95_us"]==sorted(frames)[26]
+                and values["worst_us"]==max(frames) and values["writer_us"]<=values["edit_us"]):
+            raise ValueError(f"Incomplete edit sequence {case}")
+        for i,name in enumerate(names):
+            if not values[name+"_io_us"]<=values[name+"_us"]==median(frames[i::7]):
+                raise ValueError(f"Incorrect {name} timing {case}")
     if group=="desktop":
         if case.startswith("scroll"):
             if values["frames"]!=120 or values["top"]!=360:

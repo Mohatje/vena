@@ -161,7 +161,7 @@ tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{
  <summary>How to read these measurements</summary>
  <p>Each row compares the two builds on one machine. <b>n</b> counts runs per build, excluding warm-ups. Median is the middle value. p95 is the nearest-rank 95th percentile across runs, which can be the highest sample when n is small. A row for a frame p95 summarizes each run’s frame p95. The OS may keep files cached. Fresh processes do not simulate cold boots.</p>
  <p>For elapsed time, <b>2×</b> means 0.2.0 took half the time. For throughput the ratio is inverted. Change for coverage is in percentage points (pp). Memory is shown in MiB with percent change. Other counters have no preferred direction. A dash means a value was unavailable or a ratio would be undefined. Hover over numbers to see the observed range. Select a row for individual trials, then point to or focus a pair of bars to see both results and which build ran first.</p>
- <p>Desktop, idle and thumbnail timings use the packaged applications. Model, action, file operation, time-to-fill and motion tests use separate builds with probes. Rendered frames include readback. Motion records the fraction of visible tiles painted at successive inputs. The 16 ms interval is a minimum. The full library tests wait for every visible cell on each page.</p>
+ <p>Desktop, idle and thumbnail timings use the packaged applications. Model, action, file operation, external edit, time-to-fill and motion tests use separate builds with probes. Rendered frames include readback. Motion records the fraction of visible tiles painted at successive inputs. The 16 ms interval is a minimum. The full library tests wait for every visible cell on each page.</p>
  <p>See <code>README.md</code> in the archive for workload definitions, <code>metadata.json</code> for binary hashes, <code>summary.csv</code> for raw units and <code>raw/</code> for the individual runs. The report works offline.</p>
 </details>
 <footer id="machine"></footer>
@@ -174,7 +174,7 @@ const {rows,meta} = DATA;
 const suites = {
  desktop:"Desktop",idle:"Idle & resources",media:"Thumbnail grid",sizes:"Folder size",
  pages:"Page by page",library:"Full libraries",ultra:"Large UHD library",fill:"Time to fill",motion0:"Motion · unpaced",motion16:"Motion · 16 ms minimum",
- actions:"Rendered actions",models:"Models & search",operations:"File operations"
+ actions:"Rendered actions",models:"Models & search",operations:"File operations",edits:"External edits"
 };
 const cases = {
  start1:"Launch · 1k entries",start100:"Launch · 100k entries",open1:"Open · 1k entries",open100:"Open · 100k entries",
@@ -185,7 +185,7 @@ const cases = {
  films:"1,000 UHD videos",films4k:"1,000 UHD videos · 4K window",
  uhd:"64 UHD videos",space:"55 NASA library photos",clips:"20k HD videos",videos:"500 clips",warp:"50k mixed files · WARP",
  subset100:"100 mixed files",subset1000:"1k mixed files",subset10000:"10k mixed files",model1:"1k entries",model100:"100k entries",
- model_media:"50k mixed files",tree:"32,768 files in 273 folders",listing:"100k names",keys:"100k entries",operations:"Local operations"
+ model_media:"50k mixed files",tree:"32,768 files in 273 folders",listing:"100k names",keys:"100k entries",operations:"Local operations",changes1:"External edits · 1k",changes50:"External edits · 50k"
 };
 const highlights = [
  ["Desktop",[
@@ -208,7 +208,9 @@ const highlights = [
  ["models.model_media.sort_size_ns","Sort by size · 50k files"],
  ["models.tree.specific_ns","Search a tree · 32,768 files"],
  ["operations.operations.copy_files_96_ns","Copy 96 small files"],
- ["operations.operations.move_files_96_ns","Move 96 small files"]
+ ["operations.operations.move_files_96_ns","Move 96 small files"],
+ ["edits.changes1.edit_us","External edit to updated view · 1k"],
+ ["edits.changes50.edit_us","External edit to updated view · 50k"]
  ]],
  ["Thumbnails",[
  ["media.mixed.first_picture_us","First picture · 50k mixed files"],

@@ -26,9 +26,10 @@ PLAN = [
     ("pages", "walk_camera walk_space walk_screens walk_uhd walk_videos walk_subset1000 walk_subset10000", 7, 1),
     ("library", "walk_mixed walk_clips", 5, 0),
     ("ultra", "films4k walk_films", 7, 1),
+    ("edits", "changes1 changes50", 6, 0),
     ("fill", "fill_mixed fill_grid4k fill_camera fill_screens fill_uhd fill_space fill_clips fill_films4k", 20, 1),
 ]
-PROBES = {"explorer":"", "interactive":"-keys", "operations":"-ops", "listing":"-listing", "fill":"-fill"}
+PROBES = {"explorer":"", "interactive":"-keys", "operations":"-ops", "listing":"-listing", "edits":"-edits", "fill":"-fill"}
 HERE = Path(__file__).resolve().parent
 
 
@@ -81,7 +82,7 @@ def main():
         raise SystemExit("Use a new report directory or select unfinished suites")
     files = {"old":opts.old.resolve(),"new":opts.new.resolve()}
     describe(opts.output, files, opts.quick)
-    probe_kinds = {"models":["explorer","listing"],"actions":["interactive"],"operations":["operations"],"fill":["fill"]}
+    probe_kinds = {"models":["explorer","listing"],"actions":["interactive"],"operations":["operations"],"edits":["edits"],"fill":["fill"]}
     for label,source in (("old",opts.old_source),("new",opts.new_source)):
         for group in selected:
             for probe in probe_kinds.get(group,[]):

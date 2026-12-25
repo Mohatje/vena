@@ -60,6 +60,27 @@ fn green_picture() -> Raster {
     r
 }
 
+test "the first thumbnails and a clip start before bulk work, with margins last" {
+    let g=Gallery {}
+    g.prioritize()
+    for i in 0..20u64 {
+        let kind:Media=if i==16 {.Video} else {.Picture}
+        let bytes=if i==14 || i==17 || i==19 {1048576u64} else {1024u64}
+        g.order.push(Thumbnail {key:"$i",path:"$i",bytes,stamp:i,kind,epoch:1})
+    }
+    g.foreground=18
+    g.prioritize()
+    assert g.order[0].stamp==0 && g.order[1].stamp==16
+    for i in 2..12u64 {assert g.order[i].stamp==i}
+    assert g.order[12].stamp==14 && g.order[13].stamp==17
+    assert g.order[18].stamp==18 && g.order[19].stamp==19
+    let present=Vec.filled<bool>(20,false)
+    for item in g.order {
+        assert !present[item.stamp]
+        present[item.stamp]=true
+    }
+}
+
 test "a large folder plans one screen plus margins, and ignores old versions and links" {
     let s=State {}
     s.visit("fixtures")
@@ -243,6 +264,10 @@ test "fast video scroll anticipates one row without changing the displayed files
     s.tabs[0].panes[0].top=48
     g.prepare_at(s,grid_signature(s),1000000000)
     assert g.order[0].stamp==49 && g.last_scroll==0
+    let cold=if std.os.windows() {8u64} else {TILE_QUEUE}
+    assert g.dispatch_limit(16,1000000000)==cold && g.dispatch_limit(4,1000000000)==TILE_QUEUE
+    g.receive(Produced {key:"stale",kind:.Video})
+    assert g.videos==1 && g.dispatch_limit(16,1000000000)==TILE_QUEUE
 
     s.tabs[0].panes[0].top=54
     g.prepare_at(s,grid_signature(s),1020000000)

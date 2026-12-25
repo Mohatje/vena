@@ -31,7 +31,7 @@ def build(source, probe, output, interval_ms=16, rounds=128):
         path = folder/"src/main.blood"
         content = path.read_text(encoding="utf-8")
         assert content.count("pub fn main() -> u8 {") == 1
-        if probe in ("interactive", "session"):
+        if probe in ("interactive", "session", "edits"):
             timing = folder/"src/timing.blood"
             code = timing.read_text(encoding="utf-8")
             code = code.replace("if s.active().path!=s.launch {return 0}",
@@ -42,7 +42,10 @@ def build(source, probe, output, interval_ms=16, rounds=128):
             if probe == "session":
                 handler = "session_frame"
                 shutil.copyfile(ROOT/"tests/interactive_probe.blood", folder/"src/interactive.blood")
-            timing.write_text(code.split(boundary)[0] + "    "+handler+"(mut stats,mut s,sh,mut scene)\n}\n", encoding="utf-8")
+            call = handler+"(mut stats,mut s,sh,mut scene)"
+            if probe == "edits":
+                call = "observe_frame(mut stats,mut s,sh)"
+            timing.write_text(code.split(boundary)[0] + "    "+call+"\n}\n", encoding="utf-8")
         elif probe == "fill":
             from pace import instrument_fill
             instrument_fill(path)
@@ -72,7 +75,7 @@ def build(source, probe, output, interval_ms=16, rounds=128):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("probe", choices=["explorer","listing","interactive","session","preview","decoder","operations","motion","fill"])
+    parser.add_argument("probe", choices=["explorer","listing","interactive","session","edits","preview","decoder","operations","motion","fill"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--interval-ms",type=int,choices=range(0,51),default=16)

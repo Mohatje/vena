@@ -1,9 +1,12 @@
 namespace vena
 
+const WATCH_INTERVAL:u64=180
 struct Watch {
     path:str = ""
     handle:u64 = 0
     dirty:bool = false
+    bound:bool = false
+    polled:bool = false
 }
 fn close_watches(mut s:State) needs {Native} {
     s.recent.close()
@@ -17,6 +20,7 @@ fn close_watches(mut s:State) needs {Native} {
 fn poll_watch(mut s:State,side:u64) needs {Native} {
     let h=s.watches[side].handle
     if h==0 {return}
+    s.watches[side].polled=true
     let code=Native.changed(h)
     if code==0 {return}
     if code==2 {Native.unwatch(h);s.watches[side].handle=0}
@@ -89,7 +93,7 @@ fn watch_visible(mut s:State) -> bool needs {Native} {
     let restored=use_history(mut s)
     let t=s.tab
     let poll=s.now_ms>=s.next_watch
-    if poll {s.next_watch=s.now_ms+180}
+    if poll {s.next_watch=s.now_ms+WATCH_INTERVAL}
     // Check an outgoing watch before replacing it, in case the new tab
     // inherited a snapshot from this very pane since the last poll.
     for side in 0..2u64 {
@@ -121,4 +125,67 @@ fn watch_visible(mut s:State) -> bool needs {Native} {
         }
     }
     restored
+}
+
+// The platform only queues a wake-up. Re-read the current handles so an
+// event queued for a prior tab or a closed pane cannot refresh the wrong one.
+const DIRECTORY_EVENT:u32=211
+struct WatchSignals {
+    left:Option<ui.FdWake> = .None
+    right:Option<ui.FdWake> = .None
+    pending:bool = false
+    after:u64 = 0
+    interval:u64 = 0
+    last:u64 = 0
+}
+
+priv fn close_fd(mut source:Option<ui.FdWake>) needs {ui.WindowHost} {
+    let old=std.mem.replace(mut source,Option<ui.FdWake>.None)
+    if move old is .Some(fd) {fd.close()}
+}
+
+priv fn bind_fd(mut source:Option<ui.FdWake>,mut w:Watch,sh:ui.Window) needs {Native,ui.WindowHost} {
+    // A replacement may reuse either the pointer or the descriptor number.
+    // Each replacement starts with a fresh registration marker.
+    if w.handle==0 || !w.bound {
+        if source is .Some(_) {close_fd(mut source)}
+        if w.handle!=0 {
+            source=sh.watch_fd(Native.watch_descriptor(w.handle),DIRECTORY_EVENT)
+            w.bound=true
+        }
+    } else if w.polled && source is .Some(fd) {
+        let _=fd.rearm()
+    }
+    w.polled=false
+}
+
+fn WatchSignals.listen(mut hints:WatchSignals,mut s:State,sh:ui.Window) needs {Native,ui.WindowHost} {
+    if std.os.windows() {return}
+    bind_fd(mut hints.left,mut s.watches[0],sh)
+    bind_fd(mut hints.right,mut s.watches[1],sh)
+}
+fn WatchSignals.close(mut hints:WatchSignals) needs {ui.WindowHost} {
+    close_fd(mut hints.left)
+    close_fd(mut hints.right)
+}
+
+// Check the first edit and one immediate follow-up. Editors often
+// write a temporary file before renaming it over the original.
+// Back off while a build is still producing files. More notifications
+// cannot postpone a check that has already been scheduled.
+fn WatchSignals.ready(mut hints:WatchSignals,now:u64,entries:u64) -> bool {
+    if !hints.pending || now<hints.after {return false}
+    hints.pending=false
+    let ceiling=if entries<=4096 {32u64} else {WATCH_INTERVAL}
+    hints.interval=if hints.last==0 || now-hints.last>=220 {
+        0u64
+    } else if hints.interval==0 {12u64} else {std.num.min(ceiling,hints.interval*2)}
+    hints.last=now
+    hints.after=now+hints.interval
+    true
+}
+fn WatchSignals.pause(hints:WatchSignals,now:u64,normal:u64) -> u64 {
+    if !hints.pending {return normal}
+    if now>=hints.after {return 0}
+    std.num.min(normal,hints.after-now)
 }

@@ -1,0 +1,88 @@
+namespace vena
+
+test "directory signals catch a follow-up save and bound continuous writes" {
+    let events=WatchSignals {}
+    assert !events.ready(200,1000) && events.pause(200,350)==350
+    events.pending=true
+    assert events.ready(201,1000) && events.interval==0
+    assert !events.ready(201,1000)
+    events.pending=true
+    assert events.ready(202,1000)
+    events.pending=true
+    assert !events.ready(203,1000) && events.pause(203,350)==11
+    assert events.pause(203,2)==2
+    events.pending=true
+    assert events.pause(214,350)==0 && events.ready(214,1000)
+    assert !events.pending && events.pause(250,350)==350
+    for _i in 0..8u64 {
+        events.pending=true
+        let now=events.after
+        assert events.ready(now,1000)
+    }
+    assert events.interval==32
+    for _i in 0..8u64 {
+        events.pending=true
+        let now=events.after
+        assert events.ready(now,50000)
+    }
+    assert events.interval==WATCH_INTERVAL
+    events.pending=true
+    assert events.ready(5000,50000) && events.interval==0
+}
+
+priv fn finish_watch_test() needs {Native} {
+    if std.os.windows() {Native.detach()}
+}
+
+test "native directory events wake the Blood window, rearm and follow a replacement watch" {
+    provide { Native, ui.WindowHost, std.sys.Host } {
+        let temp=std.r#test.TempDir.with_prefix("vena-watch")?
+        let root=sys_path(9,temp.path())
+        defer temp.close_quiet()
+        let mode:ui.SurfaceMode=if std.os.windows() {
+            .Standard {start_hidden:true}
+        } else {.Headless {scale:.Scale1x}}
+        let sh=ui.Window.open(800.0,480.0,"Vena watch test",.Dark,mode)
+        assert sh.is_open()
+        defer sh.close()
+        if std.os.windows() {assert Native.attach(sh.host_handle())==0}
+        defer finish_watch_test()
+        // Opt into custom events on a headless Linux window.
+        assert sh.post_event(201,0,0,0)
+        let scene=ui.Scene.open<Msg>(512,800.0,480.0)
+        scene.prefer(.Instant)
+        let events=std.buf.filled<ui.engine.HostEvent>(64,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
+        let s=State {}
+        defer close_watches(mut s)
+        let hints=WatchSignals {}
+        defer hints.close()
+        for pass in 0..2u64 {
+            let path=join(root,"Folder $pass")
+            assert Native.create(path,1)==0
+            s.tabs[0].panes[0].path=path.clone()
+            s.watches[0]=Watch {handle:Native.watch(path),path:path.clone()}
+            assert s.watches[0].handle!=0
+            hints.listen(mut s,sh)
+            for i in 0..6u64 {
+                assert Native.create(join(path,"Edit $i"),1)==0
+                let arrived=false
+                for _tick in 0..100u64 {
+                    let n={
+                        let dest=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
+                        sh.poll_window(30,mut dest,mut scene,ui.OutlineText {})
+                    }
+                    for j in 0..n {
+                        if events[j].kind==DIRECTORY_EVENT {arrived=true}
+                    }
+                    if arrived {break}
+                }
+                assert arrived
+                poll_watch(mut s,0)
+                assert s.active().refresh && s.watches[0].handle!=0
+                s.tabs[0].panes[0].refresh=false
+                hints.listen(mut s,sh)
+            }
+            close_watches(mut s)
+        }
+    }
+}

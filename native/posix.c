@@ -311,6 +311,10 @@ uint64_t vena_watch(const uint8_t *s,size_t n) {
     }
     return (uintptr_t)w;
 }
+int32_t vena_watch_descriptor(uint64_t ref) {
+    Watch *w=(Watch*)(uintptr_t)ref;
+    return w?w->events:-1;
+}
 uint32_t vena_changed(uint64_t ref) {
     Watch *w=(Watch*)(uintptr_t)ref;
 #ifdef __APPLE__

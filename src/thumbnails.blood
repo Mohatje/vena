@@ -219,15 +219,16 @@ fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool) -> str {
 fn Gallery.prioritize(mut g:Gallery) {
     // Start the first visible clip alongside the first photo. Windows can
     // initialize the video decoder while the remaining pictures are loading.
-    let fixed=1u64
     for i in 0..g.foreground {
         if g.order[i].kind is .Video {
             if i>1 {g.order.swap(1,i)}
-            if i>=1 {fixed=2}
             break
         }
     }
-    // Start larger visible items early to overlap them with cheaper decodes.
+    // Protect the first wave of tiles. Sorting every large image to the
+    // front can leave a grid blank until the slowest decodes get going.
+    // Overlap larger files in the remaining queue with cheaper decodes.
+    let fixed=std.num.min(12u64,g.foreground)
     for i in fixed..g.foreground {
         if g.order[i].bytes>=524288 {
             if i>fixed {g.order.swap(fixed,i)}
@@ -278,6 +279,10 @@ fn Gallery.dispatch_limit(g:Gallery,readers:u64,now:u64) -> u64 {
     // Limit stale work while moving. Clear the limit even when the last
     // wheel event is the final input, so the remaining files fill normally.
     if now<g.scroll_deadline {return std.num.clamp(readers,1u64,8u64)}
+    // Avoid starting every Media Foundation reader at once in a cold
+    // video grid. The first video reply (including a miss) lifts this limit.
+    if std.os.windows() && readers>=8 && g.foreground>=4 && g.videos==0 &&
+        g.order[0].kind is .Video && g.order[1].kind is .Video {return 8}
     if g.order.len()>g.foreground+24 && readers>=8 {return TILE_BOOT}
     TILE_QUEUE
 }
