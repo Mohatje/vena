@@ -149,7 +149,7 @@ fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
         for i in 0..s.tabs[t].panes.len() {
             let req=s.tabs[t].panes[i].pending
             if req.id==0 || req.sent {continue}
-            let work=Work {id:req.id,path:req.to.path.clone(),order:s.tabs[t].panes[i].order,
+            let work=Work {id:req.id,path:req.to.path.clone(),order:s.read_order(s.tabs[t].panes[i]),
                 search:req.to.search.clone(),hidden:s.hidden,early:req.how is .Open && req.to.focus==""}
             if req.sort_only {work.sort=.Some(sort_input(s.tabs[t].panes[i].files,work.order.by))}
             if jobs.try_send(move work) is .Ok(_) { s.tabs[t].panes[i].pending.sent=true }
@@ -177,15 +177,17 @@ fn accept(mut s:State,move reply:Reply) -> bool {
                 reveal(mut s,t,i)
                 return true
             }
-            if s.tabs[t].panes[i].order.by!=reply.order.by {
-                reply.listing.index=order_index(reply.listing.files,s.tabs[t].panes[i].order.by)
+            let order=s.read_order(s.tabs[t].panes[i])
+            if order.by!=reply.order.by {
+                reply.listing.index=order_index(reply.listing.files,order.by)
             }
             let keep_view=s.tabs[t].panes[i].keep_current_view()
             let previous=s.tabs[t].panes[i]
             let new_location=reply.listing.error=="" && !(previous.pending.how is .Reload)
             let leaving_search=previous.search!="" && previous.pending.to.search==""
-            let entering=reply.listing.error=="" && (previous.pending.to.path!=previous.path || leaving_search)
-            let changed=s.tabs[t].panes[i].finish(reply.id,move reply.listing,s.hidden,if reply.early {.Partial}else{.Complete})
+            let entering=reply.listing.error=="" && !(previous.pending.how is .Restore) &&
+                (previous.pending.to.path!=previous.path || leaving_search)
+            let changed=s.tabs[t].panes[i].finish(reply.id,move reply.listing,s.hidden,if reply.early {.Partial}else{.Complete},.Some(order))
             if entering && changed {
                 let mode=s.view_for(s.tabs[t].panes[i].path)
                 s.tabs[t].panes[i].display=mode

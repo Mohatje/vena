@@ -66,7 +66,7 @@ fn preview(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                 if std.os.windows() && has_icon_file(e) && !s.inspect.texture.is_none() {
                     v.image("app",ui.Size {w:16.0,h:16.0},s.inspect.texture)
                 } else {entry_icon(mut v,e,k)}
-                line_text(mut v,"title",leaf(e.name),.Fill,k.text,12.5,ui.FACE_SEMIBOLD)
+                line_text(mut v,"title",if s.names.preview==e.name {s.names.title.clone()} else {leaf(e.name)},.Fill,k.text,12.5,ui.FACE_SEMIBOLD)
             } else { txt(mut v,"label","Preview",k.muted,12.0); v.space() }
             tool(mut v,"close","close",.Do(.Preview),k,.Plain,20.0)
         }

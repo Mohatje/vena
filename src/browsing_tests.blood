@@ -1,0 +1,126 @@
+namespace vena
+
+fn example_root() -> str {
+    if std.os.windows() {"C:\\Exports"} else {"/tmp/Exports"}
+}
+
+test "folder sort travels with the directory and survives view changes, failures and old settings" {
+    let a=example_root()
+    let b=join(a,"B")
+    let s=State {}
+    s.visit(a.clone())
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    act(mut s,.SortSize)
+    assert s.active().row(1).name=="todo.md"
+    set_display(mut s,.Tiles)
+    let size=Sort {by:.Size,desc:true}
+    assert s.sort_for(a)==size && s.views.len()==1
+    assert s.sort_for(join(a,""))==size && s.sort_for(b)==Sort {}
+    s.visit(b.clone())
+    assert s.read_order(s.active())==Sort {} && s.active().order==size
+    assert accept(mut s,Reply {id:s.seq,listing:Listing {error:"unavailable"}})
+    assert s.active().path==a && s.active().order==size
+    s.visit(b.clone())
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    assert s.active().display is .Details && s.active().order==Sort {}
+    assert s.active().row(1).name=="readme.md"
+    act(mut s,.SortName)
+    s.history(true)
+    assert s.read_order(s.active())==size
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    assert s.active().display is .Tiles && s.active().applied==size
+    assert s.active().row(1).name=="todo.md"
+    let json=std.json.encode(settings(s))
+    let prefs:Settings=std.json.decode(json) ?? Settings {version:0}
+    let next=State {}
+    apply_settings(mut next,prefs)
+    assert next.sort_for(a)==size && next.sort_for(b).by is .Name && next.sort_for(b).desc
+    next.add_tab(a.clone())
+    assert next.active().order==size && next.active().display is .Tiles
+    assert accept(mut next,Reply {id:next.seq,listing:sample(),early:true})
+    act(mut next,.ResetSort)
+    assert accept(mut next,Reply {id:next.seq,listing:sample(),order:size})
+    assert next.active().order==Sort {} && next.sort_for(a)==Sort {} && next.sort_for(b).desc
+    assert next.view_for(a) is .Tiles
+    set_display(mut next,.Details)
+    assert next.views.len()==1
+    let legacy="{\"version\":1,\"views\":[{\"path\":${std.json.encode(a)},\"mode\":\"gallery\"}],\"details\":{\"numbers\":false}}"
+    let old:Settings=std.json.decode(legacy) ?? Settings {version:0}
+    let upgraded=State {}
+    apply_settings(mut upgraded,old)
+    assert old.version==1 && upgraded.details.search_location && !upgraded.details.numbers
+    assert upgraded.view_for(a) is .Gallery && upgraded.sort_for(a)==Sort {}
+}
+
+test "search sorts by filename or location, opens the full path and keeps its temporary order on Back" {
+    let root=example_root()
+    let s=State {width:590.0,bar:false,peek:false}
+    s.visit(root.clone())
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    act(mut s,.SortSize)
+    s.go(Spot {path:root.clone(),search:"*.md"})
+    let results=Listing {files:[
+        Entry {name:join("Zoo","a.md"),key:"a.md"},
+        Entry {name:join("Zoo","b.md"),key:"b.md"},
+        Entry {name:join("alpha","z.md"),key:"z.md"}
+    ]}
+    assert accept(mut s,Reply {id:s.seq,listing:results.clone()})
+    let m=pane_layout(s,s.active())
+    assert s.active().order==Sort {} && detail_plan(s,s.active(),m).width[6]>=74.0
+    field_toggle(mut s,6)
+    assert !field_visible(s,s.active(),6)
+    field_toggle(mut s,6)
+    assert !s.details.fields[6].enabled && field_visible(s,s.active(),6)
+    s.open_selected()
+    assert s.open_target==join(root,join("Zoo","a.md"))
+    act(mut s,.SortField(6))
+    assert s.active().row(0).name==join("alpha","z.md")
+    assert s.sort_for(root).by is .Size
+    s.up()
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    assert s.active().order.by is .Size && !field_visible(s,s.active(),6)
+    s.history(false)
+    assert s.read_order(s.active()).by is .Location
+    assert accept(mut s,Reply {id:s.seq,listing:move results})
+    assert s.active().order.by is .Location && s.active().row(0).name==join("alpha","z.md")
+}
+
+test "narrow details, lists and search results preserve distinguishing endings and original targets" {
+    provide { Native, ui.WindowHost } {
+        let s=State {width:590.0,height:480.0}
+        let sh=ui.Window.open(s.width,s.height,"Vena filenames",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        let data=Listing {}
+        let tags=["Draft","Approved","Withdrawn","写真"]
+        for tag in tags {
+            let name="October — Publications — Quarterly project report — Illustrated export — $tag.pdf"
+            data.files.push(Entry {name:name.clone(),key:lower(name)})
+        }
+        let root=example_root()
+        s.visit(root.clone())
+        assert accept(mut s,Reply {id:s.seq,listing:data.clone()})
+        for mode in [Display.Details,Display.List] {
+            set_display(mut s,mode)
+            paint(mut s,mut sh,mut scene)
+            let cache=s.names.table[0]
+            for i in 0..4u64 {
+                let shown=cache.label(s.active().row(i))
+                assert shown.contains("…") && shown.ends_with("${tags[i]}.pdf")
+                assert sh.measure_bytes(shown,12.5,ui.FACE_MEDIUM,[])<=cache.room
+                assert s.active().row(i).name==data.files[i].name
+            }
+        }
+        let rel=join("Publications","Winter")
+        for i in 0..4u64 {data.files[i].name=join(rel,data.files[i].name)}
+        set_display(mut s,.Details)
+        s.go(Spot {path:root.clone(),search:"pdf"})
+        assert accept(mut s,Reply {id:s.seq,listing:move data})
+        paint(mut s,mut sh,mut scene)
+        let e=s.active().row(0)
+        let cache=s.names.table[0]
+        assert cache.label(e).starts_with("Oct") && cache.label(e).ends_with("Draft.pdf")
+        assert cache.place(s.active(),e).ends_with("Winter")
+        assert s.active().target()==join(root,e.name)
+    }
+}

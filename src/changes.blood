@@ -75,11 +75,18 @@ struct Job {
     // payloads, even our own round trips, must still be deduplicated.
     local_siblings:bool = false
     dest:str = ""
+    policy:CollisionPolicy = .Both
+    overrides:Map<str,CollisionPolicy> = Map.new()
     undo:Batch = Batch {}
     sequence:u64 = 0
 }
 struct Outcome {
     kind:Change
+    total:u64 = 0
+    details:ReportItems = ReportItems {}
+    declined:u64 = 0
+    matches:Vec<u64> = []
+    review:Option<Job> = .None
     undo:Batch = Batch {}
     completed:u64 = 0
     skipped:u64 = 0
@@ -93,7 +100,8 @@ fn Outcome.record(mut result:Outcome,move item:Record) {
     result.undo.weight+=1+item.contents.len()+item.token.len()/96
     result.undo.items.push(move item)
 }
-fn Outcome.problem(mut result:Outcome,path:str,why:str) {
+fn Outcome.problem(mut result:Outcome,path:str,why:str,to:str="") {
+    result.details.add(path,to,.Failed,why)
     if result.issue=="" { result.issue="${leaf(path)} · $why" }
     result.skipped+=1
 }
@@ -261,7 +269,35 @@ fn occupied_names(dir:str) -> Set<str> needs {Native} {
     names
 }
 
-fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native,std.tasks.Tasks} {
+struct Attempt {
+    target:str = ""
+    skipped:bool = false
+}
+
+fn attempt(job:Job,source:str,mut r:Outcome) needs {Native,std.tasks.Tasks} {
+    let change=Attempt {}
+    let kept=r.kept
+    let why=apply_one(job,source,mut r,mut change)
+    if change.skipped {
+        r.skipped+=1
+        r.declined+=1
+        r.details.add(source,change.target,.Skipped,"Name already exists")
+    } else if why=="" {
+        r.completed+=1
+        if job.kind is .Trash {r.details.add(source,"",.Done)}
+        else {r.details.add(source,r.file,if r.kept>kept {.Both} else {.Done})}
+    } else {
+        if change.target=="" {
+            if job.kind is .Copy | .Move {change.target=join(job.dest,leaf(source))}
+            else if job.kind is .Rename {change.target=job.dest.clone()}
+        }
+        let path=if source=="" {job.dest.clone()} else {source.clone()}
+        if Native.stopped()==0 {r.problem(path,why,change.target)}
+        else {r.details.add(path,change.target,.Interrupted,why)}
+    }
+}
+
+fn apply_one(job:Job,source:str,mut r:Outcome,mut change:Attempt) -> str needs {Native,std.tasks.Tasks} {
     let kind=job.kind
     let dest=job.dest
     if kind is .NewFile | .NewFolder {
@@ -300,6 +336,11 @@ fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native,std.tasks.Ta
     if !(kind is .Rename) {
         let taken:Set<str>=Set.new()
         while status_of(to).error==0 {
+            if index==1 && job.decision(source) is .Skip {
+                change.skipped=true
+                change.target=move to
+                return ""
+            }
             if index==12 {taken=occupied_names(dest)}
             loop {
                 if Native.stopped()!=0 {return "Cancelled"}
@@ -312,6 +353,7 @@ fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native,std.tasks.Ta
             }
         }
     }
+    if index>1 {change.target=to.clone()}
     if kind is .Rename | .Move {
         let code=Native.relocate(source,to)
         if code==0 {
@@ -389,33 +431,35 @@ fn selected_roots(paths:Vec<str>) -> Vec<str> {
 fn execute(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
     let r=Outcome {kind:job.kind,sequence:job.sequence,undo:Batch {kind:job.kind}}
     if job.kind is .Undo {
+        r.total=job.undo.items.len()
         r.undo.kind=job.undo.kind
         while !job.undo.items.is_empty() {
             let item=job.undo.items.pop() ?? Record {how:.Remove}
             if Native.stopped()!=0 { r.cancelled=true; r.record(move item);continue }
             let why=undo_one(item)
+            let target=if item.how is .Remove {""} else {item.original.clone()}
             if why=="" {
+                r.details.add(item.current,target,.Done)
                 r.file=item.original.clone()
                 r.completed+=1
             } else {
                 let name=if item.current!="" {item.current.clone()} else {item.original.clone()}
-                r.problem(name,why)
+                r.problem(name,why,if item.current=="" {""} else {target})
                 r.record(move item)
             }
             Native.checkpoint(r.completed+r.skipped)
         }
         r.undo.items.reverse()
     } else if job.kind is .NewFile | .NewFolder {
-        let why=apply_one(job,"",mut r)
-        if why=="" {r.completed=1} else {r.problem(job.dest,why)}
+        r.total=1
+        attempt(job,"",mut r)
     } else {
         let siblings=job.paths.len()<=1 || (job.local_siblings && job.listed.len()==job.paths.len())
         let paths=if siblings {std.mem.replace(mut job.paths,[])} else {selected_roots(job.paths)}
+        r.total=paths.len()
         for path in paths {
             if Native.stopped()!=0 {r.cancelled=true;break}
-            let issue=apply_one(job,path,mut r)
-            if issue=="" {r.completed+=1}
-            else if Native.stopped()==0 {r.problem(path,issue)}
+            attempt(job,path,mut r)
             Native.checkpoint(r.completed+r.skipped)
         }
     }
@@ -425,7 +469,7 @@ fn execute(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
 fn change_worker(jobs:std.sync.Channel<Job>,done:std.sync.Channel<Outcome>,host:std.sync.Atomic<u64>) needs {Native,std.tasks.Tasks} {
     loop {
         let job=try {jobs.recv()?} catch {std.sync.ChannelClosed {}=>break}
-        let result=execute_batch(move job)
+        let result=run_job(move job,true)
         if done.send(move result) is .Err(_) {break}
         wake(host.load(.Acquire))
     }

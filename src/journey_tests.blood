@@ -85,6 +85,11 @@ test "keyboard to worker to both panes on a real directory" {
         assert s.tabs[0].panes[1].rows.len()==1
         assert std.sys.Fs.read_text(join(incoming,"project.txt"))?=="same data"
         press(mut s,sh,mut scene,ui.engine.HOST_KEY_F6,2)
+        let _=transfers(mut s,q.writes,q.done)
+        q.service(s)
+        let _=transfers(mut s,q.writes,q.done)
+        assert s.mode is .Conflict
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
         drain(mut s,q)
         assert s.tabs[0].panes[1].rows.len()==2
         assert s.active().rows.len()==1

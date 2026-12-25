@@ -46,6 +46,22 @@ def build(source, probe, output, interval_ms=16, rounds=128):
             if probe == "edits":
                 call = "observe_frame(mut stats,mut s,sh)"
             timing.write_text(code.split(boundary)[0] + "    "+call+"\n}\n", encoding="utf-8")
+        elif probe == "showcase":
+            # The release executable has no demo actions. The probe steps the
+            # same event loop in a private checkout and records settled frames.
+            content = content.replace("prepare_scene(mut s,o.scene)", "prepare_showcase(mut s,o.scene)")
+            begin = content.index("                if !sh.screenshot(o.shot)")
+            end = content.index("            if std.perf.now_ns() - start", begin)
+            capture = """                if !s.transfer.active || s.mode is .Conflict {
+                    if !sh.screenshot("${o.shot}-$frame_index.png") {return 4}
+                    if !showcase_step(mut s,sh,mut scene,o.scene,frame_index) {return 0}
+                    frame_index+=1
+                    scene.invalidate()
+                    continue
+                }
+            }
+"""
+            path.write_text(content[:begin] + capture + content[end:], encoding="utf-8")
         elif probe == "fill":
             from pace import instrument_fill
             instrument_fill(path)
@@ -82,7 +98,7 @@ def build(source, probe, output, interval_ms=16, rounds=128):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("probe", choices=["explorer","listing","interactive","session","edits","preview","decoder","operations","motion","fill","names","find","desktop"])
+    parser.add_argument("probe", choices=["explorer","listing","interactive","session","edits","preview","decoder","operations","motion","fill","names","find","desktop","showcase"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--interval-ms",type=int,choices=range(0,51),default=16)

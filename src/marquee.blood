@@ -41,7 +41,7 @@ fn measure_press(s:State,sh:ui.Window,x:f32,y:f32) -> f32 needs {ui.WindowHost} 
     if p.grid() {return 0.0}
     if row_at(s,side,x,y) is .Some(i) {
         let size=if s.compact || p.matrix() {12.5f32} else {13.0f32}
-        return sh.measure_bytes(p.row(i).name,size,if i==p.cursor {ui.FACE_MEDIUM} else {ui.FACE_REGULAR},[])
+        return sh.measure_bytes(s.names.table[side].label(p.row(i)),size,if i==p.cursor {ui.FACE_MEDIUM} else {ui.FACE_REGULAR},[])
     }
     0.0
 }

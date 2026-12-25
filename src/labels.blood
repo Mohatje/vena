@@ -1,0 +1,124 @@
+namespace vena
+
+// Only paint the abbreviated text. File commands and selection always use
+// Entry.name, including the complete relative path for a search result.
+fn short_label(sh:ui.Window,value:str,room:f32,size:f32,face:u8) -> str needs {ui.WindowHost} {
+    if value=="" || value.len().to_f32()*(size+2.0)<=room || sh.measure_bytes(value,size,face,[])<=room {
+        return value.clone()
+    }
+    let low=1u64
+    let high=std.num.min(value.len()-1,512u64)
+    let best="…"
+    while low<=high {
+        let n=(low+high)/2
+        // Reserve a little more space for the distinctive ending. Choose
+        // UTF-8 boundaries on both sides, even with multi-byte extensions.
+        let front=(n*2)/5
+        let a=std.text.floor_char_boundary(value,front)
+        let b=std.text.floor_char_boundary(value,value.len()-(n-front))
+        if a>=b {high=n-1;continue}
+        let candidate="${value[0..a]}…${value[b..value.len()]}"
+        if sh.measure_bytes(candidate,size,face,[])<=room {best=move candidate;low=n+1}
+        else {high=n-1}
+    }
+    best
+}
+
+struct RowText {
+    name:str = ""
+    location:str = ""
+}
+
+struct NameCache {
+    room:f32 = 0.0
+    size:f32 = 0.0
+    location:f32 = 0.0
+    zoom:u64 = 0
+    search:bool = false
+    icons:bool = false
+    cells:Map<str,RowText> = Map.new()
+    top:u64 = 0
+    end:u64 = 0
+    snapshot:u64 = 0
+    revision:u64 = 0
+}
+struct Names {
+    table:[NameCache;8] = [NameCache {},NameCache {},NameCache {},NameCache {},NameCache {},NameCache {},NameCache {},NameCache {}]
+    preview:str = ""
+    title:str = ""
+    peek:f32 = 0.0
+    zoom:u64 = 0
+}
+
+fn NameCache.label(cache:NameCache,e:Entry) -> str {
+    if cache.cells.lookup(e.name) is .Some(cell) {return cell.name.clone()}
+    if cache.search {leaf(e.name)} else {e.name.clone()}
+}
+fn NameCache.place(cache:NameCache,p:Pane,e:Entry) -> str {
+    if cache.cells.lookup(e.name) is .Some(cell) && cell.location!="" {return cell.location.clone()}
+    item_location(p,e)
+}
+
+fn prepare_table(mut cache:NameCache,s:State,p:Pane,m:Layout,sh:ui.Window) needs {ui.WindowHost} {
+    let details=p.display is .Details
+    let search=p.search!=""
+    let size=if s.compact || !details {12.5f32} else {13.0f32}
+    let room=(m.pane-14.0)/m.cols.to_f32()-35.0
+    let location=0.0f32
+    if details {
+        let plan=detail_plan(s,p,m)
+        room-=2.0
+        if plan.gutter>0.0 {room-=plan.gutter+8.0}
+        for j in 0..FIELD_COUNT {
+            let w=plan.width[j]
+            if w<=0.0 {continue}
+            if s.details.fields[j].name=="Location" {location=w}
+            room-=w+8.0
+        }
+    }
+    let end=std.num.min(p.rows.len(),p.top+m.lines*m.cols)
+    if cache.room!=room || cache.size!=size || cache.location!=location ||
+        cache.search!=search || cache.icons!=s.app_icons || cache.zoom!=s.zoom || cache.cells.len()>2048 {
+        cache=NameCache {room,size,location,search,icons:s.app_icons,zoom:s.zoom}
+    } else if cache.snapshot==p.snapshot && cache.revision==p.revision && cache.top==p.top &&
+        cache.end==end && p.snapshot!=0 {return}
+    cache.top=p.top
+    cache.end=end
+    cache.revision=p.revision
+    cache.snapshot=p.snapshot
+    for i in p.top..end {
+        let e=p.row(i)
+        let available=room-(if e.link() {21.0f32} else {0.0f32})-
+            (if s.app_icons && std.os.windows() && has_icon_file(e) {23.0f32} else {0.0f32})
+        if !search && e.name.len().to_f32()*(size+2.0)<=available {continue}
+        if cache.cells.contains(e.name) {continue}
+        let title=if search {leaf(e.name)} else {e.name.clone()}
+        let name=short_label(sh,title,available,size,ui.FACE_MEDIUM)
+        let folder=""
+        if search && location>0.0 {
+            let path=parent(e.name)
+            folder=if path=="" {"."} else {short_label(sh,path,location-3.0,11.5,ui.FACE_REGULAR)}
+        }
+        let _=cache.cells.insert(e.name.clone(),RowText {name:move name,location:move folder})
+    }
+}
+
+fn prepare_names(mut s:State,sh:ui.Window) needs {ui.WindowHost} {
+    let plan=pane_plan(s)
+    let names=std.mem.replace(mut s.names,Names {})
+    for side in 0..s.pane_count() {
+        let p=s.tabs[s.tab].panes[side]
+        if plan.shown(s,side) && !p.grid() {prepare_table(mut names.table[side],s,p,pane_layout(s,p,side),sh)}
+    }
+    let p=s.active()
+    if plan.peek>0.0 && p.cursor<p.rows.len() {
+        let e=p.row(p.cursor)
+        if names.preview!=e.name || names.peek!=plan.peek || names.zoom!=s.zoom {
+            names.preview=e.name.clone()
+            names.title=short_label(sh,leaf(e.name),plan.peek-74.0,12.5,ui.FACE_SEMIBOLD)
+            names.peek=plan.peek
+            names.zoom=s.zoom
+        }
+    }
+    s.names=move names
+}

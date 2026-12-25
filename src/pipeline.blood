@@ -58,7 +58,7 @@ fn Pipeline.release(move q:Pipeline) {
 fn Pipeline.service(q:Pipeline,s:State) needs {Native,std.tasks.Tasks} {
     if !q.serial {return}
     if q.writes.try_recv() is .Ok(job) {
-        let _=q.done.try_send(execute(move job))
+        let _=q.done.try_send(run_job(move job,false))
     }
     if q.looks.try_recv() is .Ok(job) {
         let _=q.looked.try_send(read_preview(job))

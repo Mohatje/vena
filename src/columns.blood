@@ -11,6 +11,7 @@ struct DetailField {
 @derive(std.Json)
 struct DetailPrefs {
     numbers:bool = true
+    search_location:bool = true
     fields:Vec<DetailField> = [
         DetailField {name:"Type",width:86,enabled:true},
         DetailField {name:"Modified",width:138,enabled:true},
@@ -29,7 +30,7 @@ fn field_min(name:str) -> u64 {
 }
 
 fn restore_fields(old:DetailPrefs) -> DetailPrefs {
-    let result=DetailPrefs {numbers:old.numbers,fields:[]}
+    let result=DetailPrefs {numbers:old.numbers,search_location:old.search_location,fields:[]}
     let defaults=DetailPrefs {}
     let seen:Set<str>=Set.new()
     for i in 0..std.num.min(32u64,old.fields.len()) {
@@ -91,12 +92,13 @@ fn detail_plan(s:State,p:Pane,m:Layout) -> DetailPlan {
     if s.details.numbers && m.pane>400.0 {plan.gutter=number_width(p)}
     let name=if m.pane>=615.0 {180.0f32} else {136.0f32}
     let room=m.pane-24.0-name-(if plan.gutter>0.0 {plan.gutter+8.0}else{0.0f32})
-    for tier in 0..4u64 {
+    for tier in 0..5u64 {
         for i in 0..s.details.fields.len() {
             let f=s.details.fields[i]
-            if !f.enabled {continue}
-            let rank=if f.name==s.details.priority {0u64} else if f.name=="Size" {1u64}
-                else if f.name=="Modified" {2u64} else {3u64}
+            if !field_visible(s,p,i) {continue}
+            let rank=if p.search!="" && f.name=="Location" {0u64}
+                else if f.name==s.details.priority {1u64} else if f.name=="Size" {2u64}
+                else if f.name=="Modified" {3u64} else {4u64}
             if rank!=tier {continue}
             if s.details.priority=="" && ((f.name=="Type" && m.pane<=615.0) ||
                 (f.name=="Modified" && !m.time) || (f.name=="Size" && !m.sizes)) {continue}
@@ -111,10 +113,21 @@ fn detail_plan(s:State,p:Pane,m:Layout) -> DetailPlan {
     plan
 }
 
+fn field_visible(s:State,p:Pane,i:u64) -> bool {
+    if p.search!="" && s.details.fields[i].name=="Location" {return s.details.search_location}
+    s.details.fields[i].enabled
+}
+
+fn show_field(mut s:State,i:u64,show:bool) {
+    if s.active().search!="" && s.details.fields[i].name=="Location" {
+        s.details.search_location=show
+    } else {s.details.fields[i].enabled=show}
+}
+
 fn field_toggle(mut s:State,i:u64) {
     if i>=s.details.fields.len() {return}
-    let show=!s.details.fields[i].enabled
-    s.details.fields[i].enabled=show
+    let show=!field_visible(s,s.active(),i)
+    show_field(mut s,i,show)
     if show {s.details.priority=s.details.fields[i].name.clone()}
     else if s.details.priority==s.details.fields[i].name {s.details.priority=""}
     schedule_save(mut s)

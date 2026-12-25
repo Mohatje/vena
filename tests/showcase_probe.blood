@@ -1,0 +1,107 @@
+namespace vena
+
+// Documentation only. Input runs through the normal Blood event handlers.
+// Launch from showcase.py, which creates real disposable folders and captures
+// settled states. No key injection, personal settings or clipboard access.
+fn demo_key(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,key:i32,mods:u32=0) needs {ui.WindowHost} {
+    route(mut s,sh,mut scene,ui.engine.HostEvent {kind:ui.engine.EV_KEY,mods,a:key,b:0,t_ns:std.perf.now_ns()})
+}
+fn demo_text(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,value:str) needs {ui.WindowHost} {
+    for ch in value.chars() {
+        route(mut s,sh,mut scene,ui.engine.HostEvent {kind:ui.engine.EV_TEXT,mods:0,a:0,b:ch.to_i32(),t_ns:std.perf.now_ns()})
+    }
+}
+fn demo_pointer(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,kind:u32,x:f32,y:f32) needs {ui.WindowHost} {
+    route(mut s,sh,mut scene,ui.engine.HostEvent {kind,mods:0,a:(16.0*x).to_i32(),b:(16.0*y).to_i32(),t_ns:std.perf.now_ns()})
+}
+fn prepare_showcase(mut s:State,name:str) {
+    let dir=if name=="search" {s.launch.clone()} else {parent(s.launch)}
+    s.home=parent(parent(dir))
+    for label in ["Orbit","Frames","Selects","Notes"] {
+        let path=if label=="Orbit" {dir.clone()} else {join(dir,label)}
+        s.places.push(Place {name:label.clone(),path:move path,icon:"pin",pinned:true})
+    }
+    if name=="gallery" {act(mut s,.Gallery)}
+    if name=="search" {s.peek=false}
+    if name=="copy" {
+        s.split_pane(false)
+        s.visit(join(dir,"Selects"))
+        s.focus_side(0)
+    }
+    if name=="tabs" {
+        s.add_tab(join(dir,"Notes"))
+        s.add_tab(join(dir,"Exports"))
+        s.add_tab(join(dir,"Selects"))
+        s.add_tab(join(join(dir,"Archive"),"Frames"))
+    }
+}
+fn showcase_step(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,name:str,i:u64)
+        -> bool needs {ui.WindowHost,Native} {
+    if name=="panes" {
+        if i==0 {demo_key(mut s,sh,mut scene,100,1)}
+        else if i==1 {demo_key(mut s,sh,mut scene,52,1)}
+        else if i==2 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_DOWN)}
+        else if i==3 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER,3)}
+        else if i==4 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER,3)}
+        else if i==5 {demo_key(mut s,sh,mut scene,119,1)}
+        else if i==6 {demo_key(mut s,sh,mut scene,116,3)}
+        else if i==7 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)}
+        else if i<14 {
+            let keys=["/","l","i","g","h","t"]
+            demo_text(mut s,sh,mut scene,keys[i-8])
+        }
+        else if i==14 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)}
+        else if i==15 {demo_text(mut s,sh,mut scene,"n")}
+        else if i==16 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)}
+        else {return false}
+    } else if name=="tabs" {
+        if i==0 {demo_key(mut s,sh,mut scene,97,3)}
+        else if i==1 {demo_text(mut s,sh,mut scene,"fra")}
+        else if i==2 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)}
+        else {return false}
+    } else if name=="search" {
+        if i==0 {demo_key(mut s,sh,mut scene,102,1)}
+        else if i==1 {demo_text(mut s,sh,mut scene,"review")}
+        else if i==2 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)}
+        else if i==3 {act(mut s,.SortField(6))}
+        else if i==4 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER,4)}
+        else {return false}
+    } else if name=="copy" {
+        let m=pane_layout(s,s.active())
+        let left=m.start+10.0
+        let top=listing_top(m)+5.0
+        if i==0 {
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_MOVE,left,top)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_DOWN,left,top)
+        }
+        else if i<=20 {
+            let frac=i.to_f32()/20.0
+            let t=frac*frac*(3.0-2.0*frac)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_MOVE,left+t*258.0,top+t*69.0)
+        }
+        else if i==21 {
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_UP,left+258.0,top+69.0)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_MOVE,-5.0,-5.0)
+        }
+        else if i==22 {
+            // Restrict writes to the opt-in disposable demo tree.
+            if s.launch!=sys_path(9,join("Orbit","Frames")) || s.pane_count()!=2 ||
+                s.active().path!=s.launch || s.active().marked.len()!=4 ||
+                s.tabs[0].panes[1].path!=sys_path(9,join("Orbit","Selects")) ||
+                Native.is_file(sys_path(9,".vena-demo"))==0 {return false}
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_F5,2)
+        } else if i==23 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_SPACE)}
+        else if i==24 {demo_text(mut s,sh,mut scene,"k")}
+        else if i==25 {demo_text(mut s,sh,mut scene,"s")}
+        else if i==26 {demo_key(mut s,sh,mut scene,106,1)}
+        else if i==27 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_UP)}
+        else if i==28 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_UP)}
+        else {return false}
+    } else if name=="gallery" {
+        if i==0 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_RIGHT)}
+        else if i==1 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_F3)}
+        else if i==2 {demo_key(mut s,sh,mut scene,50,1)}
+        else {return false}
+    } else {return false}
+    true
+}

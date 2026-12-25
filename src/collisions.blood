@@ -1,0 +1,87 @@
+namespace vena
+
+@derive(Copy,Eq)
+enum CollisionPolicy { Ask, Both, Skip }
+
+struct Conflicts {
+    indices:Vec<u64> = []
+    next:u64 = 0
+    all:bool = true
+}
+
+// Do all preflight I/O on the existing file worker. Nothing is written while
+// deciding, and no worker waits on a UI reply. Native writes remain exclusive
+// even if a different process creates a new file during the decision.
+fn run_job(move job:Job,parallel:bool) -> Outcome needs {Native,std.tasks.Tasks} {
+    if job.policy is .Ask && job.kind is .Copy | .Move {
+        if !job.local_siblings && job.paths.len()>1 {job.paths=selected_roots(job.paths)}
+        let matches:Vec<u64>=[]
+        let seen:Set<str>=Set.new()
+        let check_names=!job.local_siblings && !direct_siblings(job.paths)
+        for i in 0..job.paths.len() {
+            if Native.stopped()!=0 {break}
+            let path=job.paths[i]
+            let name=leaf(path)
+            let to=join(job.dest,name)
+            if job.kind is .Move && path==to {continue}
+            let duplicate=check_names && !seen.insert(if std.os.windows() {lower(name)} else {name.clone()})
+            if duplicate || status_of(to).error==0 {matches.push(i)}
+        }
+        job.policy=.Both
+        if Native.stopped()==0 && !matches.is_empty() {
+            return Outcome {kind:job.kind,total:job.paths.len(),matches:move matches,review:.Some(move job)}
+        }
+    }
+    if parallel {execute_batch(move job)} else {execute(move job)}
+}
+
+fn Job.decision(job:Job,source:str) -> CollisionPolicy {
+    if job.overrides.is_empty() {return job.policy}
+    job.overrides.get(source) ?? job.policy
+}
+
+fn offer_choices(mut s:State) -> bool needs {Native} {
+    if s.transfer.cancel || s.transfer.closing || s.quitting {
+        let job=std.mem.replace(mut s.transfer.pending,Job {})
+        let r=Outcome {kind:job.kind,cancelled:true,total:job.paths.len()}
+        for i in 0..std.num.min(256u64,job.paths.len()) {
+            let from=job.paths[i]
+            r.details.add(from,join(job.dest,leaf(from)),.Interrupted,"Cancelled before writing")
+        }
+        let close=s.transfer.closing || s.quitting
+        if s.mode is .Conflict {set_mode(mut s,.Browse)}
+        s.transfer.conflicts=Conflicts {}
+        finish_job(mut s,move r)
+        if close {s.quitting=true}
+        return true
+    }
+    if s.mode is .Browse && !s.pointer.band.armed && !s.pointer.armed && !s.pointer.thumb &&
+        s.pointer.header.source==FIELD_COUNT && s.pointer.divider.drag==PANE_LIMIT && s.pointer.internal.paths.is_empty() {
+        set_mode(mut s,.Conflict)
+        s.transfer.label="Choose how to handle matching names"
+        return true
+    }
+    false
+}
+
+fn decide_conflict(mut s:State,skip:bool) {
+    if !(s.mode is .Conflict) {return}
+    let next=s.transfer.conflicts.next
+    let n=s.transfer.conflicts.indices.len()
+    if next>=n {return}
+    let policy=if skip {CollisionPolicy.Skip} else {CollisionPolicy.Both}
+    if s.transfer.conflicts.all {s.transfer.pending.policy=policy}
+    else {
+        let index=s.transfer.conflicts.indices[next]
+        let path=s.transfer.pending.paths[index].clone()
+        let _=s.transfer.pending.overrides.insert(move path,policy)
+        if next+1<n {
+            s.transfer.conflicts.next+=1
+            s.choice=0
+            return
+        }
+    }
+    s.transfer.conflicts=Conflicts {}
+    s.transfer.queued=true
+    set_mode(mut s,.Browse)
+}

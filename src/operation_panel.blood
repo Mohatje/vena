@@ -1,0 +1,181 @@
+namespace vena
+
+struct OperationText {
+    name:str = ""
+    from:str = ""
+    to:str = ""
+    rows:Vec<str> = []
+}
+
+fn operation_width(s:State) -> f32 {
+    std.num.min(s.width-44.0,if s.mode is .History {728.0f32} else {558.0f32})
+}
+
+fn history_first(s:State,n:u64) -> u64 {
+    let count=history_lines(s)
+    if n<=count {return 0}
+    std.num.min(n-count,s.choice.saturating_sub(count/2))
+}
+
+fn operation_location(s:State,path:str) -> str {
+    if s.home!="" && path.starts_with(join(s.home,"")) {return "~${path[s.home.len()..path.len()]}"}
+    path.clone()
+}
+
+fn measure_operation(mut s:State,sh:ui.Window) needs {ui.WindowHost} {
+    let labels=OperationText {}
+    let width=operation_width(s)
+    if s.mode is .Conflict {
+        let c=s.transfer.conflicts
+        if c.next>=c.indices.len() {return}
+        let source=s.transfer.pending.paths[c.indices[c.next]]
+        labels.name=short_label(sh,leaf(source),width-34.0,14.0,ui.FACE_SEMIBOLD)
+        labels.from=short_label(sh,operation_location(s,parent(source)),width-90.0,12.0,ui.FACE_REGULAR)
+        labels.to=short_label(sh,operation_location(s,s.transfer.pending.dest),width-90.0,12.0,ui.FACE_REGULAR)
+    } else if s.ledger.page<s.ledger.reports.len() {
+        let rows=s.ledger.reports[s.ledger.page].items.rows
+        let first=history_first(s,rows.len())
+        for i in first..std.num.min(rows.len(),first+history_lines(s)) {
+            let item=rows[i]
+            let name=if item.source=="" {leaf(item.target)} else {leaf(item.source)}
+            let title=if item.target!="" && name!=leaf(item.target) {"$name  →  ${leaf(item.target)}"} else {name.clone()}
+            labels.rows.push(short_label(sh,title,width-150.0,12.5,ui.FACE_MEDIUM))
+        }
+        if s.choice<rows.len() {
+            let item=rows[s.choice]
+            labels.from=short_label(sh,operation_location(s,item.source),width-90.0,12.0,ui.FACE_REGULAR)
+            labels.to=short_label(sh,operation_location(s,item.target),width-90.0,12.0,ui.FACE_REGULAR)
+        }
+    }
+    s.ledger.labels=move labels
+}
+
+fn panel_button(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,k:Ink,active:bool=false) {
+    let style=v.style(ui.Style{radius:3.0,bg:.Some(if active {k.text} else {k.tool}),
+        hover_bg:.Some(if active {k.normal} else {k.cursor}),pressed_bg:.Some(k.muted)})
+    v.row(key,ui.Box{w:.Hug,h:.Fixed(25.0),align:.Center,pad:ui.Insets.xy(10.0,0.0),style}) {mut v=>
+        v.on_click(move msg)
+        txt(mut v,"label",label,if active {k.sheet} else {k.normal},12.0,ui.FACE_MEDIUM)
+    }
+}
+
+fn operation_path(mut v:ui.View<Msg>,label:str,path:str,k:Ink) {
+    v.row(label,ui.Box{h:.Fixed(21.0),align:.Center,gap:5.0}) {mut v =>
+        line_text(mut v,"label",label,.Fixed(47.0),k.quiet,11.5)
+        line_text(mut v,"path",if path=="" {"—"} else {path},.Fill,k.normal,12.0)
+    }
+}
+
+fn conflict_view(s:State,mut v:ui.View<Msg>,k:Ink) {
+    let c=s.transfer.conflicts
+    if c.indices.is_empty() {return}
+    let total=c.indices.len()
+    let labels=s.ledger.labels
+    v.row("top",ui.Box{h:.Fixed(23.0),align:.Center,gap:8.0}) {mut v =>
+        txt(mut v,"title","Name already in use",k.text,14.0,ui.FACE_SEMIBOLD)
+        v.space()
+        txt(mut v,"position","${operation_name(s.transfer.kind)}    ·    ${c.next+1} / $total",k.muted,12.0)
+    }
+    v.col("paths",ui.Box{gap:1.0}) {mut v =>
+        line_text(mut v,"name",labels.name,.Fill,k.gold,14.0,ui.FACE_SEMIBOLD)
+        operation_path(mut v,"From",labels.from,k)
+        operation_path(mut v,"To",labels.to,k)
+    }
+    line_h(mut v,"rule",k.hair)
+    txt(mut v,"hint","Keep both adds a number to the new name. Existing items stay untouched.",k.muted,12.0)
+    if total-c.next>1 {
+        v.row("all",ui.Box{h:.Fixed(23.0),align:.Center,gap:7.0,style:v.style(ui.Style{hover_bg:.Some(k.hover)})}) {mut v =>
+            v.on_click(.Do(.ForAll))
+            v.row("box",ui.Box{w:.Fixed(15.0),h:.Fixed(15.0),align:.Center,justify:.Center,
+                style:v.style(ui.Style{border_w:1.0,border:.Some(if c.all {k.accent} else {k.quiet}),radius:2.0})}) {mut v =>
+                if c.all {icon(mut v,"check","check",k.accent,13.0)}
+            }
+            txt(mut v,"label","Apply to all ${total-c.next} remaining conflicts",k.normal,12.0)
+            keycap(mut v,"key","Space",k)
+        }
+    } else if total>1 {
+        v.row("last",ui.Box{h:.Fixed(23.0),align:.Center}) {mut v =>
+            txt(mut v,"label","Last name conflict in this batch",k.muted,12.0)
+        }
+    }
+    v.row("actions",ui.Box{h:.Fixed(28.0),align:.Center,gap:7.0}) {mut v =>
+        panel_button(mut v,"cancel","Cancel batch    Esc",.Cancel,k)
+        v.space()
+        panel_button(mut v,"skip","Skip    S",.Do(.Decide(true)),k,s.choice==1)
+        panel_button(mut v,"keep","Keep both    K",.Do(.Decide(false)),k,s.choice==0)
+    }
+}
+
+fn history_view(s:State,mut v:ui.View<Msg>,k:Ink) {
+    if s.ledger.page>=s.ledger.reports.len() {return}
+    let page=s.ledger.page
+    let reports=s.ledger.reports
+    let r=reports[page]
+    let labels=s.ledger.labels
+    let rows=r.items.rows
+    v.row("head",ui.Box{h:.Fixed(26.0),align:.Center,gap:7.0}) {mut v =>
+        txt(mut v,"title","Transfer history",k.text,14.0,ui.FACE_SEMIBOLD)
+        txt(mut v,"when","This window",k.quiet,11.5)
+        v.space()
+        tool(mut v,"older","left",.Do(.OlderReport),k,if page==0 {.Dim} else {.Plain})
+        txt(mut v,"which","${page+1} / ${reports.len()}",k.muted,11.5,ui.FACE_MONO)
+        tool(mut v,"newer","right",.Do(.NewerReport),k,if page+1==reports.len() {.Dim} else {.Plain})
+        panel_button(mut v,"close","Esc",.Cancel,k)
+    }
+    v.row("summary",ui.Box{h:.Fixed(20.0),align:.Center,gap:10.0}) {mut v =>
+        txt(mut v,"verb",r.title(),k.text,13.0,ui.FACE_MEDIUM)
+        line_text(mut v,"count",r.counts(),.Fill,k.muted,12.0)
+    }
+    line_h(mut v,"rule",k.hair)
+    let first=history_first(s,rows.len())
+    v.col("items",ui.Box{}) {mut v =>
+        for j in 0..labels.rows.len() {
+            let i=first+j
+            if i>=rows.len() {break}
+            let item=rows[i]
+            let color=match item.state {
+                .Done=>k.green
+                .Both=>k.blue
+                .Skipped=>k.gold
+                .Failed | .Interrupted=>k.accent
+            }
+            let style=v.style(ui.Style{radius:2.0,bg:if i==s.choice {.Some(k.cursor)} else {.None},hover_bg:.Some(k.hover)})
+            v.row_ix(i,ui.Box{h:.Fixed(24.0),align:.Center,pad:ui.Insets.xy(6.0,0.0),gap:9.0,style}) {mut v =>
+                v.on_click(.Choose(i))
+                line_text(mut v,"state",item_state(item.state),.Fixed(84.0),color,11.5,ui.FACE_MEDIUM)
+                line_text(mut v,"item",labels.rows[j],.Fill,k.text,12.5,ui.FACE_MEDIUM)
+            }
+        }
+        if rows.is_empty() {txt(mut v,"empty","No item details recorded",k.muted,12.0)}
+    }
+    if s.choice<rows.len() {
+        line_h(mut v,"details",k.hair)
+        v.col("paths",ui.Box{}) {mut v =>
+            let row=rows[s.choice]
+            if row.why!="" {line_text(mut v,"why",row.why,.Fill,if row.state is .Failed {k.accent} else {k.muted},12.0)}
+            if labels.from!="" {operation_path(mut v,"From",labels.from,k)}
+            if labels.to!="" {operation_path(mut v,"To",labels.to,k)}
+        }
+    }
+    v.row("footer",ui.Box{h:.Fixed(27.0),align:.Center,gap:6.0}) {mut v=>
+        let count=if r.count>rows.len() {"${rows.len()} of ${count_label(r.count)} shown"}
+            else if rows.is_empty() {""} else {"Item ${s.choice+1} / ${rows.len()}"}
+        line_text(mut v,"position",count,.Fill,k.quiet,11.5)
+        if s.prompt_error!="" {txt(mut v,"copied",s.prompt_error,k.green,11.5)}
+        if !rows.is_empty() {panel_button(mut v,"copyitem","Copy item",.Do(.CopyReportItem),k)}
+        panel_button(mut v,"copy","Copy report    ${key_label("Ctrl C")}",.Do(.CopyReport),k)
+    }
+}
+
+fn operation_panel(s:State,mut v:ui.View<Msg>,k:Ink) {
+    let shade=v.style(ui.Style{bg:.Some(ui.Color.srgb(0,0,0,if s.dark{0.38}else{0.16})),overlay:true})
+    v.col("shade",ui.Box{h:.Fill,align:.Center,justify:.Center,style:shade}) {mut v =>
+        v.on_click(.Cancel)
+        let surface=v.style(ui.Style{bg:.Some(k.sheet),radius:3.0,border:.Some(k.rim),border_w:1.0,shadow_alpha:0.22,shadow_blur:14.0,shadow_dy:6.0})
+        v.col("operation",ui.Box{w:.Fixed(operation_width(s)),gap:7.0,pad:ui.Insets.all(12.0),style:surface}) {mut v =>
+            v.on_click(.Stay)
+            if s.mode is .Conflict {conflict_view(s,mut v,k)}
+            else {history_view(s,mut v,k)}
+        }
+    }
+}

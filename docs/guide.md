@@ -1,0 +1,96 @@
+# Using Vena
+
+[Shortcuts](shortcuts.md) · [Download the newest release](https://github.com/Mohatje/vena/releases/latest) · [Back to the project](https://github.com/Mohatje/vena)
+
+## Install
+
+**Windows** · Open the MSI for a Start menu shortcut. For a portable copy, extract the ZIP and open `Vena.exe`. The app uses Direct3D 12, DirectWrite, an AVX2-capable processor and the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170). The installer and executable are unsigned. Try `Vena.exe --software` to use WARP if graphics startup fails.
+
+**Linux** · Run `sudo apt install ./Vena-linux-x64.deb` in the download folder, then launch `vena`. The tarball extracts to `Vena/`. Keep its `lib/` beside `vena`. This build requires x86-64-v3, Vulkan and desktop libraries compatible with Ubuntu 24.04. Install `wl-clipboard` or `xclip` for exchanging files with other apps. Without a clipboard helper Vena keeps its own selection for pasting within the process.
+
+**macOS** · Unzip and move `Vena.app` to Applications. This build has an ad-hoc signature, without Developer ID or notarization. Gatekeeper may block it. Follow [Apple’s guidance for downloaded apps](https://support.apple.com/en-us/102445).
+
+For an upgrade, close your windows and run the new installer or replace the extracted app. The latest release includes a `SHA256SUMS.txt` file. Compare the SHA-256 for the downloaded file with its entry using `Get-FileHash` in PowerShell, `sha256sum` on Linux, or `shasum -a 256` on macOS. The checksums help detect a damaged download.
+
+Pass a folder or filename to the executable to open that location directly. No compiler or development tools are needed. Screenshots, recordings and sample photos stay out of app downloads. The [online README](https://github.com/Mohatje/vena#readme) includes the walkthroughs.
+
+## Win+E
+
+To open a Vena window with **Win+E**, press **Ctrl+comma** and turn on **Use Win+E for Vena**. The switch is off on a fresh install. Enabling it starts a tray process for your account and registers it to run when you sign in. It works even with no Vena windows open. Double-click the tray icon to open a window.
+
+To switch back immediately, turn the option off or right-click Vena’s tray icon and choose **Restore File Explorer**. This also removes the sign-in entry. Disable it before moving a portable copy or switching between portable and installed versions. It does not replace the Windows shell or change file associations. Other Win+E remappers may conflict.
+
+The same controls work from the folder containing `Vena.exe`. Run `.\Vena.exe --enable-win-e`, `.\Vena.exe --win-e-status` or `.\Vena.exe --disable-win-e`. Use the tray or Appearance to see the current state when running the graphical executable. [Implementation and command exit codes](build.md#wine).
+
+## First five minutes
+
+1. Press **Ctrl+L**, type a path and use **Tab** to complete it. Try a relative folder, `..` or `~`. A file path selects the file in its folder.
+2. Use **j/k** or the arrows. Press **27G** to jump to row 27. In Details, **h/l** go up or open. In a grid they move left and right. **Enter** opens, **Backspace** goes up and **Alt+Left** goes back in every view.
+3. Use **/** for highlights, **f** to filter the list or **Ctrl+F** to search subfolders. Try `report *.pdf` for a recursive search. **F8** switches between Vim keys and typing to select.
+4. Press **Ctrl+D** to split right or **Ctrl+Shift+D** to split down. Use **Ctrl+Alt+arrows** to focus any neighbor, or **Tab** to cycle. **Ctrl+Shift+Enter** zooms the active pane. Press it again to restore the layout.
+5. Press **Ctrl+Shift+C** to copy selected paths as text for your editor or agent. **Ctrl+Shift+B** pins the current folder. **g 1** jumps to the first pin.
+
+Press **?** or **Ctrl+P** for searchable commands. Point at a toolbar icon to see its action and shortcut in the status bar. [All shortcuts and mouse actions](shortcuts.md) are available offline.
+
+## Work across folders
+
+Use the split button on the tab strip to create up to eight panes in a tab. Each has its own folder, history, scroll position and selection. Click a pane number to jump to a folder, drag a divider to resize or double-click to center it. **Ctrl+W** closes one pane. **Ctrl+Shift+W** closes the tab. When the window becomes too small to fit the layout, Vena keeps the focused pane visible. Widen it again to restore the others.
+
+Drag from empty space or the row numbers to select a rectangle. **Shift** adds to the selection, **Ctrl** toggles and **Esc** cancels the drag. Hold near an edge to scroll. **Space** marks files from the keyboard. **Shift+F5** copies to another pane and **Shift+F6** moves. With three or more open, Vena asks you to choose the destination.
+
+Press **Ctrl+Shift+A** or click the counter beside the last visible tab. Type part of a tab’s path and select it with the arrows and **Enter**. Press **Ctrl+Shift+T** to reopen a closed pane or tab. Vena keeps the last 16 closures in this window. It rereads the folder, restores the view and tries to focus the same name. It leaves file marks clear. If the split layout has changed, the folder opens in a new tab.
+
+## Views and appearance
+
+Use **Ctrl+1** for Details, **Ctrl+2** for Tiles, **Ctrl+3** for a multi-column list or **Ctrl+4** for a large gallery. Each folder remembers your view. Use the view button to reset one folder or choose a new default. Right-click a Details heading or press **Ctrl+Shift+comma** to choose columns. Drag headings to reorder and dividers to resize.
+
+**Ctrl+comma** opens Appearance. Change themes or row density, toggle Places and preview, or adjust zoom from 75% to 160% as space allows. **Ctrl+wheel** and **Ctrl+plus/minus** also zoom. **Ctrl+0** resets it.
+
+On Windows the tab strip doubles as the title bar. Right-click files, empty space, drives, pins and breadcrumbs for the classic shell menu, with a **Vena** submenu. The **…** button keeps Vena’s own folder actions close at hand. App and shortcut icons load for visible items. You can turn them off under Appearance.
+
+Each folder remembers the most recent view and sorting choice made there. Click a heading once to sort and again to reverse. To return to name order, choose **Reset folder sort** from the view menu. This preserves the view choice. Sorting a recursive search changes that search only. Search results show a relative **Location** by default. A dot means the search root. Hide this column in a search without changing the columns in regular folders.
+
+## Terminals
+
+Use **Ctrl+Alt+T** or the **Open terminal here** command for the focused pane. On macOS use **Command+Option+T**. The Control or Command key with the backtick key also works. If your desktop assigns the shortcut to another app, use **Ctrl+P** and type `terminal`.
+
+Right-click a folder, a pin, a drive or a breadcrumb to open a terminal there. On a file, the command uses the file’s parent. Windows lists it under **Vena** in the shell menu. Vena uses Windows Terminal with a Windows PowerShell fallback, Terminal on macOS, and `xdg-terminal-exec` or an installed terminal emulator on Linux. A profile that changes directory at startup can override the starting folder.
+
+## Browsing media
+
+In Tiles at 1200 × 750 you can see 48 thumbnails with the preview or 64 without it. **F3** gives the grid more room. Use **h/j/k/l** or the arrows to move between tiles, **Space** to mark files and **F5** to retry missing thumbnails.
+
+Vena usually loads the screen and one extra row on either side. In a watched folder it can prepare three rows as you scroll or up to two pages as you page through. If you scroll faster than videos can decode, Vena gives the incoming edge a head start. Thumbnails stay in memory during the session. No library import, thumbnail database or background scan of your drive is needed. See [measurements and format limits](performance.md).
+
+## Transfer history
+
+Vena checks for conflicting names before starting a copy or move. Choose **Keep both** (**K**) to add a number before the extension, or **Skip** (**S**) to leave both paths alone. **Space** toggles the choice for all remaining conflicts. **Esc** at this prompt cancels the entire batch before writing. A name that appears after the check can still cause an automatic numbered copy or a reported failure.
+
+Use **Ctrl+J** or click **History** in the status bar. Left and right move between operations, up and down select a path. **Ctrl+C** copies the displayed report as text. **Ctrl+Shift+C** copies one item. The report includes full paths, so review it before sharing.
+
+The last 16 operations in this window share a 4 MiB text budget. Totals cover the whole operation. Each report reserves room for changed names and problems, keeping up to 256 ordinary entries, up to 2,048 entries overall and up to 512 KiB of text. The footer indicates when details were omitted. A copied folder appears as one selected item. Transfer history and the undo stack are separate.
+
+## File safety
+
+Use disposable copies for your first transfers and keep backups. **Delete** opens a confirmation. Vena requests the system trash and reports failures. There is no permanent delete command. Commands in an operating system’s own context menu or another app run outside Vena’s undo history.
+
+- Copy and move keep existing destinations intact. Choose a numbered sibling or skip. Rename and restore refuse collisions. Folder copies do not merge. A failed batch may have completed some items or left a partially copied directory.
+- A pending pane transfer keeps its original source paths and destination choices. If a refresh changes the selection or the destination before choosing a destination, Vena asks you to choose again. A late refresh preserves your current filter, focus and scroll position.
+- For local rename, trash and pane transfers, Vena checks the listed file type, modification time and file size again before acting. A mismatch skips the item. Review the refreshed selection and retry. This check cannot distinguish replacements with identical metadata or prevent a simultaneous change during an OS call.
+- **Esc** in the list requests cancellation. A blocked operating system call may take time to return. **Ctrl+Z** attempts a guarded undo of the most recent batch in this session. Undoing a copy or creation sends the unchanged result to the trash. Undoing a move or rename checks file identity. Replaced or changed copies are left alone.
+- Cross-volume moves copy first, recheck both trees, then request trash for the source. If that is unavailable, the source stays and the status bar reports it. Vena checks identities, sizes and modification times. It does not hash every byte or guarantee preservation of ACLs, hard links and every platform-specific attribute. Use a dedicated migration tool for archival transfers.
+- On a constrained Blood runtime with too few worker threads, Vena can fall back to serial file work. A slow disk or network call can then temporarily block the interface.
+- Directory copies stop at links. Recursive search skips linked directories and limits results to 25,000 matches and 150,000 directories. Linux names that cannot be represented as UTF-8 are reported and skipped during browsing. A folder copy encountering one stops.
+- Windows recycling is limited to fixed local drives. Linux uses the freedesktop home trash on the same filesystem. Linux supports dragging within Vena. For exchange with other applications use the clipboard. The **…** button and **Shift+F10** provide menus there.
+
+## Preferences
+
+Vena starts with 20-point rows, Details, Vim keys and the system theme. Places and preview appear when space permits. Vena saves pins, window size, hidden-file visibility, keyboard mode, appearance, Details columns and explicit view and sorting choices for up to 256 folders (128 KiB of paths). A saved grid preference from 0.1.1 becomes the default view. Tabs, split layouts, closed panes, transfer reports, browsing history, undo data and searches stay in memory.
+
+| Platform | Settings file |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Vena\settings.json` |
+| Linux | `$XDG_CONFIG_HOME/Vena/settings.json` or `~/.config/Vena/settings.json` |
+| macOS | `~/Library/Application Support/Vena/settings.json` |
+
+Start with `Vena.exe --no-settings` on Windows or `vena --no-settings` on Linux to try the defaults without reading or writing preferences. Close Vena and move the settings file aside to reset it. A damaged or unrecognized file is left untouched.

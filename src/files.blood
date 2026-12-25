@@ -151,7 +151,7 @@ fn compare_entries(a: Entry, b: Entry, order: Sort) -> Ordering {
         .Size => compare_num(a.bytes, b.bytes)
         .Modified => compare_num(a.stamp, b.stamp)
         .Attributes => compare_num(a.flags.to_u64(),b.flags.to_u64())
-        .Location => std.text.cmp(parent_key(a.key),parent_key(b.key))
+        .Location => std.text.cmp(lower(parent_key(a.name)),lower(parent_key(b.name)))
         .Name => .Equal
     }
     if result is .Equal { result = natural(a.key, b.key) }

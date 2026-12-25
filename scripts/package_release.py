@@ -3,6 +3,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import plistlib
+import posixpath
 import re
 import shutil
 import subprocess
@@ -30,6 +31,44 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
+def check_docs():
+    """Check links in both the project and the smaller installed documentation."""
+    files = dict(contents())
+    for name in ("README.md", "RELEASE.md"):
+        files[name] = ROOT/name
+    # Images and videos are intentionally only included in the source archive.
+    for path in (ROOT/"assets").rglob("*"):
+        if path.is_file():
+            files[path.relative_to(ROOT).as_posix()] = path
+
+    def links(name, path, index):
+        for link in re.findall(r"\]\(([^)\s]+)\)", path.read_text(encoding="utf-8")):
+            if "://" in link:
+                continue
+            target, _, anchor = link.partition("#")
+            dest = posixpath.normpath(posixpath.join(posixpath.dirname(name), target)) if target else name
+            if dest not in index:
+                raise SystemExit(f"{path.name} has a missing link to {link}")
+            if anchor and dest.endswith(".md"):
+                headings = re.findall(r"^#+ (.+)$", index[dest].read_text(encoding="utf-8"), re.M)
+                if anchor not in {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}:
+                    raise SystemExit(f"{path.name} has a missing heading link to {link}")
+
+    for name in ("README.md", "RELEASE.md"):
+        links(name, files[name], files)
+    installed = dict(contents())
+    for name, path in installed.items():
+        if name == "README.md" or name == "notices/README.md" or name.startswith("docs/") and name.endswith(".md"):
+            links(name, path, installed)
+    readme = files["README.md"].read_text(encoding="utf-8")
+    for item in ARTIFACTS - {"Vena-source.zip"}:
+        if "/releases/latest/download/"+item not in readme:
+            raise SystemExit(f"README missing latest release link for {item}")
+    for asset in re.findall(r"/main/(assets/demo/[^)\s]+)", readme):
+        if asset not in files or files[asset].stat().st_size == 0:
+            raise SystemExit(f"Missing walkthrough file {asset}")
+
+
 def check():
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", VERSION):
         raise SystemExit("Expected a numeric major.minor.patch in VERSION")
@@ -40,6 +79,7 @@ def check():
             raise SystemExit("Update the macOS version to match VERSION")
     if (ROOT/"RELEASE.md").read_text(encoding="utf-8").splitlines()[0] != f"## Vena {VERSION}":
         raise SystemExit("Update the version and release notes before tagging")
+    check_docs()
     print("Vena", VERSION, flush=True)
 
 

@@ -46,9 +46,9 @@ fn apply_settings(mut s:State,p:Settings) {
     // Older versions stored only one global grid flag.
     s.default_view=if p.default_view=="" && p.grid {.Tiles} else {display_mode(p.default_view)}
     for view in p.views {
-        if root_len(view.path)>0 && display_name(display_mode(view.mode))==view.mode {
-            remember_view(mut s,view.path,display_mode(view.mode))
-        }
+        if root_len(view.path)==0 {continue}
+        let mode=if view.mode!="" && display_name(display_mode(view.mode))==view.mode {display_mode(view.mode)} else {s.default_view}
+        remember_layout(mut s,view.path,mode,saved_sort(view.sort,view.descending))
     }
     s.tabs[0].panes[0].display=s.default_view
     s.width=std.num.clamp(p.width,590u64,3840u64).to_f32()

@@ -36,7 +36,7 @@ The Windows app checks the single-argument shortcut commands before it starts th
 
 Use `--enable-win-e` to opt in and `--disable-win-e` to restore Explorer. `--win-e-status` exits with 0 for running and registered, 1 for off, 2 for a conflict, 3 for a stopped listener with an existing sign-in entry and 4 for a running listener without that entry. From PowerShell use `(Start-Process .\Vena.exe -ArgumentList '--win-e-status' -WindowStyle Hidden -Wait -PassThru).ExitCode`.
 
-`python tests/desktop.py` opens one hidden Win32 window. It sends a series of client resizes and caption transitions through the application event loop, checks model and scene dimensions against the real client area, and tests pixels for all three buttons at four zoom levels. The keyboard adapter test uses synthetic inputs and substitutes an in-memory startup value. Only a fresh hosted CI runner exercises the MSI install, upgrade and removal sequence.
+`python tests/desktop.py` opens one hidden Win32 window. It sends a series of client resizes and caption transitions through the application event loop, checks model and scene dimensions against the real client area, and tests pixels for all three buttons at four zoom levels. The keyboard adapter test uses synthetic inputs and substitutes an in-memory startup value. The Windows and Linux terminal tests launch a test child process and verify its actual working directory with Unicode and punctuation in the path. Only a fresh hosted CI runner exercises the MSI install, upgrade and removal sequence.
 
 ## Linux
 
@@ -61,14 +61,16 @@ Use macOS 15+ with Xcode Command Line Tools 16.3 or newer. Run `VENA_TEST=1 sh s
 
 ## Project map
 
+The native window loop and frame tests take design cues from Anomaly’s [Crypt client](https://github.com/anomalyco/crypt/blob/e9cec3b9b033ab17ec856e20486af1d9de0af93d/client/host.blood) and [bterm](https://github.com/anomalyco/blood/blob/v0.0.22/apps/bterm/main.blood). Vena draws its own toolbar, icons, tabs, file list, panes and prompts directly in Blood. The source archive includes the earlier research and HTML sketch for design history.
+
 | Files | Responsibility |
 | --- | --- |
 | `src/main.blood`, `pipeline.blood`, `work.blood`, `search.blood` | Native event loop, cancellation, bounded worker queues and directory reads |
 | `src/model.blood`, `files.blood`, `order.blood`, `name_order.blood`, `watch.blood`, `completion.blood` | Panes, history, marks, paths, sorting and path completion |
-| `src/view.blood`, `ink.blood`, `layout.blood`, `prompt.blood`, `window_bar.blood` | Blood UI, theme, geometry, vector glyphs, tab strip and dialogs |
-| `src/splits.blood`, `pane_layout.blood`, `pane_menu.blood`, `divider.blood`, `marquee.blood` | Pane tree, layout, directional focus, divider dragging and rectangle selection |
+| `src/view.blood`, `labels.blood`, `ink.blood`, `layout.blood`, `prompt.blood`, `window_bar.blood` | Blood UI, theme, geometry, vector glyphs, tab strip and dialogs |
+| `src/splits.blood`, `recovery.blood`, `pane_layout.blood`, `pane_menu.blood`, `divider.blood`, `marquee.blood` | Pane tree, reopening panes and tabs, layout, focus, dividers and rectangle selection |
 | `src/live.blood`, `shortcut.blood`, `native/shortcut_win.c` | Live resize callback and opt-in Win+E tray process |
-| `src/display.blood`, `columns.blood`, `options.blood`, `settings.blood` | Per-folder views, Details columns, zoom and saved preferences |
+| `src/display.blood`, `columns.blood`, `options.blood`, `settings.blood` | Per-folder views and sorting, Details columns, zoom and saved preferences |
 | `src/find.blood`, `jump.blood` | In-place matching, next and previous navigation and type-to-select |
 | `src/commands.blood`, `keys.blood`, `pointer.blood`, `menu.blood`, `context.blood` | Shared actions for keyboard, mouse, command and context menus |
 | `src/inspect.blood`, `preview.blood`, `raster.blood` | Bounded preview reads, scaled decoding, orientation and drawing |
@@ -76,10 +78,11 @@ Use macOS 15+ with Xcode Command Line Tools 16.3 or newer. Run `VENA_TEST=1 sh s
 | `native/frame_win.h`, `native/desktop_win.c` | Window frame, shell context menus, clipboard, drops and mouse events on Windows |
 | `native/media_win.c`, `video_win.c`, `video_linux.c`, `mac.m` | Optional photo and video decoders for each platform |
 | `src/changes.blood`, `copy_batch.blood`, `operations.blood` | Exclusive file operations, progress, cancellation and session undo |
-| `src/platform.blood`, `native/` | Counted UTF-8 ABI and OS-specific filesystem, clipboard, drag, watch and trash calls |
+| `src/collisions.blood`, `ledger.blood`, `operation_panel.blood` | Preflight checks, per-item results, conflict choices and history |
+| `src/platform.blood`, `native/` | Counted UTF-8 ABI and OS-specific filesystem, clipboard, drag, watch, terminal and trash calls |
 | `src/*_tests.blood`, `tests/` | Application tests, desktop adapters, repeatable workloads and screenshot capture |
 
-The original design notes in `DESIGN.md` describe the research. The HTML concept is an early sketch and is never loaded by Vena.
+The [demo notes](demos.md) cover the scripted walkthroughs, source photographs and video encoder. The [validation notes](validation.md) cover release checks.
 
 Use `--fixed-viewport` with `--bench-library` to request an offscreen surface at the exact logical width and height regardless of monitor limits. CI checks the standard 48-tile layout and, on Windows, also checks the window size assigned by the desktop.
 
@@ -97,7 +100,7 @@ For the paired measurements, diagnostic binaries, generated fixtures and pixel c
 - Ubuntu 24.04 x64 tests on Vulkan, starts an X11 window under Xvfb, builds a tarball and a Debian package, verifies the desktop entry, then installs, launches and removes the package on the hosted runner. The Debian package installs to `/opt/vena` with a `/usr/bin/vena` symlink.
 - Apple silicon macOS 15 runs the native tests, builds the app bundle, and checks its ad-hoc signature, icon and executable after unzipping.
 
-Only a push of a matching `vMAJOR.MINOR.PATCH` tag can publish. To cut a release, update `VERSION`, both version fields in `scripts/Info.plist` and the heading and notes in `RELEASE.md`. Increment the macOS bundle build number. Update the trial version in the README. A matching `benchmarks/MAJOR.MINOR.PATCH.zip` is optional and is published separately from all app downloads. For the paired report, the Linux job recomputes the statistics and the interactive HTML from the archived trials before publishing. See [the reproduction instructions](performance.md#reproduce-the-comparison). Run `python scripts/package_release.py check`, commit, push and confirm the three native jobs. From the tested commit, use the following commands with the new version.
+Only a push of a matching `vMAJOR.MINOR.PATCH` tag can publish. To cut a release, update `VERSION`, both version fields in `scripts/Info.plist` and the heading and notes in `RELEASE.md`. Increment the macOS bundle build number. Check the download links in the README and the offline introduction in `scripts/welcome.md`. A matching `benchmarks/MAJOR.MINOR.PATCH.zip` is optional and is published separately from all app downloads. For the paired report, the Linux job recomputes the statistics and the interactive HTML from the archived trials before publishing. See [the reproduction instructions](performance.md#reproduce-the-comparison). Run `python scripts/package_release.py check`, commit, push and confirm the three native jobs. From the tested commit, use the following commands with the new version.
 
 ```sh
 git tag -a vMAJOR.MINOR.PATCH -m "Vena MAJOR.MINOR.PATCH"

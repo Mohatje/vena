@@ -47,6 +47,7 @@ fn location_choices(s:State) -> Vec<Choice> {
         v.push(Choice {label:"Open in other pane",keys:"",act:.OtherLocation,icon:"split"})
         if can_pin(s,s.popup.path) {v.push(Choice {label:pin_label(s,s.popup.path),keys:"",act:.Pin,icon:"pin"})}
     }
+    v.push(terminal_choice())
     v.push(Choice {label:"Copy path",keys:"",act:.CopyPath,icon:"copy"})
     v
 }
@@ -81,6 +82,17 @@ fn open_other(mut s:State,move path:str) {
 fn context_action(mut s:State,a:Action) {
     let path=s.popup.path.clone()
     let kind=s.popup.kind
+    if a is .Terminal {
+        if kind is .File {path=parent(path)}
+        else if kind is .Item {
+            let p=s.active()
+            if p.cursor<p.rows.len() {
+                path=if p.row(p.cursor).folder() {p.target()} else {parent(p.target())}
+            }
+        }
+        if path!="" {s.terminal_path=move path} else {act(mut s,.Terminal)}
+        return
+    }
     if a is .OtherLocation {open_other(mut s,move path);return}
     if path!="" && !(kind is .File) {
         if a is .Pin {pin_path(mut s,move path);schedule_save(mut s);return}

@@ -10,6 +10,52 @@ static void *reap(void *arg) {
     while (waitpid(pid,NULL,0)<0 && errno==EINTR) {}
     return NULL;
 }
+static void reap_async(pid_t pid) {
+    pthread_t thread;
+    if (!pthread_create(&thread,NULL,reap,(void*)(intptr_t)pid)) pthread_detach(thread);
+}
+
+// Resolve an absolute executable before changing the child's working
+// directory. Never run a terminal binary found via a relative PATH entry.
+static int find_terminal(const char *paths,char *exe,size_t length) {
+    static const char *names[]={"xdg-terminal-exec","x-terminal-emulator","kgx","gnome-terminal",
+        "konsole","xfce4-terminal","foot","kitty","alacritty","xterm",NULL};
+    for (size_t i=0;names[i];i++) {
+        for (const char *base=paths;*base;) {
+            size_t len=strcspn(base,":");
+            if (*base=='/' && len+1+strlen(names[i])<length) {
+                snprintf(exe,length,"%.*s/%s",(int)len,base,names[i]);
+                if (!access(exe,X_OK)) return 0;
+            }
+            base+=len;
+            if (*base) base++;
+        }
+    }
+    return ENOENT;
+}
+
+uint32_t vena_terminal(const uint8_t *s,size_t n) {
+    char *dir=posix_path(s,n);
+    if (!dir) return errno;
+    if (*dir!='/') {free(dir);return EINVAL;}
+    const char *paths=getenv("PATH");
+    char exe[PATH_MAX];
+    int err=find_terminal(paths?paths:"/usr/bin:/bin",exe,sizeof(exe));
+    posix_spawn_file_actions_t actions;
+    if (!err && !(err=posix_spawn_file_actions_init(&actions))) {
+        err=posix_spawn_file_actions_addchdir_np(&actions,dir);
+        if (!err) {
+            pid_t pid;
+            char *args[]={exe,NULL};
+            err=posix_spawn(&pid,exe,&actions,NULL,args,environ);
+            if (!err) reap_async(pid);
+        }
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    free(dir);
+    return err;
+}
+
 uint32_t vena_launch(const uint8_t *s,size_t n) {
     char *path=posix_path(s,n);
     if (!path) return errno;
@@ -18,10 +64,7 @@ uint32_t vena_launch(const uint8_t *s,size_t n) {
     char *args[]={"xdg-open",path,NULL};
     int err=posix_spawnp(&pid,args[0],NULL,NULL,args,environ);
     free(path);
-    if (!err) {
-        pthread_t thread;
-        if (!pthread_create(&thread,NULL,reap,(void*)(intptr_t)pid)) pthread_detach(thread);
-    }
+    if (!err) reap_async(pid);
     return err;
 }
 uint32_t vena_dark(void) {

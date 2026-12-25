@@ -113,7 +113,7 @@ def record(exe, case):
         target=case.removeprefix("fill_")
         folder,n=MEDIA[target]
         width,height=(3840,2160) if target in ("grid4k","films4k") else (1200,750)
-        data,_=run(exe,["--width",str(width),"--height",str(height),"--bench-media",FIXTURES/folder])
+        data,_=run(exe,[*(["--fixed-viewport"] if width==3840 else []),"--width",str(width),"--height",str(height),"--bench-media",FIXTURES/folder])
         values={k:int(v) for k,v in re.findall(r"(\w+)=(\d+)",data)
                 if k.startswith("fill") or k in ("entries","cell_counts","assembled")}
         expected=675 if target in ("grid4k","films4k") else 48
@@ -158,7 +158,7 @@ def record(exe, case):
             raise ValueError(data)
         return values,[]
     idle=case.startswith("idle")
-    args = ["--width","3840","--height","2160"] if case=="scroll4k" else []
+    args = ["--fixed-viewport","--width","3840","--height","2160"] if case=="scroll4k" else []
     if case.endswith("_warp"):
         args.append("--software")
     data,values=run(exe,[*args,"--bench-idle" if idle else "--bench-scroll",FIXTURES/str(n)],idle)

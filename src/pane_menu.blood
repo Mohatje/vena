@@ -1,6 +1,7 @@
 namespace vena
 
 fn key_label(keys:str) -> str {
+    if std.os.macos() && keys=="Ctrl Alt T" {return "⌘ ⌥ T"}
     if std.os.macos() && keys.starts_with("Ctrl ") {return "⌘ ${keys[5..keys.len()]}"}
     keys.clone()
 }

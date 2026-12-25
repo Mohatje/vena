@@ -1,6 +1,6 @@
 # Vena and its dependencies
 
-Vena’s original code is available under the [BSD Zero Clause License](../LICENSE) (`0BSD`). The following components keep their own terms.
+Starting with 0.4.0, Vena’s original code uses the [MIT License](../LICENSE). Earlier versions were released under 0BSD. The following components retain their own licenses.
 
 Vena uses the runtime and packages from [Anomaly Blood v0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22). The accompanying [MIT license](blood/LICENSE), [Unicode license](blood/UNICODE-LICENSE.txt) and [third-party notices](blood/THIRD-PARTY-NOTICES.md) are copied from the official compiler distribution.
 

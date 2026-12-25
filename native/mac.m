@@ -105,6 +105,21 @@ uint32_t vena_dark(void) {
         return [name isEqualToString:NSAppearanceNameDarkAqua];
     }
 }
+uint32_t vena_terminal(const uint8_t *s,size_t n) {
+    @autoreleasepool {
+        NSURL *url=url_for(s,n);
+        BOOL folder=NO;
+        if (!url) return EINVAL;
+        if (![[NSFileManager defaultManager] fileExistsAtPath:url.path isDirectory:&folder]) return ENOENT;
+        if (!folder) return ENOTDIR;
+        NSWorkspace *workspace=NSWorkspace.sharedWorkspace;
+        NSURL *app=[workspace URLForApplicationWithBundleIdentifier:@"com.apple.Terminal"];
+        if (!app) return ENOENT;
+        [workspace openURLs:@[url] withApplicationAtURL:app
+            configuration:[NSWorkspaceOpenConfiguration configuration] completionHandler:nil];
+        return 0;
+    }
+}
 uint32_t vena_launch(const uint8_t *s,size_t n) {
     @autoreleasepool {
         NSURL *url=url_for(s,n);

@@ -1,0 +1,145 @@
+namespace vena
+
+// Recent operations never retain file handles, restore tokens or directory trees.
+// Reserve most of the budget for problems and changed names, even if they occur
+// after thousands of ordinary copies. Totals always cover the entire batch.
+@derive(Copy,Eq)
+enum Disposition { Done, Both, Skipped, Failed, Interrupted }
+
+struct ReportItem {
+    source:str = ""
+    target:str = ""
+    state:Disposition = .Done
+    why:str = ""
+}
+struct ReportItems {
+    rows:Vec<ReportItem> = []
+    bytes:u64 = 0
+}
+
+fn ReportItems.add(mut items:ReportItems,source:str,target:str,state:Disposition,why:str="") {
+    let n=source.len()+target.len()+why.len()
+    let count=items.rows.len()
+    let size=items.bytes+n
+    if count>=2048 || size>524288 {return}
+    if state is .Done && (count>=256 || size>65536) {return}
+    if state is .Both && (count>=1024 || size>262144) {return}
+    items.rows.push(ReportItem {source:source.clone(),target:target.clone(),state,why:why.clone()})
+    items.bytes=size
+}
+
+struct Report {
+    kind:Change = .Copy
+    undo_of:Change = .Copy
+    count:u64 = 0
+    completed:u64 = 0
+    failed:u64 = 0
+    skipped:u64 = 0
+    kept:u64 = 0
+    cancelled:bool = false
+    items:ReportItems = ReportItems {}
+}
+struct Ledger {
+    reports:Vec<Report> = []
+    page:u64 = 0
+    copying:bool = false
+    labels:OperationText = OperationText {}
+}
+
+fn save_report(mut s:State,mut out:Outcome) {
+    let report=Report {kind:out.kind,undo_of:out.undo.kind,count:std.num.max(out.total,out.completed+out.skipped),
+        completed:out.completed,failed:out.skipped-out.declined,skipped:out.declined,kept:out.kept,
+        cancelled:out.cancelled,items:std.mem.replace(mut out.details,ReportItems {})}
+    let bytes=report.items.bytes
+    s.ledger.reports.push(move report)
+    let n=s.ledger.reports.len()
+    for i in 0..n-1 {bytes+=s.ledger.reports[i].items.bytes}
+    let drop=0u64
+    while n-drop>16 || bytes>4194304 {
+        bytes-=s.ledger.reports[drop].items.bytes
+        drop+=1
+    }
+    for _i in 0..drop {let _=s.ledger.reports.remove(0) ?? Report {}}
+    if s.mode is .History {
+        if s.ledger.page<drop {s.ledger.page=0;s.choice=0} else {s.ledger.page-=drop}
+    }
+}
+
+fn operation_name(kind:Change) -> str {
+    match kind {
+        .Copy=>"Copy"
+        .Move=>"Move"
+        .Rename=>"Rename"
+        .NewFile=>"New file"
+        .NewFolder=>"New folder"
+        .Trash=>if std.os.windows() {"Recycle"} else {"Trash"}
+        .Undo=>"Undo"
+    }
+}
+
+fn Report.title(r:Report) -> str {
+    if r.kind is .Undo {return "Undo · ${operation_name(r.undo_of)}"}
+    operation_name(r.kind)
+}
+fn Report.counts(r:Report) -> str {
+    let text="${count_label(r.completed)} completed"
+    if r.kept>0 {text.push("   ·   ${count_label(r.kept)} kept both")}
+    if r.skipped>0 {text.push("   ·   ${count_label(r.skipped)} skipped")}
+    if r.failed>0 {text.push("   ·   ${count_label(r.failed)} failed")}
+    if r.cancelled {text.push("   ·   Cancelled")}
+    text
+}
+
+fn item_state(state:Disposition) -> str {
+    match state {
+        .Done=>"Done"
+        .Both=>"Kept both"
+        .Skipped=>"Skipped"
+        .Failed=>"Failed"
+        .Interrupted=>"Cancelled"
+    }
+}
+fn ReportItem.line(item:ReportItem) -> str {
+    let line=item_state(item.state)
+    if item.source!="" {line.push("\n  From   ${item.source}")}
+    if item.target!="" {line.push("\n  To     ${item.target}")}
+    if item.why!="" {line.push("\n  ${item.why}")}
+    line
+}
+
+fn Report.summary(r:Report) -> str {
+    let text="${r.title()}\n${r.counts()}\n"
+    for row in r.items.rows {text.push("\n${row.line()}\n")}
+    if r.count>r.items.rows.len() {
+        text.push("\nShowing ${r.items.rows.len()} of ${r.count} items. Some details were omitted.\n")
+    }
+    text
+}
+
+fn show_report(mut s:State,page:u64) {
+    if page>=s.ledger.reports.len() {return}
+    s.ledger.page=page
+    s.choice=0
+    s.prompt_error=""
+    let rows=s.ledger.reports[page].items.rows
+    for i in 0..rows.len() {
+        if rows[i].state is .Failed | .Skipped | .Interrupted {s.choice=i;break}
+    }
+}
+fn copy_report(mut s:State,single:bool) {
+    if s.ledger.page>=s.ledger.reports.len() {return}
+    let r=s.ledger.reports[s.ledger.page]
+    if single && s.choice<r.items.rows.len() {s.copy_text=r.items.rows[s.choice].line()}
+    else {s.copy_text=r.summary()}
+    s.ledger.copying=true
+}
+fn history_lines(s:State) -> u64 {
+    std.num.clamp(((s.height-233.0)/24.0).to_u64(),3u64,16u64)
+}
+fn history_step(mut s:State,delta:i64) {
+    if s.ledger.page>=s.ledger.reports.len() {return}
+    let n=s.ledger.reports[s.ledger.page].items.rows.len()
+    if n==0 {return}
+    s.choice=std.num.clamp(s.choice.to_i64()+delta,0i64,n.to_i64()-1).to_u64()
+    s.prompt_error=""
+}

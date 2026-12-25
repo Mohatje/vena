@@ -35,6 +35,7 @@ fn view_choices(s:State) -> Vec<Choice> {
         Choice {label:"Compact rows",keys:"",act:.Compact,icon:"list",checked:s.compact},
         Choice {label:"Use default view",keys:display_title(s.default_view),act:.UseDefault,icon:"refresh",divider:true},
         Choice {label:"Make this the default",keys:display_title(d),act:.SetDefault,icon:"pin"},
+        Choice {label:"Reset folder sort",keys:"Name ↑",act:.ResetSort,icon:"refresh"},
         Choice {label:"Appearance…",keys:"Ctrl ,",act:.Appearance,icon:"settings",divider:true}
     ]
 }
@@ -66,8 +67,9 @@ fn field_choices(s:State) -> Vec<Choice> {
     v.push(Choice {label:"Row numbers",keys:if s.details.numbers && plan.gutter==0.0 {"Narrow"} else {""},act:.Numbers,checked:s.details.numbers,icon:""})
     for i in 0..s.details.fields.len() {
         let f=s.details.fields[i]
-        let suffix=if !f.enabled {""} else if plan.width[i]==0.0 {"Narrow"} else {"${plan.width[i].to_u64()} pt"}
-        v.push(Choice {label:f.name.clone(),keys:suffix,act:.Field(i),checked:f.enabled,icon:""})
+        let visible=field_visible(s,p,i)
+        let suffix=if !visible {""} else if plan.width[i]==0.0 {"Narrow"} else {"${plan.width[i].to_u64()} pt"}
+        v.push(Choice {label:f.name.clone(),keys:suffix,act:.Field(i),checked:visible,icon:""})
     }
     v.push(Choice {label:"Reset columns",keys:"",act:.ResetColumns,icon:"refresh",divider:true})
     v
@@ -86,7 +88,7 @@ fn adjust_field(mut s:State,dir:i32,swap:bool) {
     let minimum=field_min(field.name)
     let width=std.num.clamp(field.width.to_i64()+dir.to_i64()*8,minimum.to_i64(),600i64).to_u64()
     let label=field.name.clone()
-    s.details.fields[i].enabled=true
+    show_field(mut s,i,true)
     s.details.fields[i].width=width
     s.details.priority=move label
     schedule_save(mut s)

@@ -75,7 +75,7 @@ priv fn use_history(mut s:State) -> bool needs {Native} {
     if req.id==0 || req.sent || req.how is .Reload || req.checked || s.active().path=="" {return false}
     let id=req.id
     let restored=req.how is .Back | .Forward && req.to.search=="" &&
-        s.recent.handle!=0 && req.to.path==s.recent.path && s.recent.order.by==s.active().order.by &&
+        s.recent.handle!=0 && req.to.path==s.recent.path && s.recent.order.by==s.read_order(s.active()).by &&
         Native.changed(s.recent.handle)==0 && s.recent.identity.unchanged(status_of(req.to.path))
     let t=s.tab
     let side=s.side()

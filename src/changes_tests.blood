@@ -119,6 +119,8 @@ test "small file copies preserve names, identity checks, progress and undo order
         let result=execute_batch(move job)
         assert !result.cancelled && result.completed==27 && result.skipped==1 && result.kept==1
         assert result.issue.contains("changed") && result.undo.items.len()==27
+        assert result.details.rows.len()==28 && result.details.rows[1].state is .Both
+        assert result.details.rows[11].state is .Failed && result.details.rows[11].source==join(from,"11.txt")
         assert Native.progress(0)==28 && Native.progress(1)==0 && Native.progress(2)==0
         assert std.sys.Fs.read_text(join(dest,"1.txt"))?=="keep me"
         assert std.sys.Fs.read_text(join(dest,"1 (2).txt"))?=="item 1"

@@ -1,0 +1,152 @@
+namespace vena
+
+// Only path-level state survives a close. Reopen through the scanner with a
+// new request ID, never with stale file handles, marks or directory snapshots.
+struct SavedPane {
+    spot:Spot
+    display:Display
+    back:Vec<Spot>
+    forward:Vec<Spot>
+}
+struct Closed {
+    index:u64 = 0
+    side:u64 = 0
+    previous:u64 = 0
+    recovery:u64 = 0
+    follows:u64 = 0
+    zoomed:bool = false
+    preview:bool = false
+    cuts:Vec<SplitCut> = []
+    panes:Vec<SavedPane> = []
+}
+
+fn recent_spots(history:Vec<Spot>) -> Vec<Spot> {
+    let list:Vec<Spot>=[]
+    let count=std.num.min(16u64,history.len())
+    for i in history.len()-count..history.len() {list.push(history[i].clone())}
+    list
+}
+
+fn remember_closed(mut s:State,t:u64,side:u64) {
+    let single=side!=PANE_LIMIT
+    let tab=s.tabs[t]
+    let saved=Closed {index:t,side:if single {side} else {tab.side},previous:tab.previous,
+        recovery:tab.recovery,cuts:tab.cuts.clone(),zoomed:tab.zoomed,preview:tab.preview}
+    for i in 0..tab.panes.len() {
+        if single && i!=side {continue}
+        let p=tab.panes[i]
+        let spot=if p.path!="" {p.spot()} else {p.pending.to.clone()}
+        if spot.path=="" {return}
+        let display=p.display
+        if p.path=="" && !(p.pending.how is .Restore) {
+            display=s.view_for(spot.path)
+            spot.order=s.read_order(p)
+        }
+        saved.panes.push(SavedPane {spot:move spot,display,
+            back:recent_spots(p.back),forward:recent_spots(p.forward)})
+    }
+    // A lineage token ties this pane to exactly the surviving split tree.
+    // Reopening older panes in reverse order walks those tokens backwards.
+    if single {
+        s.recovery_id+=1
+        s.tabs[t].recovery=s.recovery_id
+        saved.follows=s.recovery_id
+    }
+    if s.closed.len()>=16 {let _=s.closed.remove(0) ?? Closed {}}
+    s.closed.push(move saved)
+}
+
+fn restore_pane(move saved:SavedPane,id:u64) -> Pane {
+    let p=Pane {display:saved.display,order:saved.spot.order,
+        back:move saved.back,forward:move saved.forward}
+    p.begin(id,move saved.spot,.Restore)
+    p
+}
+
+fn reopen_closed(mut s:State) {
+    if s.closed.is_empty() {s.say("No closed tabs or panes in this window");return}
+    let saved=s.closed.pop() ?? Closed {}
+    s.next_watch=0
+    if saved.follows!=0 {
+        for t in 0..s.tabs.len() {
+            if s.tabs[t].recovery!=saved.follows || s.tabs[t].panes.len()!=saved.cuts.len() {continue}
+            let id=s.next_id()
+            let pane=restore_pane(saved.panes[0].clone(),id)
+            let slot=saved.side
+            let i=s.tabs[t].panes.len()
+            let old=s.tabs[t].side
+            s.tabs[t].panes.push(move pane)
+            while i>slot {s.tabs[t].panes.swap(i,i-1);i-=1}
+            s.tabs[t].cuts=move saved.cuts
+            s.tabs[t].zoomed=saved.zoomed
+            s.tabs[t].preview=saved.preview
+            s.tabs[t].recovery=saved.recovery
+            s.tabs[t].previous=if old>=slot {old+1} else {old}
+            s.tabs[t].side=slot
+            switch_tab(mut s,t)
+            return
+        }
+    }
+    // If the user has since changed the layout, keep it and restore the
+    // missing folder as a new tab instead of replacing their current work.
+    let tab=Tab {panes:[]}
+    if saved.follows==0 {
+        tab.side=saved.side
+        tab.previous=saved.previous
+        tab.cuts=move saved.cuts
+        tab.zoomed=saved.zoomed
+        tab.preview=saved.preview
+        tab.recovery=saved.recovery
+    }
+    for p in saved.panes {
+        let id=s.next_id()
+        tab.panes.push(restore_pane(p.clone(),id))
+    }
+    let slot=std.num.min(saved.index,s.tabs.len())
+    let i=s.tabs.len()
+    s.tabs.push(move tab)
+    while i>slot {s.tabs.swap(i,i-1);i-=1}
+    switch_tab(mut s,slot)
+}
+
+fn tab_results(s:State) -> Vec<u64> {
+    let parts=std.text.split_whitespace(lower(s.edit.value))
+    let ids:Vec<u64>=[]
+    for i in 0..s.tabs.len() {
+        if !parts.is_empty() {
+            let p=s.tabs[i].current()
+            let path=if p.path!="" {p.path.clone()} else {p.pending.to.path.clone()}
+            let key=lower("${i+1} $path ${p.search}")
+            let ok=for part in parts {if !key.contains(part) {break false}} else {true}
+            if !ok {continue}
+        }
+        ids.push(i)
+    }
+    ids
+}
+
+fn tab_list(s:State,mut v:ui.View<Msg>,k:Ink) {
+    let ids=tab_results(s)
+    let n=max_choices(s)
+    let first=if s.choice>=n {s.choice+1-n} else {0u64}
+    v.col("tabs",ui.Box{}) {mut v =>
+        if ids.is_empty() {txt(mut v,"empty","No matching tabs",k.muted)}
+        for i in first..std.num.min(first+n,ids.len()) {
+            let t=ids[i]
+            let tab=s.tabs[t]
+            let p=tab.current()
+            let path=if p.path!="" {p.path.clone()} else {p.pending.to.path.clone()}
+            let place=if p.search!="" {path.clone()} else {parent(path)}
+            let row=v.style(ui.Style{radius:2.0,bg:if i==s.choice {.Some(k.cursor)} else {.None},hover_bg:.Some(k.hover)})
+            v.row_ix(t,ui.Box{h:.Fixed(26.0),gap:8.0,align:.Center,pad:ui.Insets.xy(8.0,0.0),style:row}) {mut v =>
+                v.on_click(.Choose(i))
+                line_text(mut v,"index","${t+1}",.Fixed(23.0),if t==s.tab {k.accent} else {k.muted},11.5,ui.FACE_MONO,.Right)
+                icon(mut v,"glyph",if tab.panes.len()>1 {"split"} else {"folder"},if t==s.tab {k.accent} else {k.muted},15.0)
+                line_text(mut v,"name",p.title(),.Fixed(168.0),k.normal,12.5,ui.FACE_MEDIUM)
+                line_text(mut v,"place",display_path(place,s.home,36),.Fill,k.muted,11.5)
+                if tab.panes.len()>1 {txt(mut v,"panes","${tab.panes.len()} panes",k.muted,11.5)}
+                if t==s.tab {icon(mut v,"here","check",k.accent,14.0)}
+            }
+        }
+    }
+}

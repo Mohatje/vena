@@ -56,6 +56,7 @@ fn State.cycle_pane(mut s:State,back:bool) {
 }
 
 fn Tab.append_split(mut tab:Tab,move pane:Pane,down:bool) {
+    tab.recovery=0
     let parent=tab.parent_cut(tab.side)
     let id=PANE_LIMIT+tab.cuts.len()
     let next=tab.panes.len()
@@ -127,6 +128,7 @@ fn State.close_pane(mut s:State,side:u64) {
     if !s.split() || side>=s.pane_count() {return}
     let t=s.tab
     s.pointer.divider=Divider {}
+    remember_closed(mut s,t,side)
     s.tabs[t].remove_leaf(side)
     s.next_watch=0
     s.last_click=0

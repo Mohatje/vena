@@ -114,6 +114,8 @@ fn measure(path: str) -> u8 needs { Native, std.sys.Stdio } {
 }
 
 fn render_frame(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) -> ui.engine.FrameKind needs {ui.WindowHost} {
+    prepare_names(mut s,sh)
+    if s.mode is .Conflict | .History {measure_operation(mut s,sh)}
     let k=scene.step_host(s,mut sh)
     if s.need_focus && !scene.slab.v.fields.is_empty() {
         let id=scene.slab.v.fields[0].id
@@ -264,7 +266,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
             resizing=handle
         }
         if s.popup.ready {show_shell_menu(mut s);scene.invalidate();continue}
-        let wait: u64 = if s.gallery.dirty || (q.readers==0 && s.gallery.busy()) {1} else if q.serial && (s.transfer.active || s.active().pending.id!=0 || !s.inspect.done) {1} else if o.offscreen() { 4 } else if !s.inspect.done && !s.inspect.sent { 12 } else if scene.wants_frame() { 16 } else if s.transfer.active {60} else { 350 }
+        let wait: u64 = if s.gallery.dirty || (q.readers==0 && s.gallery.busy()) {1} else if q.serial && ((s.transfer.active && s.transfer.conflicts.indices.is_empty()) || s.active().pending.id!=0 || !s.inspect.done) {1} else if o.offscreen() { 4 } else if !s.inspect.done && !s.inspect.sent { 12 } else if scene.wants_frame() { 16 } else if s.transfer.active {60} else { 350 }
         let n = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
             let normal=if s.pointer.band.wake==0 {wait} else {std.num.min(wait,s.pointer.band.wake.saturating_sub(s.now_ms))}

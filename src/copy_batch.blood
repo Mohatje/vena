@@ -43,10 +43,7 @@ fn small_copies(job:Job) -> bool {
 fn copy_part(job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
     let r=Outcome {kind:.Copy}
     if Native.stopped()!=0 {return r}
-    let path=job.paths[0]
-    let issue=apply_one(job,path,mut r)
-    if issue=="" {r.completed=1}
-    else if Native.stopped()==0 {r.problem(path,issue)}
+    attempt(job,job.paths[0],mut r)
     r
 }
 
@@ -58,7 +55,7 @@ fn execute_batch(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
         // belongs to Vena. Always deduplicate it before issuing any writes.
         job.paths=selected_roots(job.paths)
     }
-    let r=Outcome {kind:.Copy,sequence:job.sequence}
+    let r=Outcome {kind:.Copy,total:job.paths.len(),sequence:job.sequence}
     Native.file_progress(1)
     defer Native.file_progress(0)
     let start=0u64
@@ -71,16 +68,14 @@ fn execute_batch(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
             // this group in the original order when any name already exists.
             if !missing(status_of(join(job.dest,leaf(from))).error) {break}
             let entry=job.listed.get(from) ?? break
-            let part=Job {kind:.Copy,paths:[from.clone()],dest:job.dest.clone()}
+            let part=Job {kind:.Copy,paths:[from.clone()],dest:job.dest.clone(),policy:job.decision(from)}
             let _=part.listed.insert(from.clone(),entry)
             tasks.push(move part)
         }
         if tasks.len()!=end-start {
             for i in start..end {
                 if Native.stopped()!=0 {break}
-                let issue=apply_one(job,job.paths[i],mut r)
-                if issue=="" {r.completed+=1}
-                else if Native.stopped()==0 {r.problem(job.paths[i],issue)}
+                attempt(job,job.paths[i],mut r)
             }
         } else {
             // par_map preserves input order for undo records and error messages.
@@ -89,6 +84,8 @@ fn execute_batch(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
                 r.completed+=part.completed
                 r.skipped+=part.skipped
                 r.kept+=part.kept
+                r.declined+=part.declined
+                for item in part.details.rows {r.details.add(item.source,item.target,item.state,item.why)}
                 if r.issue=="" && part.issue!="" {r.issue=move part.issue}
                 if part.file!="" {r.file=move part.file}
                 for item in move part.undo.items {r.record(move item)}

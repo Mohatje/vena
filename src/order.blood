@@ -16,8 +16,7 @@ fn sort_input(files:Vec<Entry>,by:Column) -> SortInput {
         data.with_directories=true
         data.kinds.reserve(files.len())
         for e in files {
-            let key=parent_key(e.key)
-            data.kinds.push(key[0..key.len()].clone())
+            data.kinds.push(lower(parent_key(e.name)))
         }
     } else if by is .Kind {
         data.kinds.reserve(files.len()-data.dirs)
@@ -37,7 +36,7 @@ fn sort_input(files:Vec<Entry>,by:Column) -> SortInput {
 fn order_index(files:Vec<Entry>,by:Column) -> Vec<u64> {
     let ids:Vec<u64>=[]
     if by is .Name || files.len()<2 {return ids}
-    if files.len()<2048 {
+    if files.len()<2048 && !(by is .Location) {
         ids.reserve(files.len())
         for i in 0..files.len() {ids.push(i)}
         ids.sort_by {a,b=>compare_entries(files[a],files[b],Sort {by})}

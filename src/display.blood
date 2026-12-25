@@ -7,6 +7,8 @@ enum Display { Details, Tiles, List, Gallery }
 struct FolderView {
     path:str = ""
     mode:str = ""
+    sort:str = ""
+    descending:bool = false
 }
 
 fn display_name(mode:Display) -> str {
@@ -39,14 +41,60 @@ fn State.view_for(s:State,path:str) -> Display {
     if s.views.is_empty() {return s.default_view}
     let key=view_path(path)
     for saved in s.views {
-        if saved.path==key {return display_mode(saved.mode)}
+        if saved.path==key && saved.mode!="" {return display_mode(saved.mode)}
     }
     s.default_view
 }
 
+fn sort_name(col:Column) -> str {
+    match col {
+        .Name => "name"
+        .Kind => "type"
+        .Size => "size"
+        .Modified => "modified"
+        .Attributes => "attributes"
+        .Location => "location"
+    }
+}
+
+fn saved_sort(field:str,descending:bool) -> Sort {
+    for col in [Column.Name,Column.Kind,Column.Size,Column.Modified,Column.Attributes,Column.Location] {
+        if field==sort_name(col) {return Sort {by:col,desc:descending}}
+    }
+    Sort {}
+}
+
+fn State.sort_for(s:State,path:str) -> Sort {
+    if !s.views.is_empty() {
+        let key=view_path(path)
+        for saved in s.views {
+            if saved.path==key {return saved_sort(saved.sort,saved.descending)}
+        }
+    }
+    Sort {}
+}
+
+// A navigation can fail or be cancelled. Keep its requested order off the
+// visible rows until the matching listing is accepted. Search has its own
+// temporary order, including when returning through the history stack.
+fn State.read_order(s:State,p:Pane) -> Sort {
+    if p.pending.id==0 || p.pending.how is .Reload {return p.order}
+    if p.pending.how is .Restore || p.pending.to.search!="" {return p.pending.to.order}
+    s.sort_for(p.pending.to.path)
+}
+
+fn remember_sort(mut s:State,path:str,order:Sort) {
+    let mode=s.view_for(path)
+    remember_layout(mut s,path,mode,order)
+}
+fn remember_view(mut s:State,path:str,mode:Display) {
+    let order=s.sort_for(path)
+    remember_layout(mut s,path,mode,order)
+}
+
 // Only explicit per-directory overrides belong in preferences. Cap the data
 // even when directory names are very long. The oldest change expires first.
-fn remember_view(mut s:State,path:str,mode:Display) {
+fn remember_layout(mut s:State,path:str,mode:Display,order:Sort) {
     if path=="" || path.contains("\0") || path.len()>16384 {return}
     let key=view_path(path)
     for i in 0..s.views.len() {
@@ -55,8 +103,10 @@ fn remember_view(mut s:State,path:str,mode:Display) {
             break
         }
     }
-    if mode==s.default_view {return}
-    s.views.push(FolderView {path:move key,mode:display_name(mode)})
+    if mode==s.default_view && (order.by is .Name && !order.desc) {return}
+    let label=if mode==s.default_view {""} else {display_name(mode)}
+    let field=if (order.by is .Name && !order.desc) {""} else {sort_name(order.by)}
+    s.views.push(FolderView {path:move key,mode:move label,sort:move field,descending:order.desc})
     let bytes=0u64
     for v in s.views {bytes+=v.path.len()}
     if s.views.len()>256 || bytes>131072 {

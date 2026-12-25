@@ -1,0 +1,112 @@
+namespace vena
+
+test "overflow counter opens a searchable tab list with working mouse and keyboard choices" {
+    provide { Native,ui.WindowHost } {
+        let s=State {width:780.0,height:480.0}
+        s.window.custom=std.os.windows()
+        let root=example_root()
+        let i=0u64
+        for parent in ["Library","Photos","Drafts","Inbox","Releases","Notes"] {
+            let path=join(join(root,parent),"Today")
+            if i==0 {s.visit(move path)} else {s.add_tab(move path)}
+            assert accept(mut s,Reply {id:s.seq,listing:sample()})
+            i+=1
+        }
+        let sh=ui.Window.open(s.width,s.height,"Vena tabs",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        paint(mut s,mut sh,mut scene)
+        let m=layout(s,false)
+        assert s.tabs.len()>tab_capacity(s,m)
+        let x=tab_start(m)+(tab_width(s,m)+2.0)*tab_capacity(s,m).to_f32()+42.0
+        click(mut s,sh,mut scene,x.to_i32(),14)
+        assert s.mode is .Tabs && s.choice==5
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,340,141)
+        assert s.mode is .Browse && s.tab==0
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,97,3)
+        assert s.mode is .Tabs
+        type_in(mut s,sh,mut scene,"photos to")
+        assert tab_results(s).len()==1
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        assert s.tab==1 && s.mode is .Browse
+        press(mut s,sh,mut scene,97,3)
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB,2)
+        assert s.choice==0
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        press(mut s,sh,mut scene,119,1)
+        assert s.tabs.len()==5
+        press(mut s,sh,mut scene,116,3)
+        assert s.tabs.len()==6 && s.tab==1 && s.active().pending.to.path==join(join(root,"Photos"),"Today")
+        assert s.active().files.is_empty() && s.active().pending.how is .Restore
+    }
+}
+
+test "reopening a tab then two panes restores tree and focus without stale listings or marks" {
+    let s=State {width:1720.0,height:980.0}
+    let root=example_root()
+    s.visit(root.clone())
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    s.split_pane(false)
+    s.visit(join(root,"Photos"))
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    s.visit(join(root,"Today"))
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    set_display(mut s,.Gallery)
+    act(mut s,.SortSize)
+    s.tabs[0].panes[1].point(2)
+    s.tabs[0].panes[1].mark(1)
+    let old=s.active().snapshot
+    s.split_pane(true)
+    s.visit(join(root,"Next"))
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    s.tabs[0].cuts[0].ratio=0.36
+    s.close_pane(1)
+    s.close_pane(0)
+    assert !s.split() && s.active().path==join(root,"Next")
+    s.add_tab(join(root,"Elsewhere"))
+    s.close_tab(0)
+    assert s.closed.len()==3 && s.tabs.len()==1
+    act(mut s,.Reopen)
+    assert s.tabs.len()==2 && s.tab==0
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    act(mut s,.Reopen)
+    assert s.side()==0 && s.pane_count()==2
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    assert s.active().path==root
+    act(mut s,.Reopen)
+    assert s.side()==1 && s.pane_count()==3 && s.closed.is_empty()
+    assert s.tabs[0].cuts[0].ratio==0.36 && s.tabs[0].cuts[1].down
+    assert !accept(mut s,Reply {id:old,listing:sample()})
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    assert s.active().display is .Gallery && s.active().order.by is .Size
+    assert s.active().marked.len()==0 && s.active().name()=="readme.md"
+    assert s.active().path==join(root,"Today") && s.tabs[0].panes[2].path==join(root,"Next")
+    s.history(true)
+    assert s.active().pending.to.path==join(root,"Photos")
+    s.close_tab(0)
+    act(mut s,.Reopen)
+    assert s.pane_count()==3 && s.tabs[0].cuts[1].down && s.side()==1
+    assert s.active().pending.to.path==join(root,"Today")
+}
+
+test "changed split trees stay intact on reopen and recovery stays bounded" {
+    let s=State {}
+    s.visit("original")
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    s.split_pane(false)
+    s.visit("second")
+    s.close_pane(1)
+    s.split_pane(true)
+    act(mut s,.Reopen)
+    assert s.tabs.len()==2 && s.active().pending.to.path=="second"
+    assert s.tabs[1].cuts[0].down
+    for i in 0..20u64 {
+        s.add_tab("place $i")
+        s.close_tab(s.tab)
+    }
+    assert s.closed.len()==16
+    act(mut s,.Reopen)
+    assert s.active().pending.to.path=="place 19"
+}

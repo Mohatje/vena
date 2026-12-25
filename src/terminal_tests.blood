@@ -1,0 +1,48 @@
+namespace vena
+
+test "terminal shortcut stays with the pane and context actions use the clicked folder or file parent" {
+    let root=example_root()
+    let s=State {}
+    s.visit(root.clone())
+    assert accept(mut s,Reply {id:s.seq,listing:sample()})
+    assert action_key(mut s,116,ui.Mods {cmd:true,opt:true})
+    assert s.terminal_path==root
+    act(mut s,.Context)
+    let choices=shell_choices(s)
+    let offered=false
+    for c in choices {if c.act is .Terminal {offered=true}}
+    assert offered
+    context_action(mut s,.Terminal)
+    assert s.terminal_path==join(root,"alpha")
+    set_mode(mut s,.Browse)
+    s.tabs[0].panes[0].point(1)
+    act(mut s,.Context)
+    context_action(mut s,.Terminal)
+    assert s.terminal_path==root
+    set_mode(mut s,.Browse)
+    let folder=join(root,"L’été & $ ; (漢字)")
+    s.popup=Popup {kind:.Location,path:folder.clone()}
+    context_action(mut s,.Terminal)
+    assert s.terminal_path==folder
+    s.popup=Popup {kind:.File,path:join(root,"note.txt")}
+    context_action(mut s,.Terminal)
+    assert s.terminal_path==root
+    s.go(Spot {path:root.clone(),search:"*.txt"})
+    let listing=Listing {files:[Entry {name:join("Reports","a.txt"),key:"a.txt"}]}
+    assert accept(mut s,Reply {id:s.seq,listing:move listing})
+    act(mut s,.Context)
+    context_action(mut s,.Terminal)
+    assert s.terminal_path==join(root,"Reports")
+    set_mode(mut s,.Browse)
+    s.visit("elsewhere")
+    assert s.terminal_path==join(root,"Reports")
+    s.terminal_path=""
+    act(mut s,.Terminal)
+    assert s.terminal_path=="" && s.problem
+}
+
+test "terminal adapters reject empty requests and embedded NULs without launching" {
+    provide { Native } {
+        assert Native.terminal("")!=0 && Native.terminal("/folder\0/file")!=0
+    }
+}

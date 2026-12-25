@@ -3,6 +3,7 @@ namespace vena
 // Accept exactly one mutating batch at a time. Reads, previews and navigation
 // use separate workers. Selection and destination are frozen at command time.
 struct Transfers {
+    conflicts:Conflicts = Conflicts {}
     pending:Job = Job {}
     queued:bool = false
     active:bool = false
@@ -32,6 +33,7 @@ fn describe_change(kind:Change,ongoing:bool) -> str {
 fn queue_job(mut s:State,move job:Job) {
     if s.transfer.active {s.say("A file operation is running · Esc to cancel",true);return}
     let total=if job.kind is .Undo {job.undo.items.len()}else{std.num.max(1u64,job.paths.len())}
+    if job.kind is .Copy | .Move {job.policy=.Ask}
     s.transfer.kind=job.kind
     s.transfer.total=total
     s.transfer.label="${describe_change(job.kind,true)}…"
@@ -106,6 +108,7 @@ fn outcome_message(result:Outcome) -> str {
     let done=if result.completed==1 && result.file!="" { "$label ${leaf(result.file)}" }
         else { "$label $count ${if result.completed==1 {"item"}else{"items"}}" }
     if result.cancelled {return "Cancelled · $count completed · any partial copies were kept"}
+    if result.declined>0 && result.issue=="" {return "$done · ${result.declined} skipped"}
     if result.issue!="" {return "${result.skipped} skipped · ${result.issue} · $count completed"}
     if result.kept>0 {return "$done · kept both names for ${result.kept}"}
     if result.kind is .Trash && result.undo.items.is_empty() {return "$done · restore from system trash"}
@@ -113,13 +116,20 @@ fn outcome_message(result:Outcome) -> str {
     done
 }
 fn finish_job(mut s:State,move result:Outcome) needs {Native} {
+    if !result.matches.is_empty() {
+        s.transfer.pending=std.mem.replace(mut result.review,.None) ?? Job {}
+        s.transfer.conflicts=Conflicts {indices:move result.matches}
+        s.transfer.total=result.total
+        return
+    }
+    save_report(mut s,mut result)
     s.transfer.active=false
     s.transfer.cancel=false
     if result.sequence!=0 && !result.cancelled && result.skipped==0 && result.completed>0 {
         Native.clip_finish(result.sequence)
         if result.sequence==s.transfer.clipboard.sequence {s.transfer.clipboard=Job {}}
     }
-    s.say(outcome_message(result),result.skipped!=0||result.cancelled)
+    s.say(outcome_message(result),result.skipped>result.declined||result.cancelled)
     if !result.undo.items.is_empty() {
         s.transfer.undo.push(move result.undo)
         let weight=0u64
@@ -192,6 +202,7 @@ fn transfers(mut s:State,send:std.sync.Channel<Job>,results:std.sync.Channel<Out
         s.transfer.queued=false
         changed=true
     }
+    if !s.transfer.conflicts.indices.is_empty() {return offer_choices(mut s) || changed}
     if s.transfer.active {
         if s.transfer.cancel {Native.cancel()}
         let count=Native.progress(0)
@@ -201,7 +212,11 @@ fn transfers(mut s:State,send:std.sync.Channel<Job>,results:std.sync.Channel<Out
         if full>0 {label.push("    ${human_bytes(bytes)} / ${human_bytes(full)}")}
         if s.transfer.cancel {label="Cancelling…"} else if s.transfer.closing {label.push("    ·    closing when complete")}
         if label!=s.transfer.label {s.transfer.label=move label;changed=true}
-        if results.try_recv() is .Ok(done) {finish_job(mut s,move done);changed=true}
+        if results.try_recv() is .Ok(done) {
+            finish_job(mut s,move done)
+            if !s.transfer.conflicts.indices.is_empty() {let _=offer_choices(mut s)}
+            changed=true
+        }
     }
     changed
 }

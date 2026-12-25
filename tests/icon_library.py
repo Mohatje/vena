@@ -80,7 +80,7 @@ def measure(exe, output):
                 os.link(seed/name, folder/f"{i:04d} {name}")
         for i in range(ROUNDS+1):
             for width, height, count in (reversed(LAYOUTS) if i%2 else LAYOUTS):
-                log = run(exe, "--bench-library", "--width", str(width), "--height", str(height),
+                log = run(exe, "--bench-library", "--fixed-viewport", "--width", str(width), "--height", str(height),
                           folder, threads=16)
                 v = {k:int(t) for k,t in re.findall(r"(\w+)=(\d+)", log)}
                 if v["last"] != 3*SETS or v["visible"] != count:

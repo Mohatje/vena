@@ -17,8 +17,10 @@ def collect(folder):
             yield path.relative_to(ROOT).as_posix(), path
 
 
-def contents():
-    yield "README.md", ROOT/"README.md"
+def contents(*, source_tree=False):
+    # The illustrated README belongs to the source. Keep app packages small
+    # and usable offline with a short introduction and the local guides.
+    yield "README.md", ROOT/("README.md" if source_tree else "scripts/welcome.md")
     yield "VERSION", ROOT/"VERSION"
     yield "LICENSE", ROOT/"LICENSE"
     yield from collect("docs")
@@ -36,7 +38,7 @@ def write_zip(path, names):
 
 
 def source():
-    files = list(contents())
+    files = list(contents(source_tree=True))
     for name in (".gitignore",".gitattributes","RELEASE.md","package.blood","package.lock","DESIGN.md","explorer-concept.html"):
         files.append((name, ROOT/name))
     for folder in ("src","native","scripts","tests",".github/workflows","assets"):

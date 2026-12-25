@@ -124,7 +124,10 @@ test "recursive results span page boundaries and keep sibling paths distinct" {
         let seen:Set<str>=Set.new()
         for e in result.listing.files {
             assert !e.hidden() && !e.folder() && seen.insert(e.name.clone())
+            assert e.key==lower(leaf(e.name))
         }
+        assert result.listing.files[0].key=="image 0.png"
+        assert result.listing.files[1024].key=="image 1024.png"
         for i in 0..8u64 {assert seen.contains(join("Day $i","Image.png"))}
         for i in 0..1025u64 {assert seen.contains(join("Day 4","Image $i.PNG"))}
         queue.scans.stop.store(true,.Release)

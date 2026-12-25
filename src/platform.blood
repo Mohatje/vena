@@ -24,6 +24,7 @@ shareable extern service Native {
     fn reduce_image(data:[u8],sw:u32,sh:u32,w:u32,h:u32,mut out:[u8]) -> u32 = "vena_reduce"
     fn poster(path:[u8],edge:u32,still:u32,mut out:[u8],mut m:Meta) -> u32 = "vena_poster"
     fn launch(path:[u8]) -> u32 = "vena_launch"
+    fn terminal(path:[u8]) -> u32 = "vena_terminal"
     fn identify(path:[u8], mut st:FileStatus) = "vena_identify"
     fn create(path:[u8], folder:u32) -> u32 = "vena_create"
     fn relocate(from_path:[u8],to_path:[u8]) -> u32 = "vena_move"
@@ -143,6 +144,12 @@ fn interact(mut s:State,mut sh:ui.Window) -> bool needs { Native,ui.WindowHost }
         else { s.visit(move target) }
         changed=true
     }
+    if s.terminal_path!="" {
+        let path=std.mem.replace(mut s.terminal_path,"")
+        let code=Native.terminal(path)
+        if code!=0 {s.say("Could not open a terminal · ${os_error(code)}",true)}
+        changed=true
+    }
     if s.open_target!="" {
         let code=Native.launch(s.open_target)
         s.open_target=""
@@ -150,7 +157,12 @@ fn interact(mut s:State,mut sh:ui.Window) -> bool needs { Native,ui.WindowHost }
         changed=true
     }
     if s.copy_text!="" {
-        if sh.clipboard_write(s.copy_text) { s.say("Path copied") }
+        let ok=sh.clipboard_write(s.copy_text)
+        if s.ledger.copying {
+            s.ledger.copying=false
+            s.prompt_error=if ok {"Copied"} else {"Clipboard busy"}
+        }
+        else if ok { s.say("Path copied") }
         else { s.say("Clipboard is busy",true) }
         s.copy_text=""
         changed=true

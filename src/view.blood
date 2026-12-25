@@ -6,6 +6,7 @@ fn tool_hint(key:str,shape:str) -> str {
     let mod=if std.os.macos() {"⌘"}else{"Ctrl"}
     if key=="side" {return "Places     $mod B"}
     if key=="new" {return "New tab     $mod T"}
+    if key=="extra" {return "Switch to tab     $mod Shift A"}
     if key=="remove" {return "Close tab"}
     if key=="command" {return "Commands     $mod P"}
     if key=="split" {return "Pane controls     $mod D   Split right     $mod Shift D   Split down"}
@@ -83,7 +84,15 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             }
         }
         tool(mut v,"new","add",.Do(.NewTab),k)
-        if s.tabs.len()>cap { txt(mut v,"extra","${s.tab+1}/${s.tabs.len()}",k.quiet,12.0) }
+        if s.tabs.len()>cap {
+            let style=v.style(ui.Style{radius:2.0,hover_bg:.Some(k.hover),pressed_bg:.Some(k.cursor)})
+            v.row("extra",ui.Box{w:.Fixed(51.0),h:.Fixed(23.0),justify:.Center,align:.Center,gap:3.0,style}) {mut v =>
+                v.on_click(.Do(.TabList))
+                txt(mut v,"count","${s.tab+1}/${s.tabs.len()}",k.muted,11.5,ui.FACE_MEDIUM)
+                icon(mut v,"more","desc",k.muted,12.0)
+            }
+            v.on_input(|move e| tool_input("extra","desc",e))
+        }
         v.space()
         if s.width>900.0 {
             let bg = v.style(ui.Style{radius:2.0,hover_bg:.Some(k.hover)})
@@ -305,7 +314,7 @@ fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout,plan:D
         if art {v.spacer("native",.Fixed(15.0),.Fill)}
         else if p.marked.contains(p.rows[i]) {icon(mut v,"check","check",k.accent,15.0)}
         else {entry_icon(mut v,e,k)}
-        line_text(mut v,"name",e.name,.Fill,text,if s.compact{12.5}else{13.0},if p.cursor==i {ui.FACE_MEDIUM}else{ui.FACE_REGULAR})
+        line_text(mut v,"name",s.names.table[side].label(e),.Fill,text,if s.compact{12.5}else{13.0},if p.cursor==i {ui.FACE_MEDIUM}else{ui.FACE_REGULAR})
         if art && p.marked.contains(p.rows[i]) {icon(mut v,"mark","check",k.accent,15.0)}
         if e.link() { txt(mut v,"link","↗",k.quiet,12.0) }
         for j in 0..FIELD_COUNT {
@@ -325,7 +334,7 @@ fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout,plan:D
             } else if name=="Attributes" {
                 line_text(mut v,"attributes",attributes(e),.Fixed(w),k.muted,11.5,ui.FACE_MONO)
             } else {
-                line_text(mut v,"location",item_location(p,e),.Fixed(w),k.muted,11.5)
+                line_text(mut v,"location",s.names.table[side].place(p,e),.Fixed(w),k.muted,11.5)
             }
         }
     }
@@ -499,7 +508,7 @@ fn name_row(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) 
                 else if p.marked.contains(p.rows[i]) {icon(mut v,"check","check",k.accent,15.0)}
                 else {entry_icon(mut v,e,k)}
                 let text=if p.highlighted(i) {k.hit_text} else if p.cursor==i {k.text} else if e.hidden() {k.muted} else {k.normal}
-                line_text(mut v,"name",e.name,.Fill,text,12.5,if p.cursor==i {ui.FACE_MEDIUM} else {ui.FACE_REGULAR})
+                line_text(mut v,"name",s.names.table[side].label(e),.Fill,text,12.5,if p.cursor==i {ui.FACE_MEDIUM} else {ui.FACE_REGULAR})
                 if art && p.marked.contains(p.rows[i]) {icon(mut v,"mark","check",k.accent,15.0)}
             }
         }
@@ -659,7 +668,10 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
         else if s.mode is .Filter {
             line_text(mut v,"filtering",if s.width>=770.0 {"Enter   Open       ↑ ↓   Select       Tab   Keep filter       Esc   Cancel"} else {"Enter   Open     Tab   Keep     Esc   Cancel"},.Fill,k.muted,12.0)
         }
-        else if s.notice!="" { line_text(mut v,"notice",s.notice,.Fill,if s.problem{k.accent}else{k.normal},12.5) }
+        else if s.notice!="" {
+            line_text(mut v,"notice",s.notice,.Fill,if s.problem{k.accent}else{k.normal},12.5)
+            if !s.ledger.reports.is_empty() {find_button(mut v,"history","History   ${key_label("Ctrl J")}",.History,k)}
+        }
         else if s.prefix!="" { line_text(mut v,"prefix",if s.prefix=="g" {"g    Top      h    Home      d    Downloads      e    Desktop"}else{"n    Name       t    Type       m    Modified       s    Size"},.Fill,k.accent,12.0) }
         else if p.find.query!="" && s.mode is .Browse {
             line_text(mut v,"found","/${p.find.query}",.Fill,k.normal,12.0,ui.FACE_MEDIUM)
@@ -680,7 +692,8 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
                 line_text(mut v,"path",display_path(p.target(),s.home,budget),.Fill,k.quiet,11.0,ui.FACE_MONO)
             } else { v.space() }
             if s.width>=850.0 {
-                txt(mut v,"mark","Space   Mark",k.quiet,12.0)
+                if !s.ledger.reports.is_empty() {find_button(mut v,"history","History   ${key_label("Ctrl J")}",.History,k)}
+                else {txt(mut v,"mark","Space   Mark",k.quiet,12.0)}
                 txt(mut v,"filter","/   Find",k.quiet,12.0)
                 if !s.type_select { txt(mut v,"jump",";   Jump",k.quiet,12.0) }
             }
@@ -728,6 +741,7 @@ fn draw_app(s:State,mut v:ui.View<Msg>) {
         }
         if s.pointer.band.active {paint_marquee(s,mut v,k)}
         if s.mode is .Menu { context_view(s,mut v,k) }
+        else if s.mode is .Conflict | .History {operation_panel(s,mut v,k)}
         else if !(s.mode is .Browse | .Filter | .Find) { prompt(s,mut v,k) }
     }
 }

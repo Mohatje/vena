@@ -208,6 +208,49 @@ uint32_t vena_is_file(const uint8_t *s, size_t n) {
     DWORD a=GetFileAttributesW(w); free(w);
     return a!=INVALID_FILE_ATTRIBUTES && !(a&FILE_ATTRIBUTE_DIRECTORY);
 }
+// Use a known executable and a fixed argument list. A folder name can
+// contain WT command separators and PowerShell metacharacters. Pass it
+// exclusively as lpCurrentDirectory, never as part of the command line.
+static DWORD terminal_start(const wchar_t *exe,wchar_t *args,const wchar_t *dir,DWORD flags) {
+    STARTUPINFOW startup={.cb=sizeof(startup)};
+    PROCESS_INFORMATION process={0};
+    if (!CreateProcessW(exe,args,NULL,NULL,FALSE,flags,NULL,dir,&startup,&process))
+        return GetLastError();
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return 0;
+}
+uint32_t vena_terminal(const uint8_t *s,size_t n) {
+    wchar_t *dir=absolute_path(s,n);
+    if (!dir) return ERROR_INVALID_NAME;
+    wchar_t *local=NULL;
+    DWORD error=ERROR_FILE_NOT_FOUND;
+    if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData,KF_FLAG_DONT_VERIFY,NULL,&local))) {
+        const wchar_t suffix[]=L"\\Microsoft\\WindowsApps\\wt.exe";
+        size_t count=wcslen(local)+sizeof(suffix)/sizeof(*suffix);
+        wchar_t *exe=calloc(count,sizeof(*exe));
+        if (exe) {
+            swprintf(exe,count,L"%ls%ls",local,suffix);
+            wchar_t args[]=L"wt.exe -d .";
+            error=terminal_start(exe,args,dir,0);
+            free(exe);
+        }
+        CoTaskMemFree(local);
+    }
+    if (error) {
+        wchar_t exe[MAX_PATH+64];
+        UINT length=GetSystemDirectoryW(exe,MAX_PATH);
+        if (length && length<MAX_PATH) {
+            const wchar_t suffix[]=L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+            memcpy(exe+length,suffix,sizeof(suffix));
+            wchar_t args[]=L"powershell.exe -NoLogo -NoProfile";
+            error=terminal_start(exe,args,dir,CREATE_NEW_CONSOLE);
+        }
+    }
+    free(dir);
+    return error;
+}
+
 uint32_t vena_launch(const uint8_t *s, size_t n) {
     wchar_t *w = absolute_path(s,n);
     if (!w) return ERROR_INVALID_NAME;

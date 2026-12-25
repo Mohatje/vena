@@ -5,6 +5,7 @@ struct Spot {
     path: str = ""
     filter: str = ""
     search: str = ""
+    order: Sort = Sort {}
     focus: str = ""
     revealed: str = ""
     top: u64 = 0
@@ -12,7 +13,7 @@ struct Spot {
 
 @derive(Copy, Eq) enum Delivery { Complete, Partial }
 @derive(Copy, Eq) enum Selection { Replace, Toggle, Extend, Keep }
-@derive(Copy, Eq) enum Travel { Open, Back, Forward, Reload }
+@derive(Copy, Eq) enum Travel { Open, Back, Forward, Reload, Restore }
 struct Request {
     id: u64 = 0
     sent: bool = false
@@ -67,6 +68,7 @@ struct Pane {
 }
 
 struct Tab {
+    recovery:u64 = 0
     panes: Vec<Pane> = [Pane {}]
     cuts: Vec<SplitCut> = []
     side: u64 = 0
@@ -78,10 +80,12 @@ struct Tab {
 struct Place { name: str, path: str, icon: str = "folder", pinned: bool = false }
 
 @derive(Copy, Eq)
-enum Mode { Browse, Path, Find, Filter, Search, Palette, Rename, NewDir, NewFile, Trash, Menu }
+enum Mode { Browse, Path, Find, Filter, Search, Palette, Tabs, Conflict, History, Rename, NewDir, NewFile, Trash, Menu }
 
 struct State {
     tabs: Vec<Tab> = [Tab {}]
+    closed:Vec<Closed> = []
+    recovery_id:u64 = 0
     tab: u64 = 0
     places: Vec<Place> = []
     home: str = ""
@@ -99,6 +103,7 @@ struct State {
     default_view:Display = .Details
     views:Vec<FolderView> = []
     details:DetailPrefs = DetailPrefs {}
+    names:Names = Names {}
     type_select:bool = false
     find_start:FindOrigin = FindOrigin {}
     zoom:u64 = 100
@@ -116,6 +121,7 @@ struct State {
     pointer:Pointer = Pointer {}
     popup:Popup = Popup {}
     transfer: Transfers = Transfers {}
+    ledger:Ledger = Ledger {}
     intent: Job = Job {}
     intent_dir:str = ""
     edit: ui.TextField = ui.TextField {}
@@ -129,6 +135,7 @@ struct State {
     quitting: bool = false
     launch: str = ""
     open_target: str = ""
+    terminal_path:str = ""
     pointer_x: f32 = 0.0
     pointer_y: f32 = 0.0
     mods: ui.Mods = ui.Mods {}
@@ -172,7 +179,7 @@ fn Pane.leaving(p: Pane) -> bool {
     p.pending.id!=0 && !(p.pending.how is .Reload)
 }
 fn Pane.spot(p: Pane) -> Spot {
-    Spot { path: p.path.clone(), filter: p.filter.clone(), search: p.search.clone(), focus: p.name(), top: p.top, revealed:p.revealed.clone() }
+    Spot { path: p.path.clone(), filter: p.filter.clone(), search: p.search.clone(), order:p.order, focus: p.name(), top: p.top, revealed:p.revealed.clone() }
 }
 fn Pane.title(p: Pane) -> str {
     if p.search != "" { return "Find · ${p.search}" }
@@ -352,7 +359,7 @@ fn Pane.keep_current_view(p:Pane) -> bool {
 
 // Navigation commits only after a successful read. Back or Esc can abandon a stalled
 // read without losing a selection or letting its eventual reply replace another path.
-fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, delivery: Delivery = .Complete) -> bool {
+fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, delivery: Delivery = .Complete, order:Option<Sort> = .None) -> bool {
     if id == 0 || p.pending.id != id { return false }
     let current=p.keep_current_view()
     let req = std.mem.replace(mut p.pending, Request {})
@@ -368,7 +375,7 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
             .Open => { remember(mut p.back, move prev); p.forward.clear() }
             .Back => { let _ = p.back.pop() ?? Spot {}; remember(mut p.forward, move prev) }
             .Forward => { let _ = p.forward.pop() ?? Spot {}; remember(mut p.back, move prev) }
-            .Reload => ()
+            .Restore | .Reload => ()
         }
     }
     let keep=if req.how is .Reload {p.marked_names()} else {Set.new<str>()}
@@ -393,6 +400,7 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
     p.top = req.to.top
     p.snapshot=id
     p.files = move listed.files
+    if order is .Some(target) {p.order=target}
     p.applied=p.order
     p.index=move listed.index
     p.fault = ""
@@ -510,7 +518,7 @@ fn State.add_tab(mut s: State, move target: str) {
         s.notice=""
         return
     }
-    tab.panes[0].order = s.active().order
+    tab.panes[0].order = s.sort_for(target)
     tab.panes[0].display=s.view_for(target)
     s.tabs.push(move tab)
     s.tab = s.tabs.len() - 1
@@ -519,6 +527,7 @@ fn State.add_tab(mut s: State, move target: str) {
 fn State.close_tab(mut s: State, t: u64) {
     if t >= s.tabs.len() { return }
     if s.tabs.len() == 1 { s.quitting = true; return }
+    remember_closed(mut s,t,PANE_LIMIT)
     let returning=t==s.tab
     let _ = s.tabs.remove(t) ?? Tab {}
     if t < s.tab || s.tab >= s.tabs.len() { s.tab -= 1 }

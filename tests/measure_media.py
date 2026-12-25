@@ -1,4 +1,4 @@
-"""Profile the stock explorer in a fresh hidden window for each run. Needs psutil."""
+"""Profile a new hidden window or a fixed-size offscreen 4K surface. Needs psutil."""
 import argparse
 import csv
 import math
@@ -15,7 +15,8 @@ import psutil
 def profile(exe, folder, walk, software, trace, start=False, resolution=(1200,750)):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     mode = "--bench-media-start" if start else "--bench-media"
-    args = [exe, *(["--software"] if software else []),
+    fixed = resolution == (3840, 2160)
+    args = [exe, *(["--software"] if software else []), *(["--fixed-viewport"] if fixed else []),
             "--width",str(resolution[0]),"--height",str(resolution[1]),
             "--bench-library" if walk else mode, folder]
     started = time.monotonic()
@@ -72,7 +73,11 @@ def profile(exe, folder, walk, software, trace, start=False, resolution=(1200,75
             writer.writerows(samples)
         trace.with_suffix(".log").write_text(output, encoding="utf-8")
     assert samples, output
-    raw.update(window_width=resolution[0], window_height=resolution[1], wall_ms=wall_ms, peak_rss=max(max(s[1], s[3]) for s in samples),
+    # Never label a desktop-clamped surface with the requested dimensions.
+    actual = raw.get("view_width", resolution[0]), raw.get("view_height", resolution[1])
+    if actual != resolution:
+        raise AssertionError(f"Requested {resolution}, rendered {actual}")
+    raw.update(window_width=actual[0], window_height=actual[1], wall_ms=wall_ms, peak_rss=max(max(s[1], s[3]) for s in samples),
                peak_private=max(s[2] for s in samples), peak_handles=max(s[4] for s in samples),
                cpu_ms=max(s[5] for s in samples))
     assert raw["shown"] + raw["failed"] == raw["visible"], output
@@ -132,7 +137,7 @@ if __name__ == "__main__":
     mode.add_argument("--start", action="store_true", help="start directly in the requested grid and include initialization")
     parser.add_argument("--trace", action="store_true", help="save the first run's memory trace and log")
     parser.add_argument("--strict", action="store_true", help="expect all entries to be supported media")
-    parser.add_argument("--uhd", action="store_true", help="measure a 3840 × 2160 window with preview")
+    parser.add_argument("--uhd", action="store_true", help="measure an exact 3840 × 2160 offscreen surface with preview")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--software", action="store_true")
     options = parser.parse_args()

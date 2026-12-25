@@ -19,6 +19,7 @@ Press **F8** or click **Vim keys** in the status bar to switch to type-to-select
 | 12j, 5k, 27G | Move 12 rows down, 5 up, or jump to item 27 |
 | Page Up / Page Down | Move by a screen |
 | Ctrl+L, F6 | Edit the path. Tab completes, Shift+Tab cycles backward. |
+| Ctrl+Alt+T or Ctrl+backtick | Open a terminal in the focused folder. On macOS use Command+Option+T. |
 | g h / g d / g e | Home / Downloads / Desktop |
 | Ctrl+Shift+B, g 1 through g 9 | Pin or unpin the current folder, jump to a pin |
 | F5, Ctrl+R | Read the current folder again |
@@ -57,15 +58,15 @@ For example, type **/report**, press **Enter**, then use **n** and **N** to move
 | Shift+F10 | Actions for the selection, or the folder if empty |
 | Esc | Back out of a field, stop work, clear marks or filter, or leave search |
 
-The view button in each path bar offers **Use default view** to clear that folder’s choice and **Make this the default** for folders without a saved choice. View changes made in recursive results are temporary. Density, zoom, column widths and order apply throughout the app.
+The view button in each path bar offers **Use default view** to clear that folder’s choice and **Make this the default** for folders without a saved choice. Vena remembers each folder’s sort column and direction separately. **Reset folder sort** restores name order without changing the view. View and sort changes in recursive results are temporary. Density, zoom, column widths and column order apply throughout the app.
 
 In the columns menu, use ↑ / ↓ to choose a field, **Space** or **Enter** to toggle it, ← / → to change its width, and **Shift+← / →** to change its position. You can also drag a heading or its divider. **Name** fills the available space. **Narrow** means a checked column will return when space permits. You can select Type, Modified, Size, Extension, Bytes, Attributes and Location. The attributes are directory (D), read-only (R), hidden (H), system (S), archive (A), compressed (C), link (L) and offline (O), where the platform reports them.
 
-**F5** forces a thumbnail refresh even if an editor kept the file size and modification time. Long tile names keep both ends visible. See [media support](performance.md#media-support) for codec and size limits.
+**F5** forces a thumbnail refresh even if an editor kept the file size and modification time. Long filenames keep both ends visible when space allows. See [media support](performance.md#media-support) for codec and size limits.
 
 The list renders only complete rows. Places and preview make room for the list when the window narrows. The preview loads on demand after movement settles. It shows a limited text excerpt, a bounded image or video preview, or up to 96 folder entries. Scroll the preview separately. Select a child folder to enter it, or a child file to reveal it.
 
-Search stops at 25,000 matches and queues up to 150,000 directories. It skips linked and offline folders. **F5** reruns the search. Use **Alt+Enter** on a result to return to the ordinary folder list at that file.
+Recursive search sorts by filename and shows **Location** separately in Details. A dot means the folder you searched. Toggle Location in the search columns menu to hide it just in results. Search stops at 25,000 matches and queues up to 150,000 directories. It skips linked and offline folders. **F5** reruns the search. Use **Alt+Enter** on a result to return to the ordinary folder list at that file.
 
 ## Tabs and panes
 
@@ -75,6 +76,8 @@ Search stops at 25,000 matches and queues up to 150,000 directories. It skips li
 | Ctrl+Enter | Open the selected folder in a new tab |
 | Ctrl+W | Close the focused pane. If unsplit, close the current tab. |
 | Ctrl+Shift+W | Close the entire tab, including its splits. Closing the last tab closes this window. |
+| Ctrl+Shift+T | Reopen the last closed tab or pane in this window. Repeat to go back up to 16 closures. |
+| Ctrl+Shift+A | Search the open tabs by path. Use the arrows and Enter to switch. |
 | [ / ], Ctrl+Shift+Tab / Ctrl+Tab | Previous / next tab |
 | Alt+1 through Alt+9 | Jump to a numbered tab |
 | Ctrl+D / Ctrl+Shift+D | Split right / down. Repeat on any pane, up to eight panes per tab. |
@@ -88,6 +91,8 @@ Search stops at 25,000 matches and queues up to 150,000 directories. It skips li
 | Shift+F5 / Shift+F6 | Copy / move the selection to the other pane. Choose a destination if three or more panes are open. |
 
 On macOS, **Command+D** and **Command+Shift+D** create splits. Use **Command+Option+arrows** to focus, **Command+Control+arrows** to resize and **Command+Control+=** to equalize.
+
+Click the tab counter to see all tabs when the strip runs out of space. A reopened pane returns to its former split if the surrounding layout is intact. Otherwise it opens in another tab. Reopening refreshes the folder and leaves file marks clear.
 
 Click the split icon for pane actions or the number beside a path to switch by folder. The focused pane has a colored border and number. Drag any divider to resize, double-click it to center or press **Esc** during the drag to restore its position. If the window is too small, the focused pane fills the area. The other panes remain available with Tab. The full layout returns when there is room.
 
@@ -105,13 +110,18 @@ Click the split icon for pane actions or the number beside a path to switch by f
 | Ctrl+Shift+C or Y | Copy paths as newline-separated text |
 | Delete or d | Confirm moving the selection to system trash |
 | Ctrl+Z or u | Attempt to undo the most recent file operation |
-| Esc during a transfer | Request cancellation. Review completed items in the status bar. |
+| Esc during a transfer | Request cancellation. Review completed items with Ctrl+J. |
+| Ctrl+J | Open transfer history for this window. |
+
+When a name is taken, choose **K** to keep both with a numbered copy or **S** to skip. **Space** toggles the choice for all remaining conflicts. **Esc** at the prompt cancels before any copies or moves start.
+
+In [transfer history](guide.md#transfer-history), **← / →** change batches. Use **↑ / ↓** or **j / k** to select a path. **Ctrl+C** copies the report, **Ctrl+Shift+C** copies the selected item and **Esc** closes history.
 
 Marks take precedence over the cursor for batch actions. Typing a new filter clears marks to keep hidden targets out of bulk operations. Esc in the filter field restores the previous visible selection. Clicking the × on a saved filter keeps the current marks. Toggling hidden items only drops marks that are no longer visible. Selection size counts marked files and excludes directory contents.
 
 ## Mouse
 
-Double-click to open. Shift-click selects a range and Ctrl-click toggles individual items. Click a heading to sort, a breadcrumb to jump, a tab to switch or **…** for folder actions. Drag the scrollbar thumb for long jumps.
+Double-click to open. Shift-click selects a range and Ctrl-click toggles individual items. Choose **Open terminal here** on a folder, pin, drive or breadcrumb to use that path, or on a file to use its parent. Click a heading to sort, a breadcrumb to jump, a tab to switch or **…** for folder actions. Drag the scrollbar thumb for long jumps.
 
 Drag from whitespace, a row number, an unused part of a row or a tile edge to select a rectangle. **Ctrl+drag** toggles the items inside the rectangle. **Shift+drag** adds to the original marks. The box stays in its starting pane. Hold near the top or bottom to scroll and press **Esc** before releasing to cancel. To drag files, start on a name, icon or selected item. Add Shift after you start dragging to request a move.
 

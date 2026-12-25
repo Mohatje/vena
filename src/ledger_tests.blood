@@ -1,0 +1,144 @@
+namespace vena
+
+fn stop_at_conflict(mut s:State,q:Pipeline) needs {Native,std.tasks.Tasks} {
+    let _=transfers(mut s,q.writes,q.done)
+    q.service(s)
+    let _=transfers(mut s,q.writes,q.done)
+    assert s.mode is .Conflict && s.transfer.active && !s.transfer.queued
+}
+
+test "batch preflight, mixed choices, missing items, report navigation and guarded undo use exact paths" {
+    provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,ui.WindowHost,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-report")?
+        let root=temp.path()
+        defer temp.close_quiet()
+        let from=join(root,"Source")
+        let dest=join(root,"Output")
+        assert Native.create(from,1)==0 && Native.create(dest,1)==0
+        let paths:Vec<str>=[]
+        for name in ["new.txt","a.txt","b.txt","c.txt","missing.txt"] {
+            let path=join(from,name)
+            if name!="missing.txt" {std.sys.write_text(path,"incoming")?}
+            if name!="missing.txt" && name!="new.txt" {std.sys.write_text(join(dest,name),"untouched")?}
+            paths.push(move path)
+        }
+        let s=State {width:590.0,height:360.0}
+        let sh=ui.Window.open(s.width,s.height,"Operations",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        s.visit(from.clone())
+        drain(mut s,q)
+        queue_job(mut s,Job {kind:.Move,paths:paths.clone(),dest:dest.clone()})
+        stop_at_conflict(mut s,q)
+        assert s.transfer.conflicts.indices.len()==3 && s.transfer.conflicts.all
+        assert Native.is_file(join(dest,"new.txt"))==0
+        paint(mut s,mut sh,mut scene)
+        assert s.ledger.labels.name=="a.txt"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_SPACE)
+        press(mut s,sh,mut scene,107)
+        type_in(mut s,sh,mut scene,"k")
+        assert s.mode is .Conflict && s.transfer.conflicts.next==1 && !s.transfer.conflicts.all
+        paint(mut s,mut sh,mut scene)
+        assert s.ledger.labels.name=="b.txt"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_SPACE)
+        press(mut s,sh,mut scene,115)
+        type_in(mut s,sh,mut scene,"s")
+        assert s.mode is .Browse && s.transfer.queued
+        drain(mut s,q)
+        assert s.ledger.reports.len()==1 && s.transfer.undo.len()==1
+        let r=s.ledger.reports[0]
+        assert r.completed==2 && r.failed==1 && r.skipped==2 && r.kept==1 && r.items.rows.len()==5
+        assert r.items.rows[1].target==join(dest,"a (2).txt") && r.items.rows[1].state is .Both
+        assert r.items.rows[2].state is .Skipped && r.items.rows[3].state is .Skipped
+        assert r.items.rows[4].state is .Failed && r.items.rows[4].source==paths[4]
+        assert r.items.rows[4].target==join(dest,"missing.txt") && r.items.rows[4].why!=""
+        assert std.sys.Fs.read_text(join(dest,"a.txt"))?=="untouched"
+        assert std.sys.Fs.read_text(join(dest,"a (2).txt"))?=="incoming"
+        assert std.sys.Fs.read_text(paths[2])?=="incoming" && Native.is_file(paths[3])!=0
+        s.visit(root.clone())
+        drain(mut s,q)
+        press(mut s,sh,mut scene,106,1)
+        assert s.mode is .History && s.choice==2
+        paint(mut s,mut sh,mut scene)
+        press(mut s,sh,mut scene,99,1)
+        assert s.copy_text.contains(join(dest,"a (2).txt")) && s.copy_text.contains(paths[4])
+        assert s.copy_text.contains("1 failed") && s.copy_text.contains("2 skipped")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_END)
+        assert s.choice==4
+        press(mut s,sh,mut scene,99,3)
+        assert s.copy_text.contains("missing.txt") && !s.copy_text.contains("a (2).txt")
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        std.sys.write_text(paths[1],"replacement")?
+        act(mut s,.Undo)
+        drain(mut s,q)
+        assert s.ledger.reports.len()==2 && s.ledger.reports[1].failed==1 && s.ledger.reports[1].completed==1
+        assert std.sys.Fs.read_text(paths[1])?=="replacement" && Native.is_file(paths[0])!=0
+        act(mut s,.History)
+        paint(mut s,mut sh,mut scene)
+        assert s.ledger.reports[1].title()=="Undo · Move" && s.ledger.page==1
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_LEFT)
+        assert s.ledger.page==0
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_RIGHT)
+        assert s.ledger.page==1
+        assert !std.json.encode(settings(s)).contains("missing.txt")
+    }
+}
+
+test "cancel before writing, skip a conflicting copy and detect identical names from different subfolders" {
+    provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-cancel")?
+        let root=temp.path()
+        defer temp.close_quiet()
+        let from=join(root,"first")
+        let other=join(root,"second")
+        let dest=join(root,"output")
+        assert Native.create(from,1)==0 && Native.create(other,1)==0 && Native.create(dest,1)==0
+        let a=join(from,"same.txt")
+        let b=join(other,"same.txt")
+        std.sys.write_text(a,"first")?
+        std.sys.write_text(b,"second")?
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let s=State {}
+        let job=Job {kind:.Copy,paths:[a.clone(),b.clone()],dest:dest.clone()}
+        queue_job(mut s,job.clone())
+        stop_at_conflict(mut s,q)
+        cancel_mode(mut s)
+        drain(mut s,q)
+        assert s.ledger.reports[0].cancelled && s.transfer.undo.is_empty()
+        assert Native.is_file(join(dest,"same.txt"))==0
+        queue_job(mut s,move job)
+        stop_at_conflict(mut s,q)
+        decide_conflict(mut s,true)
+        drain(mut s,q)
+        assert std.sys.Fs.read_text(join(dest,"same.txt"))?=="first"
+        assert std.sys.Fs.read_text(b)?=="second" && s.ledger.reports[1].skipped==1
+        assert s.ledger.reports[1].failed==0 && !s.problem
+        queue_job(mut s,Job {kind:.Copy,paths:[b.clone()],dest:dest.clone()})
+        stop_at_conflict(mut s,q)
+        s.transfer.closing=true
+        drain(mut s,q)
+        assert s.quitting && s.ledger.reports[2].cancelled
+        assert Native.is_file(join(dest,"same (2).txt"))==0
+    }
+}
+
+test "transfer history caps ordinary rows, prioritizes late failures and expires old batches" {
+    let s=State {}
+    for i in 0..21u64 {
+        let result=Outcome {kind:.Copy,completed:i}
+        save_report(mut s,mut result)
+    }
+    assert s.ledger.reports.len()==16 && s.ledger.reports[0].completed==5
+    let r=Outcome {kind:.Copy,completed:10000}
+    for _i in 0..10000u64 {r.details.add("from","to",.Done)}
+    r.problem("last","changed","target")
+    save_report(mut s,mut r)
+    let report=s.ledger.reports[15]
+    assert report.items.rows.len()==257 && report.failed==1 && report.completed==10000
+    assert report.summary().contains("Showing 257 of 10001") && report.summary().contains("last")
+}

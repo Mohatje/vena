@@ -36,7 +36,8 @@ fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
         if (m.flags&13)==1 {page.folders.push(join(rel,name))}
         let key=lower(name)
         if !matches_query(terms,key) {continue}
-        if rel!="" {name=join(rel,name);key=lower(name)}
+        // Sort and find by the displayed filename. Keep the path on the entry.
+        if rel!="" {name=join(rel,name)}
         page.found.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})
         if job.early && rel=="" && handle==0 && page.found.len()==64 {break}
     }

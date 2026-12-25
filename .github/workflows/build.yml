@@ -78,6 +78,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           clang --version
+          "$BLOOD_CC" -std=c23 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -pthread \
+            -ffunction-sections -Wl,--gc-sections native/posix.c native/linux.c tests/terminal_linux.c -o "$RUNNER_TEMP/terminal-test"
+          "$RUNNER_TEMP/terminal-test"
           sh scripts/build.sh
           xvfb-run -a ./dist/vena ./src --frames 2
       - name: Test and build macOS
