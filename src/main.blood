@@ -231,7 +231,9 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     let serial=std.tasks.Tasks.width()<2 || std.tasks.Tasks.carrier_limit()<5
     let limit=std.tasks.Tasks.carrier_limit()
     let width=std.tasks.Tasks.width()
-    let budget=std.num.clamp(if width>=12 {width-4} else {width/2},1u64,12u64)
+    // Reserve capacity for the window and directory work. A larger pool
+    // can keep the incoming row decoded on wide displays.
+    let budget=if width>=16 {13u64} else if width>=12 {width-4} else {std.num.max(1u64,width/2)}
     let readers=if serial || limit<=5 {0u64}else{std.num.min(budget,limit-5)}
     if o.media {std.sys.Stdio.eprintln("readers=$readers width=$width carriers=$limit")}
     let q=Pipeline.new(serial,readers)
@@ -262,7 +264,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
     let pre_m=layout(s,true)
     let pre_vis=pre_m.lines*pre_m.cols
     let window_ready=std.sync.Atomic.new<bool>(false)
-    scope(max_concurrency=19) {
+    scope(max_concurrency=20) {
         let one=fork {if !serial {worker(jobs,results,host_atom,scans.left,scans)}}
         let two=fork {if !serial {worker(jobs,results,host_atom,scans.right,scans)}}
         let viewer=fork {if !serial {look_worker(looks,looked,host_atom)}}
@@ -279,6 +281,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
         let j=fork {if readers>=10 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let k=fork {if readers>=11 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let l=fork {if readers>=12 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let m=fork {if readers>=13 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let pre=fork {
             if do_pre {startup_prefetch(results,thumbs,window_ready,pre_path,pre_hidden,pre_vis)}
             else {Preload {}}
@@ -323,6 +326,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
         let _=j.join()
         let _=k.join()
         let _=l.join()
+        let _=m.join()
         let _=one.join()
         let _=two.join()
         let _=viewer.join()

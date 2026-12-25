@@ -84,7 +84,9 @@ uint64_t vena_local(uint64_t stamp) {
 // FileFullDirectoryInfo omits short names and IDs, and supplies many
 // entries per kernel call. Some network and virtual filesystems don't
 // implement this information class, so retain FindFirstFileEx as fallback.
-enum { BLOCK_BYTES = 64*1024 };
+// Stay below the 64 KiB boundary. On the mixed NTFS workload this
+// reduced time in the first read and in subsequent directory batches.
+enum { BLOCK_BYTES = 56*1024 };
 typedef struct {
     HANDLE h;
     WIN32_FIND_DATAW data;

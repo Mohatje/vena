@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(source, probe, output, interval_ms=16):
+def build(source, probe, output, interval_ms=16, rounds=128):
     output = output.resolve()
     output.parent.mkdir(exist_ok=True, parents=True)
     (ROOT/"out").mkdir(exist_ok=True)
@@ -31,14 +31,18 @@ def build(source, probe, output, interval_ms=16):
         path = folder/"src/main.blood"
         content = path.read_text(encoding="utf-8")
         assert content.count("pub fn main() -> u8 {") == 1
-        if probe == "interactive":
+        if probe in ("interactive", "session"):
             timing = folder/"src/timing.blood"
             code = timing.read_text(encoding="utf-8")
             code = code.replace("if s.active().path!=s.launch {return 0}",
                                 "if stats.full_us==0 && s.active().path!=s.launch {return 0}")
             boundary = "    if stats.idle {"
             assert code.count(boundary)==1
-            timing.write_text(code.split(boundary)[0] + "    action_frame(mut stats,mut s,sh,mut scene)\n}\n", encoding="utf-8")
+            handler = "action_frame"
+            if probe == "session":
+                handler = "session_frame"
+                shutil.copyfile(ROOT/"tests/interactive_probe.blood", folder/"src/interactive.blood")
+            timing.write_text(code.split(boundary)[0] + "    "+handler+"(mut stats,mut s,sh,mut scene)\n}\n", encoding="utf-8")
         elif probe == "fill":
             from pace import instrument_fill
             instrument_fill(path)
@@ -49,6 +53,14 @@ def build(source, probe, output, interval_ms=16):
             path.write_text(content.split("pub fn main() -> u8 {")[0], encoding="utf-8")
         if probe not in ("motion","fill"):
             shutil.copyfile(ROOT/"tests"/(probe+"_probe.blood"), folder/"src/bench_probe.blood")
+        if probe == "session":
+            if not 1 <= rounds <= 1024:
+                raise ValueError("Invalid session round count")
+            entry = folder/"src/bench_probe.blood"
+            code = entry.read_text(encoding="utf-8")
+            marker = "const SESSION_ROUNDS:u64 = 128"
+            assert code.count(marker) == 1
+            entry.write_text(code.replace(marker, f"const SESSION_ROUNDS:u64 = {rounds}"), encoding="utf-8")
         if probe == "operations" and not (folder/"src/copy_batch.blood").exists():
             entry = folder/"src/bench_probe.blood"
             entry.write_text(entry.read_text(encoding="utf-8").replace("execute_batch(","execute("),encoding="utf-8")
@@ -60,7 +72,7 @@ def build(source, probe, output, interval_ms=16):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("probe", choices=["explorer","listing","interactive","preview","decoder","operations","motion","fill"])
+    parser.add_argument("probe", choices=["explorer","listing","interactive","session","preview","decoder","operations","motion","fill"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--interval-ms",type=int,choices=range(0,51),default=16)

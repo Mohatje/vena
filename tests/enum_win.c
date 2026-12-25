@@ -7,23 +7,85 @@ uint64_t vena_dir_open(const uint8_t*,size_t,VenaFileInfo*);
 uint64_t vena_dir_next(uint64_t,VenaFileInfo*,uint8_t*,size_t);
 void vena_dir_close(uint64_t);
 
-enum { ITEMS=1439 };
+enum { ITEMS=1439, NAME_BYTES=1024 };
 static char base[96];
-static void filename(char name[256], unsigned i) {
-    snprintf(name,256,"%s%04u-%s%.*s.txt",i%19==0?".":"",i,i%3==0?"Île-漢字-🌲-":"",
+static void filename(char name[NAME_BYTES], unsigned i) {
+    if (i%17==0) {
+        // 246–255 UTF-16 code units, including surrogate pairs.
+        static const char group[]="漢🌲";
+        size_t used=5;
+        assert(snprintf(name,NAME_BYTES,"%04u-",i)==5);
+        for (unsigned j=0;j<79+i%4;j++) {
+            memcpy(name+used,group,sizeof(group)-1);
+            used+=sizeof(group)-1;
+        }
+        memcpy(name+used,".txt",5);
+        return;
+    }
+    snprintf(name,NAME_BYTES,"%s%04u-%s%.*s.txt",i%19==0?".":"",i,i%3==0?"Île-漢字-🌲-":"",
              (int)(i%63),"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-1234567890");
 }
 static wchar_t *path_of(unsigned i) {
-    char name[256],path[512];
+    char name[NAME_BYTES],path[NAME_BYTES+128];
     filename(name,i);
     snprintf(path,sizeof(path),"%s\\%s",base,name);
     wchar_t *p=extended((const uint8_t*)path,strlen(path),0);
     assert(p);
     return p;
 }
+// With 56 KiB FILE_FULL_DIR_INFO batches, the two dot entries and
+// 550 of these 16-code-unit names exactly fill a block on NTFS. Verify
+// the last record on either side of that boundary, by name rather than order.
+static void boundary_name(char name[32], unsigned i) {
+    assert(snprintf(name,32,"take %06u.jpeg",i)==16);
+}
+
+static void check_boundary(unsigned count) {
+    VenaFileInfo info={0};
+    uint64_t dir=vena_dir_open((const uint8_t*)base,strlen(base),&info);
+    assert(dir && !info.error);
+    uint8_t seen[552]={0},bytes[128]={0};
+    unsigned total=0;
+    for (;;) {
+        size_t used=vena_dir_next(dir,&info,bytes,sizeof(bytes)-1);
+        assert(!info.error);
+        if (!used) break;
+        assert(used==16 && !info.bytes && !info.flags);
+        bytes[used]=0;
+        unsigned i=(unsigned)strtoul((char *)bytes+5,NULL,10);
+        assert(i>=1 && i<=count && !seen[i]);
+        char want[32];
+        boundary_name(want,i);
+        assert(!strcmp(want,(char *)bytes));
+        seen[i]=1;
+        total++;
+    }
+    vena_dir_close(dir);
+    assert(total==count);
+}
+
+static void boundaries(void) {
+    char name[32],path[160];
+    for (unsigned i=1;i<=551;i++) {
+        boundary_name(name,i);
+        snprintf(path,sizeof(path),"%s\\%s",base,name);
+        HANDLE h=CreateFileA(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,
+                             FILE_ATTRIBUTE_NORMAL,NULL);
+        assert(h!=INVALID_HANDLE_VALUE);
+        assert(CloseHandle(h));
+        if (i>=549) check_boundary(i);
+    }
+    for (unsigned i=1;i<=551;i++) {
+        boundary_name(name,i);
+        snprintf(path,sizeof(path),"%s\\%s",base,name);
+        assert(DeleteFileA(path));
+    }
+}
+
 int main(void) {
     snprintf(base,sizeof(base),"enum-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
     assert(CreateDirectoryA(base,NULL));
+    boundaries();
     for (unsigned i=0;i<ITEMS;i++) {
         wchar_t *p=path_of(i);
         if (i%37==0) assert(CreateDirectoryW(p,NULL));
@@ -42,7 +104,7 @@ int main(void) {
     uint64_t dir=vena_dir_open((const uint8_t*)base,strlen(base),&info);
     assert(dir && !info.error);
     uint8_t seen[ITEMS]={0};
-    char bytes[4096],want[256];
+    char bytes[4096],want[NAME_BYTES];
     for (;;) {
         memset(bytes,0xCC,sizeof(bytes));
         size_t used=vena_dir_next(dir,&info,(uint8_t*)bytes,sizeof(bytes)-1);
@@ -74,6 +136,6 @@ int main(void) {
         free(p);
     }
     assert(RemoveDirectoryA(base));
-    printf("Verified %d names, sizes, flags and timestamps across directory batches.\n",ITEMS);
+    printf("Verified %d names, sizes, flags and timestamps across directory batches, plus 549/550/551 boundary cases.\n",ITEMS);
     return 0;
 }

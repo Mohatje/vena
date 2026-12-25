@@ -259,9 +259,49 @@ fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout,nw:f32
     }
 }
 
-fn tile_label(mut v:ui.View<Msg>,name:str,room:f32) -> str {
-    let font=ui.Font.sized(12.0,ui.FACE_REGULAR)
-    if name.len()<7 || v.measure_text(name,font)<=room {return name.clone()}
+// The native view retries a draw on measurement misses. Resolve labels
+// once per plan, including the narrower caption under a marked placeholder.
+// Never retain a directory-sized table of measured file names.
+struct Caption {
+    normal:str
+    checked:str
+}
+
+fn Gallery.caption(g:Gallery,name:str,check:bool) -> str {
+    if name.len()>=7 && g.captions.lookup(name) is .Some(c) {
+        if check && c.checked!="" {return c.checked.clone()}
+        if c.normal!="" {return c.normal.clone()}
+    }
+    name.clone()
+}
+
+fn Gallery.measure_caption(mut g:Gallery,sh:ui.Window,name:str) needs {ui.WindowHost} {
+    if name.len()<7 || g.captions.contains(name) {return}
+    let width=sh.measure_bytes(name,12.0,ui.FACE_REGULAR,[])
+    let normal=if width<=g.caption_room {""}else{tile_label(sh,name,g.caption_room)}
+    let checked=if width<=g.caption_room-16.0 {""}else{tile_label(sh,name,g.caption_room-16.0)}
+    let _=g.captions.insert(name.clone(),Caption {normal:move normal,checked:move checked})
+}
+
+fn Gallery.prepare_labels(mut g:Gallery,s:State,sh:ui.Window) needs {ui.WindowHost} {
+    if g.signature=="" {return}
+    let m=layout(s,true)
+    let room=(m.pane-14.0)/m.cols.to_f32()-9.0
+    if room!=g.caption_room || g.captions.len()>4096 {g.captions.clear()}
+    g.caption_room=room
+    for side in 0..(if s.split() {2u64}else{1u64}) {
+        let p=s.tabs[s.tab].panes[side]
+        if !p.grid {continue}
+        let last=std.num.min(p.rows.len(),p.top+m.lines*m.cols)
+        for i in p.top..last {
+            let e=p.row(i)
+            if p.search=="" {g.measure_caption(sh,e.name)}
+            else {g.measure_caption(sh,leaf(e.name))}
+        }
+    }
+}
+
+fn tile_label(sh:ui.Window,name:str,room:f32) -> str needs {ui.WindowHost} {
     let low=1u64
     let high=std.num.min(name.len()-1,72u64)
     let best=""
@@ -271,9 +311,20 @@ fn tile_label(mut v:ui.View<Msg>,name:str,room:f32) -> str {
         let b=std.text.floor_char_boundary(name,name.len()-(n-n/2))
         if a>=b {high=n-1;continue}
         let text="${name[0..a]}…${name[b..name.len()]}"
-        if v.measure_text(text,font)<=room {best=move text;low=n+1} else {high=n-1}
+        if sh.measure_bytes(text,12.0,ui.FACE_REGULAR,[])<=room {best=move text;low=n+1} else {high=n-1}
     }
     if best=="" {name.clone()}else{best}
+}
+
+// A Blood canvas holds 256 strokes and 128 triangles. A file icon
+// currently uses at most nine strokes and one triangle.
+const GLYPHS_PER_CANVAS:u64 = 28
+
+struct TileBadge {
+    name:str
+    color:ui.Color
+    size:f32
+    x:f32
 }
 
 fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
@@ -281,6 +332,7 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     let width=m.pane-14.0
     let col_w=width/m.cols.to_f32()
     let searching=p.search!=""
+    let badges:Vec<TileBadge>=[]
     v.stack_ix(line,ui.Box{h:.Fixed(m.row)}) { mut v =>
         v.row("tiles",ui.Box{h:.Fill}) { mut v =>
             for col in 0..m.cols {
@@ -293,22 +345,41 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                 if have && col<s.gallery.rows[side][line].painted.len() {
                     loaded=s.gallery.rows[side][line].painted[col]
                 }
-                v.col_ix(col,ui.Box{w:.Fixed(col_w),h:.Fill,align:.Center,gap:0.0,
-                    pad:ui.Insets.xy(1.0,3.0),style:v.style(st)}) { mut v =>
+                let x=col.to_f32()*col_w
+                if !loaded {
+                    let name=kind(e)
+                    let color=entry_color(e,k,name)
+                    badges.push(TileBadge {name:move name,color,size:33.0,x:x+(col_w-33.0)/2.0})
+                } else if marked || media_type_key(e.key) is .Video {
+                    badges.push(TileBadge {name:if marked {"check"}else{"video"},color:k.accent,size:11.0,x:x+1.0})
+                }
+                let check=marked && !loaded
+                let label=if searching {s.gallery.caption(leaf(e.name),check)}else{s.gallery.caption(e.name,check)}
+                v.col_ix(col,ui.Box{w:.Fixed(col_w),h:.Fill,align:.Center,
+                    pad:ui.Insets{left:4.0,top:59.0,right:4.0,bottom:3.0},style:v.style(st)}) { mut v =>
                     v.on_click(.Pick(side,i))
-                    v.row("icon",ui.Box{h:.Fixed(56.0),align:.Center,justify:if loaded {.Start}else{.Center}}) {mut v =>
-                        if !loaded {entry_icon(mut v,e,k,33.0)}
-                        else if marked {icon(mut v,"check","check",k.accent,11.0)}
-                        else if media_type_key(e.key) is .Video {icon(mut v,"video","video",k.accent,11.0)}
-                    }
-                    v.row("caption",ui.Box{h:.Fixed(18.0),pad:ui.Insets.xy(3.0,0.0),gap:3.0,align:.Center,justify:.Center}) {mut v =>
-                        if marked && !loaded {icon(mut v,"check","check",k.accent,13.0)}
-                        let room=col_w-9.0-(if marked && !loaded {16.0}else{0.0})
-                        let label=if searching {tile_label(mut v,leaf(e.name),room)}else{tile_label(mut v,e.name,room)}
+                    if check {
+                        v.row("caption",ui.Box{h:.Fixed(18.0),gap:3.0,align:.Center,justify:.Center}) {mut v =>
+                            icon(mut v,"check","check",k.accent,13.0)
+                            line_text(mut v,"name",label,.Fill,k.accent,12.0,ui.FACE_REGULAR,.Center)
+                        }
+                    } else {
                         line_text(mut v,"name",label,.Fill,if marked {k.accent}else{k.normal},12.0,ui.FACE_REGULAR,.Center)
                     }
                 }
             }
+        }
+        // One drawing surface per group. Click targets stay on the cells.
+        let first=0u64
+        while first<badges.len() {
+            let last=std.num.min(first+GLYPHS_PER_CANVAS,badges.len())
+            v.canvas_static("symbols-$first",ui.Size {w:width,h:m.row}) {mut c =>
+                for j in first..last {
+                    let badge=badges[j]
+                    file_glyph(mut c,badge.name,badge.color,badge.size/24.0,badge.x,(62.0-badge.size)/2.0)
+                }
+            }
+            first=last
         }
         if have && !s.gallery.rows[side][line].texture.is_none() {
             v.col("pictures",ui.Box{h:.Fill,pad:ui.Insets.xy(0.0,3.0)}) {mut v =>

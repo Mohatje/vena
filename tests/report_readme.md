@@ -1,6 +1,6 @@
 # Vena 0.1.1 and 0.2.0 on Windows x64
 
-Open `report.html` in a browser. It contains all the comparative statistics and works offline. `summary.csv` contains the same numbers in raw units. `metadata.json` identifies the machine, revisions, binaries, tools and inputs. There are no user files or screenshots in this archive.
+Open `report.html` in a browser. It contains all the comparative statistics and works offline. `summary.csv` contains paired statistics in raw units. If present, `sessions/` contains the separate long-session traces. `metadata.json` identifies the machine, revisions, binaries, tools and inputs. There are no user files or screenshots in this archive.
 
 ## Reading the results
 
@@ -20,7 +20,15 @@ Suffixes `_ns`, `_us`, `_ms`, `_pct` and `_bytes` indicate raw units. Peak RSS a
 - **Actions** replay the same 67 inputs in each native event loop. Each input must finish and draw before the next begins. The total is a sum of measured action durations. It excludes launch, idle time between actions, monitor scanout and human typing delay. Some subtotals overlap. The probe checks the resulting cursor and file counts. See `tests/interactive_probe.blood` and `tests/paired.py` for the step definitions.
 - **Operations** use new disposable trees on the same drive. Fixture creation, content comparisons and SHA-256 checks are outside the timed operations. Copies, moves, guarded reverse moves, numbered name conflicts and preview reads use the actual application code. Trash is never invoked by this workload.
 - **Time to fill** runs a separate build that reads back each frame that crosses one or more milestones. The targets are one tile and 25%, 50%, 75%, 90% and 100% of the final visible grid, rounded up to whole tiles. The last measurement also waits for the full listing. Extra readbacks can change timing. Compare these trials to each other. Use the stock media suite for absolute first-picture and viewport times.
-- **Motion** adds counters to the existing media loop in isolated builds. The minimum interval is 0 or 16 ms. Scheduling and rendering can make the actual interval longer. `at_input` counts all painted visible tiles in the first readback after each wheel input. `before_next` counts them before the next event. Coverage percentages divide each by `opportunities`. A fast blank frame can lower a frame time, so inspect both. The measured span divided by 120 gives `mean_interval_us`.
+- **Motion** adds counters to the existing media loop in isolated builds. The minimum interval is 0 or 16 ms. Scheduling and rendering can make the actual interval longer. `at_input` counts all painted visible tiles in the first readback after each wheel input. `before_next` counts them before the next event. Coverage percentages divide each by `opportunities`. A fast blank frame can lower a frame time, so inspect both. The final fill check includes the last sampling interval. A paced run waits for that interval even if the image arrived earlier. The measured span divided by 120 gives `mean_interval_us`.
+
+## Repeated use in one window
+
+When included, `sessions/old.csv` and `sessions/new.csv` are one continuous process each. They are separate from the paired trials. Expand **Long sessions** in the HTML report and use the selector and slider to inspect each round. The vertical scale follows the selected counter’s observed range.
+
+Each round replays the 67 checked commands in the 100,000-entry folder and opens another tab. The media folder alternates between 50,000 mixed files, 20,000 HD video clips on every fourth round and 1,000 UHD clips on every 16th. The test visits four consecutive pages, jumps, sends 24 wheel inputs, switches to details and back, closes the tab and goes to the first file again. It checks full screens, the expected scroll positions, the decoder cache bound and the final pane state.
+
+`keyboard_us` is the wall time for the 67 actions within a round. This includes the time between actions. `active_us` also includes the media visit and return to the original pane. Neither includes the inter-round pause. The process samples capture private committed bytes, working set, handles, threads and available Windows GPU counters after returning. These are point samples. They can miss transient peaks. `uploads`, `decoded` and `readbacks` are cumulative counts. GPU memory is omitted from the chart if Windows could not provide a complete series. Retained allocator and driver pools can change even after the app has released its own objects. This test can reveal growth over these rounds. It cannot rule out every leak.
 
 ## Reproduction
 

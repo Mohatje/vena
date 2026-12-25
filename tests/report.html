@@ -100,6 +100,19 @@ tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{
 .axis{margin-top:20px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font:11px/1.55 var(--mono)}
 .readout{color:var(--text);font-variant-numeric:tabular-nums}
 @media (max-width:540px){.pair:nth-child(even) b{display:none}.trace td{padding:10px 6px}.caption{font-size:11px}.pair b{font-size:9px}}
+#session{margin:0 0 14px;max-width:none;padding:7px 12px}
+#session summary{display:list-item}
+#session p{max-width:920px;margin-bottom:12px}
+#sessionList{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;color:var(--text);font:12px var(--mono)}
+#sessionList select{font-family:inherit;font-size:12px;max-width:100%}
+#round{flex:1}
+#history{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:stretch;column-gap:12px;margin:17px 3px 4px 0}
+#ticks{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font:11px/1 var(--mono);margin:-5px 0}
+#lines{width:100%;height:146px;background:linear-gradient(to bottom,var(--border) 1px,transparent 1px);background-size:100% 50%;border-bottom:1px solid var(--border);overflow:visible;cursor:crosshair}
+#lines polyline{fill:none;stroke-width:1.75;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+#roundControl{grid-column:2;display:flex;align-items:center;gap:9px;font:11px var(--mono);margin-top:7px}
+#roundAt{padding:0;height:20px;order:0;width:100%;margin:0;accent-color:var(--new);cursor:pointer}
+@media(max-width:640px){#session{padding-inline:7px}#session summary,#sessionList select{font-size:12px}#sessionList{font-size:11px;gap:5px 10px}#round{min-width:100%;order:1}#ticks{font-size:10px}#history{column-gap:7px}#sessionList select{width:100%}}
 @media print{body{background:white;color:black}nav,button{display:none}header{padding-top:0}thead th{position:static}main{padding:0}tr{break-inside:avoid}*{print-color-adjust:exact}}
 </style>
 </head>
@@ -110,6 +123,25 @@ tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{
  <div><h1>Vena <mark>0.1.1 → 0.2.0</mark></h1><div class="secondary">Performance on Windows x64 · <span id="date"></span></div></div>
  <div class="sample"><b id="totals"></b>Fresh processes · alternating order</div>
 </header>
+<details id="session" class="frame" hidden>
+ <summary id="sessionHeading"></summary>
+ <p>Separate from the paired trials below. Each build kept one window open. Each round returned to the 100,000-file list after 67 keyboard actions and a visit to a media folder. Memory and handle counts were sampled after closing the media tab. Select a metric and move along the chart to inspect individual rounds.</p>
+ <div id="sessionList">
+  <select id="sessionMetric" aria-label="Session measurement"></select>
+  <span id="round"></span>
+  <span><i class="old"></i>0.1.1 <b id="sessionOld"></b></span>
+  <span><i class="new"></i>0.2.0 <b id="sessionNew"></b></span>
+ </div>
+ <div id="history">
+  <div id="ticks" aria-hidden="true"></div>
+  <svg id="lines" aria-hidden="true" viewBox="0 0 1000 150" preserveAspectRatio="none">
+   <polyline stroke="var(--old)" id="oldLine"/>
+   <polyline stroke="var(--new)" id="newLine"/>
+   <line id="pointer" stroke="var(--muted)" stroke-dasharray="3 3" y1="0" y2="150" vector-effect="non-scaling-stroke"/>
+  </svg>
+  <div id="roundControl"><span>1</span><input id="roundAt" type="range" min="1" step="1" aria-label="Round"><span id="lastRound"></span></div>
+ </div>
+</details>
 <nav aria-label="Filter results">
  <select aria-label="Workloads" id="suite"><option value="highlights">Highlights</option><option value="all">All workloads</option></select>
  <select aria-label="Type of measurement" id="type"><option value="all">All metrics</option><option value="time">Time</option><option value="memory">Memory</option><option value="rate">Rate &amp; coverage</option><option value="counter">Other counters</option></select>
@@ -381,6 +413,60 @@ $("tail").onclick=()=>{p95=true; draw()};
 $("reset").onclick=reset;
 $("clear").onclick=reset;
 reset();
+function showSessions(sessions) {
+ const {old,new:newer}=sessions;
+ const n=old.length;
+ if(n<2) return;
+ const pick=$("sessionMetric"), index=$("roundAt");
+ const measures=[
+  ["private_bytes","Private memory"],["rss_bytes","Working set"],["handles","Open handles"],["threads","Threads"],
+  ["gpu_dedicated_bytes","Dedicated GPU memory"],["gpu_shared_bytes","Shared GPU memory"],
+  ["cached_bytes","Cached tile pixels"],["slots","Cached tiles"],["active_us","Active time per round"],
+  ["keyboard_us","67 keyboard actions"],["decoded","Cumulative decodes"],["uploads","Cumulative row uploads"]
+ ];
+ for(const [id,title] of measures){
+  if(old.every(r=>r[id]!=null)&&newer.every(r=>r[id]!=null)) pick.add(new Option(title,id));
+ }
+ $("session").hidden=false;
+ $("sessionHeading").textContent="Long sessions · "+n+" rounds in one window per version";
+ $("lastRound").textContent=index.max=String(n);
+ index.valueAsNumber=n;
+ const x=i=>1000*i/(n-1);
+ let unit;
+ function read(){
+   const i=index.valueAsNumber-1,k=pick.value;
+   $("pointer").setAttribute("x1",x(i));
+   $("pointer").setAttribute("x2",x(i));
+   const media=old[i].entries===50000?"Mixed files":old[i].entries===20000?"HD clips":"UHD clips";
+   $("round").textContent="Round "+(i+1)+" · "+media;
+   $("sessionOld").textContent=format(old[i][k],unit);
+   $("sessionNew").textContent=format(newer[i][k],unit);
+   index.setAttribute("aria-valuetext",$("round").textContent+", 0.1.1 "+$("sessionOld").textContent+", 0.2.0 "+$("sessionNew").textContent);
+ }
+ function plot(){
+   const k=pick.value, samples=[...old,...newer].map(r=>r[k]);
+   const a=Math.min(...samples), b=Math.max(...samples);
+   const slack=Math.max((b-a)*.06,b*.012,1);
+   const lo=Math.max(0,Math.floor(a-slack)), hi=Math.ceil(b+slack);
+   unit=scale(k,lo,hi);
+   $("ticks").replaceChildren();
+   for(const v of [hi,(hi+lo)/2,lo]) tag($("ticks"),"span",format(v,unit));
+   for(const [id,values] of [["oldLine",old],["newLine",newer]]){
+     const points=values.map((r,i)=>x(i)+","+150*(hi-r[k])/(hi-lo)).join(" ");
+     $(id).setAttribute("points",points);
+   }
+   read();
+ }
+ $("lines").onpointermove=$("lines").onpointerdown=e=>{
+   const box=$("lines").getBoundingClientRect();
+   index.valueAsNumber=Math.round((e.clientX-box.left)/box.width*(n-1))+1;
+   read();
+ };
+ index.oninput=read;
+ pick.onchange=plot;
+ plot();
+}
+if(DATA.sessions) showSessions(DATA.sessions);
 </script>
 </body>
 </html>

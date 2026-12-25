@@ -12,6 +12,7 @@ from statistics import median
 import zipfile
 
 from compare import HERE, PLAN
+from session_data import collect
 
 
 def decode(s):
@@ -184,6 +185,7 @@ def generate(directory, output, partial=False):
             if pair!=metadata["executables"]:
                 raise ValueError(f"Unexpected release binary in {group}")
     metadata.update(partial=partial,measured_processes=runs,workloads=len(sets),binary_hashes=digests)
+    sessions=collect(directory,bundle,metadata)
     rows=summary(sets)
     out=io.StringIO(newline="")
     summary_file=csv.writer(out)
@@ -193,7 +195,7 @@ def generate(directory, output, partial=False):
     bundle["metadata.json"]=(json.dumps(metadata,indent=2,ensure_ascii=False)+"\n").encode("utf-8")
     bundle["README.md"]=(HERE/"report_readme.md").read_bytes()
     source=(HERE/"report.html").read_text(encoding="utf-8")
-    payload=json.dumps(dict(rows=rows,charts=pair_details(sets,rows),
+    payload=json.dumps(dict(rows=rows,charts=pair_details(sets,rows),sessions=sessions,
                               meta={k:v for k,v in metadata.items() if k!="binary_hashes"}),
                        ensure_ascii=False,separators=(",",":"),allow_nan=False).replace("<","\\u003c")
     if source.count("/* DATA */")!=1:

@@ -139,6 +139,172 @@ test "only sequential page turns prefetch a bounded set behind visible requests"
     s.watches[0].handle=0
 }
 
+test "batched file glyphs fit the native canvas limits" {
+    let c=ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,3500.0,80.0),0)
+    for name in ["folder","picture","music","video","zip","code","document","file","check"] {
+        c.begin()
+        file_glyph(mut c,name,rgb(0xff0000),1.0,0.0,0.0)
+        let strokes=c.len()
+        let triangles=c.tri_len()
+        assert strokes>0 && strokes*GLYPHS_PER_CANVAS<=256 && triangles*GLYPHS_PER_CANVAS<=128
+        for i in 1..GLYPHS_PER_CANVAS {
+            file_glyph(mut c,name,rgb(0xff0000),1.0,i.to_f32()*120.0,0.0)
+        }
+        assert c.len()==strokes*GLYPHS_PER_CANVAS && c.tri_len()==triangles*GLYPHS_PER_CANVAS
+    }
+}
+
+test "grid labels fit Unicode names and marks with bounded storage across resizes" {
+    provide { Native, ui.WindowHost } {
+        let s=State {}
+        s.visit("fixtures")
+        let folder=mock_pictures(5000)
+        let long_name="Photo 01 — École 東京, family album with a very long caption 📷.jpeg"
+        folder.files[0].name=long_name.clone()
+        folder.files[0].key=lower(long_name)
+        assert s.tabs[0].panes[0].finish(1,move folder,false)
+        act(mut s,.Grid)
+        let sh=ui.Window.open(s.width,s.height,"Labels",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let g=Gallery {signature:"grid"}
+        g.prepare_labels(s,sh)
+        assert g.captions.len()==48
+        assert g.caption("a.jpg",false)=="a.jpg"
+        let room=g.caption_room
+        for check in [false,true] {
+            let name=g.caption(long_name,check)
+            assert name.starts_with("P") && name.contains("…") && name.ends_with(".jpeg")
+            let width=sh.measure_bytes(name,12.0,ui.FACE_REGULAR,[])
+            assert width>0.0 && width<=room-(if check {16.0}else{0.0})
+        }
+        s.tabs[0].panes[0].top=6
+        g.prepare_labels(s,sh)
+        assert g.captions.len()==54
+        s.width=1110.0
+        g.prepare_labels(s,sh)
+        assert g.caption_room!=room && !g.captions.contains(long_name)
+        assert g.captions.len()==layout(s,true).cols*layout(s,true).lines
+        for i in 0..4100u64 {let _=g.captions.insert("old-$i",Caption {normal:"",checked:""})}
+        g.prepare_labels(s,sh)
+        assert g.captions.len()==layout(s,true).cols*layout(s,true).lines
+    }
+}
+
+test "repeated photo scrolling prepares a bounded margin without delaying visible requests" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(1024),false)
+    s.tabs[0].panes[0].files[70].bytes=850000
+    act(mut s,.Grid)
+    s.watches[0].handle=1
+    let g=Gallery {}
+    for step in 0..3u64 {
+        s.tabs[0].panes[0].top=step*6
+        g.prepare_at(s,grid_signature(s),1000000000+step*20000000)
+        assert g.scroll_deadline==0 && g.foreground==48
+        for i in 0..48u64 {assert g.order[i].stamp==step*6+i+1}
+    }
+    assert g.last_scroll==1 && g.order.len()==72 && g.order[48].stamp==71
+    s.tabs[0].panes[0].top=6
+    g.prepare_at(s,grid_signature(s),1060000000)
+    assert g.last_scroll== -1 && g.order.len()==60
+    s.width=3840.0
+    s.height=2160.0
+    s.peek=false
+    let m=layout(s,true)
+    assert m.cols==30 && m.lines==25
+    for step in 0..3u64 {
+        s.tabs[0].panes[0].top=step*m.cols
+        g.prepare_at(s,grid_signature(s),1400000000+step*16000000)
+    }
+    assert g.foreground==750 && g.order.len()==870
+    assert g.dispatch_limit(14,1500000000)<=TILE_BOOT
+    assert g.dispatch_limit(4,1500000000)==TILE_QUEUE
+    s.watches[0].handle=0
+}
+
+fn mock_clips(count:u64) -> Listing {
+    let folder=Listing {}
+    for i in 0..count {
+        let n="clip-$i.mp4"
+        folder.files.push(Entry {name:n.clone(),key:move n,bytes:1024,stamp:i+1})
+    }
+    folder
+}
+
+test "fast video scroll anticipates one row without changing the displayed files" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_clips(400),false)
+    act(mut s,.Grid)
+    s.watches[0].handle=1
+    let g=Gallery {}
+    s.tabs[0].panes[0].top=48
+    g.prepare_at(s,grid_signature(s),1000000000)
+    assert g.order[0].stamp==49 && g.last_scroll==0
+
+    s.tabs[0].panes[0].top=54
+    g.prepare_at(s,grid_signature(s),1020000000)
+    assert g.order.len()==60 && g.order[0].stamp==102 && g.last_scroll==1
+    assert g.dispatch_limit(16,1020000000)==8 && g.dispatch_limit(0,1020000000)==1
+    assert g.dispatch_limit(4,1054999999)==4 && g.dispatch_limit(16,1055000000)==TILE_QUEUE
+
+    s.tabs[0].panes[0].top=60
+    g.prepare_at(s,grid_signature(s),1040000000)
+    assert g.foreground==48 && g.order.len()==72 && g.wanted.len()==72
+    for i in 0..6u64 {assert g.order[i].stamp==121+i}
+    for i in 0..48u64 {
+        assert g.order[6+i].stamp==108-i
+        assert g.rows[0][i/6].keys[i%6]==g.order[53-i].key
+    }
+
+    // Reversing immediately cancels the lead. One more step starts it upwards.
+    s.tabs[0].panes[0].top=54
+    g.prepare_at(s,grid_signature(s),1060000000)
+    assert g.last_scroll== -1 && g.order.len()==60 && g.order[0].stamp==55
+    s.tabs[0].panes[0].top=48
+    g.prepare_at(s,grid_signature(s),1080000000)
+    assert g.order.len()==72 && g.order[0].stamp==36 && g.order[5].stamp==31
+    for i in 0..48u64 {assert g.order[6+i].stamp==49+i}
+    s.watches[0].handle=0
+}
+
+test "video scroll prediction stops on slow inputs, completed views, jumps and new listings" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_clips(400),false)
+    act(mut s,.Grid)
+    let g=Gallery {}
+    for i in 0..3u64 {
+        s.tabs[0].panes[0].top=6+i*6
+        g.prepare_at(s,grid_signature(s),1000000000+i*20000000)
+        assert g.order.len()==60 // no speculative rows without a watch
+    }
+    assert g.last_scroll==1
+    s.watches[0].handle=1
+    s.tabs[0].panes[0].top=24
+    g.prepare_at(s,grid_signature(s),1200000000)
+    assert g.last_scroll==0 && g.scroll_deadline==0 && g.order[0].stamp==25
+    g.drawn=40
+    s.tabs[0].panes[0].top=30
+    g.prepare_at(s,grid_signature(s),1220000000)
+    assert g.last_scroll==0 && g.order[0].stamp==31
+    s.tabs[0].panes[0].top=36
+    g.prepare_at(s,grid_signature(s),1240000000)
+    assert g.last_scroll==1
+    s.tabs[0].panes[0].top=192
+    g.prepare_at(s,grid_signature(s),1260000000)
+    assert g.last_scroll==0 && g.order[0].stamp==193
+    s.tabs[0].panes[0].top=198
+    g.prepare_at(s,grid_signature(s),1280000000)
+    s.tabs[0].panes[0].rescan(false)
+    s.tabs[0].panes[0].top=204
+    g.prepare_at(s,grid_signature(s),1300000000)
+    assert g.last_scroll==0 && g.scroll_deadline==0 && g.order[0].stamp==205
+    s.watches[0].handle=0
+}
+
 test "the cache evicts old screens while retaining the visible rows across two panes" {
     let folders=mock_pictures(1800)
     let s=State {}

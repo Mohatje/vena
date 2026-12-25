@@ -5,19 +5,22 @@ import zipfile
 
 from compare import HERE, PLAN
 from report import generate
+from session_data import NAMES
 
 
 def verify(filename):
     expected = {"report.html","metadata.json","README.md","summary.csv"}
     raw = {"raw/"+group+".csv" for group, *_ in PLAN}
     with zipfile.ZipFile(filename) as bundle, tempfile.TemporaryDirectory() as tmp:
+        if NAMES.intersection(bundle.namelist()):
+            raw.update(NAMES)
         if sorted(bundle.namelist()) != sorted(expected | raw):
             raise ValueError(f"Unexpected report contents in {filename.name}")
         if sum(item.file_size for item in bundle.infolist()) > 64*1024*1024:
             raise ValueError("Unexpected report size")
         root = Path(tmp)
-        (root/"raw").mkdir()
         for name in raw | {"metadata.json"}:
+            (root/name).parent.mkdir(exist_ok=True)
             (root/name).write_bytes(bundle.read(name))
         generate(root,root/"rebuilt.zip")
         with zipfile.ZipFile(root/"rebuilt.zip") as rebuilt:
