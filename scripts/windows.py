@@ -10,9 +10,11 @@ import shutil
 import struct
 import sys
 import tempfile
+import zlib
 
 VERSION = tuple(map(int, (Path(__file__).resolve().parents[1]/"VERSION").read_text().strip().split("."))) + (0,)
 APP = "Vena"
+ICON_SIZES = (16,20,24,32,40,48,64,96,128,256)
 pack = struct.pack
 
 
@@ -44,11 +46,14 @@ def version_info():
 
 
 def icon(size):
-    # A 32-bit Windows icon DIB. The same two strokes as the in-app V.
+    # Use small DIBs for shell views and lossless PNG for large sizes.
     samples = 4 if size <= 48 else 2
     unit = 24 / (size * samples)
     pixels = bytearray()
-    for row in reversed(range(size)):
+    png = size >= 64
+    for row in (range(size) if png else reversed(range(size))):
+        if png:
+            pixels.append(0)  # PNG filter type for this scanline
         for col in range(size):
             base = red = 0
             for j in range(samples):
@@ -68,11 +73,32 @@ def icon(size):
                             red += 1
             if base:
                 channels = [(bg*(base-red)+fg*red)//base for bg,fg in [(24,92),(22,100),(22,255)]]
+                if png:
+                    channels.reverse()  # DIB uses BGRA, PNG uses RGBA
                 pixels.extend((*channels, round(255*base/(samples*samples))))
             else:
                 pixels.extend(bytes(4))
+    if png:
+        def block(tag, data):
+            return pack(">I",len(data)) + tag + data + pack(">I",zlib.crc32(tag+data))
+        header = pack(">IIBBBBB",size,size,8,6,0,0,0)
+        return (b"\x89PNG\r\n\x1a\n" + block(b"IHDR",header)
+                + block(b"IDAT",zlib.compress(pixels,9)) + block(b"IEND",b""))
     mask = bytes((size+31)//32 * 4 * size)
     return pack("<IiiHHIIiiII", 40,size,2*size,1,32,0,len(pixels),0,0,0,0) + pixels + mask
+
+
+def icon_file():
+    # Keep a standalone icon for the MSI. Referencing Vena.exe as the icon
+    # would make Windows Installer include an entire second copy of the app.
+    table = pack("<3H",0,1,len(ICON_SIZES))
+    data = bytearray()
+    for size in ICON_SIZES:
+        offset = 6 + 16*len(ICON_SIZES) + len(data)
+        blob = icon(size)
+        table += pack("<BBBBHHII",size%256,size%256,0,0,1,32,len(blob),offset)
+        data.extend(blob)
+    return table + data
 
 
 def resources(path):
@@ -90,9 +116,8 @@ def resources(path):
             raise c.WinError(c.get_last_error())
 
     try:
-        sizes = (16,20,24,32,40,48,64,96,128,256)
-        directory = pack("<3H",0,1,len(sizes))
-        for number, size in enumerate(sizes,1):
+        directory = pack("<3H",0,1,len(ICON_SIZES))
+        for number, size in enumerate(ICON_SIZES,1):
             blob = icon(size)
             update(3,number,blob)
             directory += pack("<BBBBHHIH",size%256,size%256,0,0,1,32,len(blob),number)

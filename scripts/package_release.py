@@ -118,6 +118,8 @@ def package_windows(temp):
     wix = Path(os.environ["WIX"])/"bin"
     run(wix/"candle.exe", "-nologo", "-arch", "x64", "-out", obj, definition)
     run(wix/"light.exe", "-nologo", "-spdb", "-out", msi, obj)
+    run(sys.executable, ROOT/"tests/icons_win.py", exe)
+    print(f"Windows package {msi.stat().st_size:,} bytes for {exe.stat().st_size:,} executable bytes")
     # This branch runs only on a fresh GitHub-hosted VM.
     if hosted_runner():
         installed = Path(os.environ["LOCALAPPDATA"])/"Vena/Vena.exe"
