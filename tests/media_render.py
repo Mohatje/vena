@@ -157,8 +157,13 @@ def test_video(exe,temp):
     source=temp/"sample.png"
     quadrants(640,354).save(source)
     raw=folder/"00.mp4"
+    # Tag the RGB test chart and the actual YUV conversion explicitly. An
+    # untagged video leaves ColorSync and FFmpeg free to infer different
+    # primaries, transfer curves and matrices from the clip dimensions.
     subprocess.run([*cmd,"-loop","1","-i",source,"-frames:v","18","-an","-c:v","libx264",
-                    "-pix_fmt","yuv420p","-threads","2",raw],check=True)
+                    "-vf","scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                    "-colorspace","bt709","-color_primaries","bt709","-color_trc","iec61966-2-1",
+                    "-color_range","tv","-threads","2",raw],check=True)
     for i,angle in enumerate([90,180,270],1):
         subprocess.run([*cmd,"-display_rotation:v:0",str(angle),"-i",raw,
                         "-c","copy",folder/f"0{i}.mp4"],check=True)

@@ -21,7 +21,8 @@
     F(avcodec_open2) F(avcodec_free_context) F(avcodec_send_packet) F(avcodec_receive_frame) \
     F(av_packet_alloc) F(av_packet_free) F(av_packet_unref) F(av_packet_side_data_get) \
     F(av_frame_alloc) F(av_frame_free) F(av_malloc) F(av_free) F(av_display_rotation_get)
-#define SCALER(F) F(sws_getContext) F(sws_scale) F(sws_freeContext)
+#define SCALER(F) F(sws_getContext) F(sws_scale) F(sws_freeContext) \
+    F(sws_getCoefficients) F(sws_setColorspaceDetails)
 #define DECLARE(name) static __typeof__(&name) p_##name;
 SYMBOLS(DECLARE)
 SCALER(DECLARE)
@@ -141,6 +142,19 @@ static int render_frame(AVFormatContext *ctx,int stream,unsigned edge,uint8_t *o
     struct SwsContext *scale=p_sws_getContext(frame->width,frame->height,frame->format,
         w,h,AV_PIX_FMT_RGBA,SWS_FAST_BILINEAR,NULL,NULL,NULL);
     if (!scale) goto done;
+    // The raw plane API does not receive AVFrame color metadata. Use the
+    // declared matrix and range when converting tagged video to RGB.
+    if (frame->colorspace==AVCOL_SPC_BT709 || frame->colorspace==AVCOL_SPC_BT2020_NCL ||
+        frame->color_range==AVCOL_RANGE_JPEG) {
+        int matrix=frame->colorspace==AVCOL_SPC_BT709 ? SWS_CS_ITU709 :
+                   frame->colorspace==AVCOL_SPC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_DEFAULT;
+        const int *coeff=p_sws_getCoefficients(matrix);
+        if (!coeff || p_sws_setColorspaceDetails(scale,coeff,frame->color_range==AVCOL_RANGE_JPEG,
+                                                  coeff,1,0,1<<16,1<<16)<0) {
+            p_sws_freeContext(scale);
+            goto done;
+        }
+    }
     // Leave SIMD padding outside the caller's exact RGBA slice.
     int stride=(w*4+63)&~63;
     uint8_t *pixels=p_av_malloc((size_t)stride*h+64);
