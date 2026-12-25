@@ -1,0 +1,90 @@
+namespace vena
+
+// Only linked by tests/desktop.py. This host has a real, hidden HWND on
+// Windows. Every size change travels through the application's normal poll.
+extern service Trial {
+    fn queue(width:u32,height:u32,button:u32) -> u32 = "vena_test_queue"
+    fn done() -> u32 = "vena_test_done"
+}
+
+fn trial_drain(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>,width:u32,height:u32,button:u32)
+    -> bool needs {Trial,ui.WindowHost,Native,std.sys.Stdio} {
+    let events=std.buf.filled<ui.engine.HostEvent>(64,ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0})
+    if Trial.queue(width,height,button)!=1 {return false}
+    for _i in 0..40u64 {
+        let n={
+            let into=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
+            poll_desktop(mut s,mut sh,mut scene,5,mut into)
+        }
+        let done=Trial.done()
+        if done>1 {return false}
+        if done==1 && width>0 {
+            let span=Native.client_span(s.window.applied.to_u32())
+            let w=(span>>32).to_f32()
+            let h=(span&0xffffffff).to_f32()
+            if s.width!=w || s.height!=h || scene.slab.v.vw!=w || scene.slab.v.vh!=h {
+                std.sys.Stdio.eprintln("Stale resize: target $width x $height, real $w x $h, state ${s.width} x ${s.height}, scene ${scene.slab.v.vw} x ${scene.slab.v.vh}")
+                return false
+            }
+        }
+        for i in 0..n {
+            route(mut s,sh,mut scene,events[i])
+        }
+        if done==1 && (width!=0 || s.window.hot==button) {return true}
+    }
+    false
+}
+
+fn trial_shot(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>,name:str)
+    -> bool needs {ui.WindowHost,Native,std.sys.Stdio} {
+    scene.invalidate()
+    prepare_dates(mut s)
+    let k=render_frame(mut s,mut sh,mut scene)
+    let _=sh.present_offscreen(mut scene,k,false)
+    std.sys.Stdio.eprintln("capture $name: ${s.width} x ${s.height} · ${s.window.applied}%")
+    sh.screenshot("$name.png")
+}
+
+fn trial() -> u8 needs {Trial,ui.WindowHost,Native,std.sys.Stdio} {
+    let s=State {now_ms:1000,width:800.0,height:500.0,dark:true}
+    s.visit("C:\\Desktop")
+    let listing=Listing {}
+    for i in 0..180u64 {
+        let name=if i<8 {"Project $i"} else {"Quarterly report $i.txt"}
+        listing.files.push(Entry {name:name.clone(),key:lower(name),flags:if i<8 {1u32}else{0u32},bytes:600+i,stamp:134104896000000000})
+    }
+    if !s.tabs[0].panes[0].finish(1,move listing,false) {return 1}
+    let sh=ui.Window.open(s.width,s.height,"Vena resize test",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
+    defer sh.close()
+    if !sh.is_open() {return 2}
+    let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+    scene.prefer(.Instant)
+    if Native.attach(sh.host_handle())!=0 {return 3}
+    defer Native.detach()
+    s.window.custom=true
+    sync_caption(mut s)
+    if !trial_shot(mut s,mut sh,mut scene,"initial") {return 4}
+    for scale in [100u64,125u64,80u64,160u64,100u64] {
+        if !trial_drain(mut s,mut sh,mut scene,1210,740,0) {return 5}
+        s.zoom=scale
+        zoom_window(mut s,mut sh,mut scene)
+        sync_caption(mut s)
+        if s.window.applied!=scale {return 6}
+        for step in 0..20u32 {
+            let w=if step==0 {1040u32} else if step==1 {1560u32} else if step==2 {672u32} else {615u32+step*44}
+            let h=if step<2 {820u32} else {365u32+step*17}
+            if !trial_drain(mut s,mut sh,mut scene,w,h,0) {return 7}
+            if step<3 && !trial_shot(mut s,mut sh,mut scene,"scale-$scale-$step") {return 8}
+        }
+        for button in [1u32,2u32,3u32,2u32,1u32,0u32] {
+            if !trial_drain(mut s,mut sh,mut scene,0,0,button) {std.sys.Stdio.eprintln("Stuck button ${s.window.hot} wanted $button");return 9}
+            if s.window.hot!=button || s.window.down || s.window.command!=0 {return 10}
+            if !trial_shot(mut s,mut sh,mut scene,"hot-$scale-$button") {return 11}
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Native,ui.WindowHost,Trial,std.sys.Host } {trial()}
+}

@@ -44,6 +44,8 @@ shareable extern service Native {
     fn is_file(path:[u8]) -> u32 = "vena_is_file"
     fn software(enable:u32) = "vena_software"
     fn attach(host:u64) -> u32 = "vena_attach"
+    @c_symbol("vena_resize_frame")
+    fn resize_symbol() -> std.ffi.CFn<ui.LiveEventCAbi>
     fn caption(left:i32,right:i32,logo:i32,height:i32,button:i32,zoom:u32) -> u32 = "vena_caption"
     fn client_span(zoom:u32) -> u64 = "vena_client_span"
     fn window_action(action:u32) = "vena_window_action"

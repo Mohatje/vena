@@ -3,7 +3,8 @@
 // Keep the overlapped window, its system menu, border, accessibility provider
 // and placement. Blood draws the caption inside the same row as the tabs.
 typedef struct {
-    BOOL active, maximized, hot, pressed, hold_size;
+    BOOL active, maximized, hold_size, nonclient;
+    unsigned hot, pressed;
     int left, right, logo, height, button;
     UINT zoom;
 } VenaCaption;
@@ -19,24 +20,31 @@ static int window_points(int px,UINT dpi) {
 static int screen_pixels(int pts,UINT dpi) {
     return MulDiv(pts,dpi*(frame.zoom?frame.zoom:100),96*1600);
 }
-static void caption_state(HWND hwnd,BOOL hot,BOOL pressed) {
+// All three caption buttons have ONE owner for hover. Windows sends
+// non-client messages over maximize (Snap) and client messages over its
+// neighbors. Either stream's delayed leave must not cancel the other.
+static void caption_state(HWND hwnd,unsigned hot,unsigned pressed) {
     BOOL maximized=IsZoomed(hwnd);
+    if (pressed && pressed!=hot) hot=0;
     if (frame.hot==hot && frame.pressed==pressed && frame.maximized==maximized) return;
     frame.hot=hot;
     frame.pressed=pressed;
     frame.maximized=maximized;
-    blood_ui_post_event(window.host,V_FRAME,0,(maximized?1:0)|(hot?2:0)|(pressed?4:0),0);
+    blood_ui_post_event(window.host,V_FRAME,0,(maximized?1:0)|(pressed?2:0),hot);
 }
 static void toggle_max(HWND hwnd) {
     PostMessageW(hwnd,WM_SYSCOMMAND,IsZoomed(hwnd)?SC_RESTORE:SC_MAXIMIZE,0);
 }
-static BOOL over_max(HWND hwnd,POINT pt) {
+static unsigned caption_button_at(HWND hwnd,POINT pt) {
     RECT rc;
-    if (!GetClientRect(hwnd,&rc) || !PtInRect(&rc,pt)) return FALSE;
+    if (!GetClientRect(hwnd,&rc) || !PtInRect(&rc,pt)) return 0;
     UINT dpi=window_dpi(hwnd);
-    int end=rc.right-screen_pixels(16+frame.button,dpi);
-    return pt.y<screen_pixels(frame.height,dpi) && pt.x<end &&
-        pt.x>=rc.right-screen_pixels(16+frame.button*2,dpi);
+    if (pt.y>=screen_pixels(frame.height,dpi)) return 0;
+    int x=rc.right-pt.x;
+    if (x<=screen_pixels(16+frame.button,dpi)) return 3;
+    if (x<=screen_pixels(16+frame.button*2,dpi)) return 2;
+    if (x<=screen_pixels(16+frame.button*3,dpi)) return 1;
+    return 0;
 }
 static LRESULT caption_hit(HWND hwnd,POINT pt) {
     RECT rc;
@@ -49,7 +57,7 @@ static LRESULT caption_hit(HWND hwnd,POINT pt) {
     }
     if (pt.y>=screen_pixels(frame.height,dpi)) return HTCLIENT;
     // HTMAXBUTTON enables the Windows 11 Snap Layouts flyout.
-    if (over_max(hwnd,pt)) return HTMAXBUTTON;
+    if (caption_button_at(hwnd,pt)==2) return HTMAXBUTTON;
     if (pt.x<screen_pixels(frame.logo,dpi) ||
         (pt.x>=screen_pixels(frame.left,dpi) && pt.x<rc.right-screen_pixels(frame.right,dpi)))
         return HTCAPTION;
@@ -89,44 +97,59 @@ static LRESULT caption_message(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,BOOL *hand
             break;
         }
         case WM_SIZE:
-            if (wp!=SIZE_MINIMIZED) caption_state(hwnd,FALSE,FALSE);
+        case WM_KILLFOCUS:
+        case WM_CANCELMODE:
+            caption_state(hwnd,0,0);
             break;
         case WM_NCMOUSEMOVE:
-            if (wp==HTMAXBUTTON && !frame.hot) {
+            if (wp==HTMAXBUTTON && (!frame.nonclient || frame.hot!=2)) {
                 TRACKMOUSEEVENT track={sizeof(track),TME_NONCLIENT|TME_LEAVE,hwnd,0};
                 TrackMouseEvent(&track);
             }
-            caption_state(hwnd,wp==HTMAXBUTTON,frame.pressed);
+            frame.nonclient=TRUE;
+            caption_state(hwnd,wp==HTMAXBUTTON?2:0,frame.pressed);
             break;
         case WM_NCMOUSELEAVE:
-            caption_state(hwnd,FALSE,frame.pressed);
+            if (frame.nonclient) caption_state(hwnd,0,frame.pressed);
+            break;
+        case WM_MOUSELEAVE:
+            if (!frame.nonclient) caption_state(hwnd,0,frame.pressed);
+            // Blood resets its tracking flag but sends no leave to the view.
+            if (GetCapture()!=hwnd) blood_ui_post_event(window.host,V_POINTER_MOVE,0,-16,-16);
             break;
         case WM_NCLBUTTONDOWN:
         case WM_NCLBUTTONDBLCLK:
             if (wp==HTMAXBUTTON) {
                 SetCapture(hwnd);
-                caption_state(hwnd,TRUE,GetCapture()==hwnd);
+                frame.nonclient=TRUE;
+                caption_state(hwnd,2,GetCapture()==hwnd?2:0);
                 return 0;
             }
             break;
         case WM_CAPTURECHANGED:
-        case WM_CANCELMODE:
-            if (frame.pressed) caption_state(hwnd,FALSE,FALSE);
+            if (frame.pressed) caption_state(hwnd,0,0);
             break;
+        case WM_LBUTTONDOWN:
         case WM_MOUSEMOVE:
-        case WM_LBUTTONUP:
-            if (frame.pressed) {
-                POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-                BOOL hot=over_max(hwnd,pt);
+        case WM_LBUTTONUP: {
+            POINT pt={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            unsigned hot=pt.y>=0 && pt.y<screen_pixels(frame.height,window_dpi(hwnd))?
+                caption_button_at(hwnd,pt):0;
+            frame.nonclient=FALSE;
+            if (frame.pressed==2) {
                 if (msg==WM_LBUTTONUP) {
-                    caption_state(hwnd,FALSE,FALSE);
+                    caption_state(hwnd,0,0);
                     if (GetCapture()==hwnd) ReleaseCapture();
-                    if (hot) toggle_max(hwnd);
-                } else caption_state(hwnd,hot,TRUE);
+                    if (hot==2) toggle_max(hwnd);
+                } else caption_state(hwnd,hot,2);
                 return 0;
             }
-            if (frame.hot) caption_state(hwnd,FALSE,FALSE);
+            // Let Blood route normal clicks. Entering the maximize hit box
+            // under capture cannot start another press.
+            unsigned down=msg==WM_LBUTTONDOWN && hot!=2?hot:msg==WM_LBUTTONUP?0:frame.pressed;
+            if (hot || frame.hot || down || frame.pressed) caption_state(hwnd,hot,down);
             break;
+        }
         case WM_NCRBUTTONUP:
             if (wp==HTCAPTION) {
                 HMENU menu=GetSystemMenu(hwnd,FALSE);

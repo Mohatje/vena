@@ -1,0 +1,42 @@
+namespace vena
+
+// Screen captures made at the requested size can't catch stale geometry. Resize
+// one standard window and send clicks to its newly drawn controls instead.
+test "a live window reflows after each resize without another input" {
+    if !std.os.windows() {return}
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000,width:800.0,height:500.0}
+        s.visit("fixture")
+        assert s.tabs[0].panes[0].finish(1,mock_pictures(130),false)
+        let sh=ui.Window.open(s.width,s.height,"Vena resize",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        assert Native.attach(sh.host_handle())==0
+        defer Native.detach()
+        s.window.custom=true
+        sync_caption(mut s)
+        paint(mut s,mut sh,mut scene)
+        let blank=ui.engine.HostEvent {kind:0,mods:0,a:0,b:0,t_ns:0}
+        let events=std.buf.filled<ui.engine.HostEvent>(64,blank)
+        for w in [610u32,780u32,706u32,800u32,600u32,790u32] {
+            let h=w/2+74
+            sh.set_logical_size(w,h)
+            assert sh.post_event(ui.engine.EV_RESIZE,0,(w*16).to_i32(),(h*16).to_i32())
+            let n={
+                let into=std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
+                poll_desktop(mut s,mut sh,mut scene,20,mut into)
+            }
+            for i in 0..n {route(mut s,sh,mut scene,events[i])}
+            paint(mut s,mut sh,mut scene)
+            assert s.width==w.to_f32() && s.height==h.to_f32()
+            assert s.width==scene.slab.v.vw && s.height==scene.slab.v.vh
+            assert layout(s,false).lines==((h-107)/20).to_u64()
+            click(mut s,sh,mut scene,w.to_i32()-20,15)
+            assert s.window.command==3
+            s.window.command=0
+            paint(mut s,mut sh,mut scene)
+        }
+    }
+}

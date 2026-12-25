@@ -267,13 +267,15 @@ fn modal_key(mut s:State,e:ui.engine.HostEvent) -> bool {
 fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
     if e.kind==CAPTION_EVENT {
         s.window.maximized=(e.a&1)!=0
-        s.window.hover=(e.a&2)!=0
-        s.window.down=(e.a&4)!=0
+        s.window.hot=e.b.to_u32()
+        s.window.down=(e.a&2)!=0
         return true
     }
     if e.kind==ui.engine.EV_DOWN || e.kind==ui.engine.EV_BLUR || (e.kind>=202 && e.kind<=210) {s.jump=NameJump {}}
     if e.kind>=201 && e.kind<=210 {desktop_event(mut s,e);return true}
     if e.kind==ui.engine.EV_BLUR {
+        s.window.hot=0
+        s.window.down=false
         cancel_header(mut s)
         s.hover_note=""
         s.pointer.armed=false

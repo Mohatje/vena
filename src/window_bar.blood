@@ -6,7 +6,7 @@ const CAPTION_EVENT:u32=212
 struct WindowBar {
     custom:bool = false
     maximized:bool = false
-    hover:bool = false
+    hot:u32 = 0
     down:bool = false
     command:u32 = 0
     applied:u64 = 100
@@ -54,11 +54,12 @@ fn sync_caption(mut s:State) needs {Native} {
 fn caption_button(s:State,mut v:ui.View<Msg>,shape:str,id:u32,k:Ink) {
     let close=id==3
     let hot=if close {rgb(0xd63842)} else {k.hover}
-    let bg:Option<ui.Color>=if id==2 && s.window.hover {.Some(if s.window.down {k.cursor} else {hot})} else {Option<ui.Color>.None}
-    let style=v.style(ui.Style {bg,hover_bg:.Some(hot),pressed_bg:.Some(if close {rgb(0xb72331)} else {k.cursor})})
+    let pressed=if close {rgb(0xb72331)} else {k.cursor}
+    let bg:Option<ui.Color>=if s.window.hot==id {.Some(if s.window.down {pressed} else {hot})} else {.None}
+    let style=v.style(ui.Style {bg})
     v.row(shape,ui.Box{w:.Fixed(CAPTION_BUTTON),h:.Fixed(TOP),align:.Center,justify:.Center,style}) {mut v =>
         v.on_click(.Window(id))
-        icon(mut v,"icon",shape,k.normal,16.0)
+        icon(mut v,"icon",shape,if close && s.window.hot==3 {rgb(0xffffff)} else {k.normal},16.0)
     }
 }
 fn window_buttons(s:State,mut v:ui.View<Msg>,k:Ink) {

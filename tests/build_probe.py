@@ -56,6 +56,10 @@ def build(source, probe, output, interval_ms=16, rounds=128):
             path.write_text(content.split("pub fn main() -> u8 {")[0], encoding="utf-8")
         if probe not in ("motion","fill"):
             shutil.copyfile(ROOT/"tests"/(probe+"_probe.blood"), folder/"src/bench_probe.blood")
+        if probe == "desktop":
+            host = folder/"native/desktop_win.c"
+            with host.open("a",encoding="utf-8") as file:
+                file.write("\n"+(ROOT/"tests/resize_win.c").read_text(encoding="utf-8"))
         if probe == "session":
             if not 1 <= rounds <= 1024:
                 raise ValueError("Invalid session round count")
@@ -78,7 +82,7 @@ def build(source, probe, output, interval_ms=16, rounds=128):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("probe", choices=["explorer","listing","interactive","session","edits","preview","decoder","operations","motion","fill","names","find"])
+    parser.add_argument("probe", choices=["explorer","listing","interactive","session","edits","preview","decoder","operations","motion","fill","names","find","desktop"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--interval-ms",type=int,choices=range(0,51),default=16)

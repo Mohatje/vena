@@ -97,6 +97,11 @@ jobs:
         env:
           BLOOD_UI_FORCE_WARP: 1
         run: python tests/icon_render.py ${{ matrix.app }}
+      - name: Exercise live Win32 resizes and caption transitions
+        if: runner.os == 'Windows'
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        run: python tests/desktop.py
       - name: Capture the native layouts in a disposable project tree
         env:
           BLOOD_UI_FORCE_WARP: 1

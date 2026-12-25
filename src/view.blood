@@ -623,6 +623,9 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
 }
 
 fn draw_app(s:State,mut v:ui.View<Msg>) {
+    // A viewport change alters the virtualized rows and fixed pane widths.
+    let _=v.width()
+    let _=v.height()
     let k=colors(s.dark)
     let m=layout(s,false)
     let ground=v.style(ui.Style{bg:.Some(k.base),clip_children:true})

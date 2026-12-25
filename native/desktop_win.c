@@ -6,7 +6,7 @@
 // Blood's Win32 host owns its HWND and primary-button stream. The subclass
 // adds desktop-only events and never touches the host's internal structs.
 extern uint64_t blood_ui_post_event(uint64_t,uint64_t,uint64_t,int64_t,int64_t);
-enum { V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT,V_WATCH,V_FRAME };
+enum { V_POINTER_MOVE=3,V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT,V_WATCH,V_FRAME };
 static struct {
     HWND hwnd;
     uint64_t host;

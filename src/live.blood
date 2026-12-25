@@ -1,0 +1,49 @@
+namespace vena
+
+// Blood normally resizes by placing the old tree. Vena virtualizes each pane,
+// so the viewport also determines which rows and columns exist. Rebuild during
+// the OS resize loop, before another pointer event can hit the old tree.
+struct ResizeFrame {
+    app: State
+    window: ui.Window
+    scene: ui.Scene<Msg>
+}
+
+@c_fn("vena_resize_frame")
+pub fn resize_frame(host:u64,event:ui.engine.HostEvent,id:u64) -> u64 needs {ui.WindowHost,Native} {
+    if id==0 || host==0 || event.kind!=ui.engine.EV_RESIZE || event.a<=0 || event.b<=0 {return 0}
+    let r=std.hot.box_take<ResizeFrame>(id)
+    let handled=0u64
+    if r.window.host_handle()==host {
+        apply_resize(mut r,event)
+        handled=1
+    }
+    std.hot.box_put<ResizeFrame>(id,move r)
+    handled
+}
+
+priv fn apply_resize(mut r:ResizeFrame,event:ui.engine.HostEvent) needs {ui.WindowHost,Native} {
+    r.app.now_ms=std.perf.now_ns()/1000000
+    route(mut r.app,r.window,mut r.scene,event)
+    sync_caption(mut r.app)
+    prepare_dates(mut r.app)
+    let kind=render_frame(mut r.app,mut r.window,mut r.scene)
+    if !(kind is .Idle) || r.window.has_pending_submit() {
+        let _=r.window.present(mut r.scene,kind,r.scene.wants_frame())
+    }
+}
+
+// poll_live only calls back on this thread. Ownership of the model, window
+// and scene moves together, scoped to the duration of this call.
+fn poll_desktop(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>,
+    wait:u64,mut events:[ui.engine.HostEvent]) -> u64 needs {ui.WindowHost,Native} {
+    let host=sh.host_handle()
+    if host==0 || events.len==0 {return 0}
+    let id=std.hot.box_new<ResizeFrame>(ResizeFrame {app:move s,window:move sh,scene:move scene})
+    let n=ui.poll_live(host,wait,mut events,Native.resize_symbol(),id)
+    let ResizeFrame {app:app,window:window,scene:draw}=std.hot.box_into_inner<ResizeFrame>(id)
+    s=move app
+    sh=move window
+    scene=move draw
+    n
+}

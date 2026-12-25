@@ -9,6 +9,7 @@ uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t x
     (void)mods;
     assert(host==123);
     event_kind=(unsigned)kind;event_x=x;event_y=y;
+    if (kind==V_FRAME) assert(y>=0 && y<=3);
     return 1;
 }
 
@@ -43,6 +44,33 @@ int main(void) {
             assert(hit(h,screen_pixels(317*16,dpi),y)==HTCAPTION);
         assert(hit(h,before.right-screen_pixels(65*16,dpi),y)==HTMAXBUTTON);
         assert(hit(h,before.right-screen_pixels(20*16,dpi),y)==HTCLIENT);
+        // The middle control is non-client (Snap). A late leave from
+        // either side must not wipe out the adjacent button's new hover.
+        int minimize=before.right-screen_pixels(110*16,dpi);
+        int maximize=before.right-screen_pixels(66*16,dpi);
+        int close=before.right-screen_pixels(22*16,dpi);
+        for (int repeat=0;repeat<6;++repeat) {
+            SendMessageW(h,WM_MOUSEMOVE,0,MAKELPARAM(minimize,y));
+            assert(frame.hot==1 && event_kind==V_FRAME && event_y==1);
+            POINT pt={maximize,y};
+            assert(ClientToScreen(h,&pt));
+            SendMessageW(h,WM_NCMOUSEMOVE,HTMAXBUTTON,MAKELPARAM(pt.x,pt.y));
+            assert(frame.hot==2 && event_kind==V_FRAME && event_y==2);
+            SendMessageW(h,WM_MOUSELEAVE,0,0);
+            assert(frame.hot==2 && !frame.pressed);
+            SendMessageW(h,WM_MOUSEMOVE,0,MAKELPARAM(close,y));
+            assert(frame.hot==3 && event_kind==V_FRAME && event_y==3);
+            SendMessageW(h,WM_NCMOUSELEAVE,0,0);
+            assert(frame.hot==3 && !frame.pressed);
+            SendMessageW(h,WM_MOUSELEAVE,0,0);
+            assert(!frame.hot && !frame.pressed);
+            SendMessageW(h,WM_NCMOUSEMOVE,HTMAXBUTTON,MAKELPARAM(pt.x,pt.y));
+            SendMessageW(h,WM_NCMOUSELEAVE,0,0);
+            assert(!frame.hot && !frame.pressed);
+            SendMessageW(h,WM_MOUSEMOVE,0,MAKELPARAM(close,y));
+            SendMessageW(h,WM_KILLFOCUS,0,0);
+            assert(!frame.hot && !frame.pressed);
+        }
         assert(hit(h,before.right/2,1)==HTTOP);
         assert(hit(h,1,1)==HTTOPLEFT);
         assert(hit(h,before.right-1,1)==HTTOPRIGHT);
