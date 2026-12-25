@@ -20,8 +20,7 @@ def collect(folder):
 def contents():
     yield "README.md", ROOT/"README.md"
     yield "VERSION", ROOT/"VERSION"
-    if (ROOT/"LICENSE").is_file():
-        yield "LICENSE", ROOT/"LICENSE"
+    yield "LICENSE", ROOT/"LICENSE"
     yield from collect("docs")
     yield from collect("notices")
 

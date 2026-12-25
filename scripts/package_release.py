@@ -50,6 +50,12 @@ def included(folder):
         shutil.copyfile(local, dest)
 
 
+def verify_contents(folder):
+    for name, local in contents():
+        if (folder/name).read_bytes() != local.read_bytes():
+            raise RuntimeError(f"Packaged file differs from source: {name}")
+
+
 def hosted_runner():
     return os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
 
@@ -164,6 +170,7 @@ def exercise_msi(temp, exe, msi):
                 "$link=$shell.CreateShortcut($env:VENA_TEST_LINK); "
                 "if ($link.TargetPath -ne $env:VENA_TEST_TARGET) {throw 'Wrong target'}",
                 env=dict(os.environ,VENA_TEST_LINK=str(link),VENA_TEST_TARGET=str(installed)))
+            verify_contents(installed.parent)
             smoke(installed)
         finally:
             run("msiexec.exe", "/x", msi, "/qn", "/norestart")
@@ -188,6 +195,7 @@ def package_windows(temp):
         exercise_msi(temp, exe, msi)
     with zipfile.ZipFile(OUTPUT/"Vena-windows-x64.zip") as z:
         z.extractall(temp/"portable")
+    verify_contents(temp/"portable")
     smoke(temp/"portable/Vena.exe")
 
 
@@ -226,6 +234,7 @@ Description: Keyboard-driven graphical file explorer built with Blood
     deb = OUTPUT/"Vena-linux-x64.deb"
     run("dpkg-deb", "--root-owner-group", "--build", root, deb)
     run("dpkg-deb", "--extract", deb, temp/"installed")
+    verify_contents(temp/"installed/opt/vena")
     smoke(temp/"installed/usr/bin/vena")
     if hosted_runner():
         command = Path("/usr/bin/vena")
@@ -254,6 +263,7 @@ def package_mac(temp):
     run("ditto", "-c", "-k", "--sequesterRsrc", stage, package)
     extracted = temp/"unpacked"
     run("ditto", "-x", "-k", package, extracted)
+    verify_contents(extracted)
     app = extracted/"Vena.app"
     run("codesign", "--verify", "--deep", "--strict", app)
     run("iconutil", "-c", "iconset", app/"Contents/Resources/Vena.icns", "-o", temp/"verify.iconset")
