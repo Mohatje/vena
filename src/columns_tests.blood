@@ -99,7 +99,7 @@ test "invalid, missing and duplicate column preferences yield exactly seven safe
     for w in [590.0f32,746.0f32,920.0f32,1200.0f32,1920.0f32] {
         s.width=w
         for split in [true,false] {
-            s.tabs[0].split=split
+            if split {s.tabs[0].append_split(Pane {},false)} else {s.close_pane(1)}
             let m=pane_layout(s,s.active())
             let plan=detail_plan(s,s.active(),m)
             let cost=24.0+plan.gutter

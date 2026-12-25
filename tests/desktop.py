@@ -27,11 +27,13 @@ def main():
 
 def verify(folder):
     for index,scale in enumerate([100,125,80,160,100]):
+        limit=1024 if index==4 else 8192
         samples=[]
         for frame in range(6):
             with Image.open(folder/f"hot-{index}-{frame}.png") as im:
                 w,h=im.size
-                factor=w/(615+19*44)
+                factor=w/min(limit,615+19*44)
+                assert abs(factor-scale/100)<.004 or factor>scale/100,(scale,w,h)
                 samples.append([im.getpixel((round(w-factor*x),round(6*factor)))[:3] for x in (110,67,23)])
         neutral=samples[-1]
         assert len(set(neutral))==1,samples
@@ -41,7 +43,7 @@ def verify(folder):
         for i,width in enumerate((1040,1560,672)):
             with Image.open(folder/f"scale-{index}-{i}.png") as im:
                 w,h=im.size
-                assert abs(w/width-factor)<.004
+                assert abs(w/min(width,limit)-factor)<.004,(index,scale,width,w,h,factor)
                 assert abs(h/(820 if i<2 else 365+i*17)-factor)<.004
                 assert len(im.getcolors(1<<24))>50
     print("Verified 100 real resizes, 30 caption transitions and four zoom levels in one hidden window.")

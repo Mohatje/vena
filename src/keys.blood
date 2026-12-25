@@ -7,6 +7,16 @@ fn prepare_scene(mut s:State,name:str) {
         s.toggle_split()
         s.visit(move path,move focus)
     }
+    if name=="panes" || name=="pane-menu" || name=="pane-zoom" || name=="pane-switch" {
+        let path=parent(s.active().path)
+        s.split_pane(false)
+        s.visit(path.clone())
+        s.split_pane(true)
+        s.visit(parent(path))
+        if name=="pane-menu" {act(mut s,.Panes)}
+        if name=="pane-zoom" {act(mut s,.PaneZoom)}
+        if name=="pane-switch" {act(mut s,.SwitchTo)}
+    }
     if name=="tabs" {
         let path=s.active().path.clone()
         let upper=parent(path)
@@ -46,6 +56,16 @@ fn prepare_scene(mut s:State,name:str) {
     if name=="relaxed" { act(mut s,.Compact) }
     if name=="path" { act(mut s,.Path) }
     if name=="rename" { act(mut s,.Rename) }
+    if name=="marquee" || name=="tile-selection" {
+        if name=="tile-selection" {act(mut s,.Tiles)}
+        let m=pane_layout(s,s.active())
+        s.pointer_x=m.start+9.0
+        s.pointer_y=listing_top(m)+m.row+6.0
+        let _=handle_pointer(mut s,ui.engine.EV_DOWN)
+        s.pointer_x=m.start+m.pane*0.56
+        s.pointer_y=listing_top(m)+m.row*(if s.active().grid() {3.6} else {8.6})
+        let _=handle_pointer(mut s,ui.engine.EV_MOVE)
+    }
     if name=="marks" { act(mut s,.Mark); act(mut s,.Mark) }
 }
 
@@ -54,8 +74,22 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
     if key==ui.engine.HOST_KEY_ESCAPE && s.count!=0 { s.count=0; return true }
     if key==ui.engine.HOST_KEY_ESCAPE { act(mut s,.Clear); return true }
     if mods.cmd {
+        let resize=if std.os.macos() {mods.ctrl} else {mods.opt && mods.shift}
+        if mods.opt || resize {
+            let vertical=key==ui.engine.HOST_KEY_UP || key==ui.engine.HOST_KEY_DOWN
+            if vertical || key==ui.engine.HOST_KEY_LEFT || key==ui.engine.HOST_KEY_RIGHT {
+                let direction=if key==ui.engine.HOST_KEY_RIGHT {PaneDirection.Right}
+                    else if key==ui.engine.HOST_KEY_DOWN {PaneDirection.Down}
+                    else if vertical {PaneDirection.Up} else {PaneDirection.Left}
+                if resize {s.resize_pane(direction)}
+                else {s.focus_direction(direction)}
+                return true
+            }
+            if key==61 || key==43 || key==48 {act(mut s,.EqualPanes);return true}
+            return false
+        }
         if key==ui.engine.HOST_KEY_TAB { act(mut s,if mods.shift {.PreviousTab}else{.NextTab}); return true }
-        if key==ui.engine.HOST_KEY_ENTER { act(mut s,.NewTabHere); return true }
+        if key==ui.engine.HOST_KEY_ENTER { act(mut s,if mods.shift {.PaneZoom} else {.NewTabHere}); return true }
         if key==ui.engine.HOST_KEY_BACKSPACE && std.os.macos() { act(mut s,.Trash); return true }
         if key==ui.engine.HOST_KEY_UP { act(mut s,.Up); return true }
         if key==ui.engine.HOST_KEY_DOWN { act(mut s,.Open); return true }
@@ -63,13 +97,13 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         let ch=key.to_u32()
         if ch=='p' || ch=='k' { act(mut s,.Commands) }
         else if ch=='t' { act(mut s,.NewTab) }
-        else if ch=='w' { act(mut s,.CloseTab) }
+        else if ch=='w' { act(mut s,if s.split() && !mods.shift {.ClosePane} else {.CloseTab}) }
         else if ch=='l' { act(mut s,.Path) }
         else if ch=='f' { act(mut s,if mods.shift {.Filter} else {.Search}) }
         else if ch=='g' {find_next(mut s,mods.shift)}
         else if ch=='h' || ch=='.' { act(mut s,.Hide) }
-        else if ch=='b' { act(mut s,.Sidebar) }
-        else if ch=='d' { act(mut s,.Pin) }
+        else if ch=='b' { act(mut s,if mods.shift {.Pin} else {.Sidebar}) }
+        else if ch=='d' { act(mut s,if mods.shift {.SplitDown} else {.SplitRight}) }
         else if ch=='r' { act(mut s,.Reload) }
         else if ch=='a' { act(mut s,.SelectAll) }
         else if ch=='z' { act(mut s,.Undo) }
@@ -86,8 +120,8 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='2' {act(mut s,.Tiles)}
         else if ch=='3' {act(mut s,.List)}
         else if ch=='4' {act(mut s,.Gallery)}
-        else if ch=='[' { act(mut s,.Back) }
-        else if ch==']' { act(mut s,.Forward) }
+        else if ch=='[' { act(mut s,if s.split() {.PreviousPane} else {.Back}) }
+        else if ch==']' { act(mut s,if s.split() {.NextPane} else {.Forward}) }
         else { return false }
         return true
     }
@@ -115,7 +149,7 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
     else if key==ui.engine.HOST_KEY_SPACE { act(mut s,.Mark) }
     else if key==ui.engine.HOST_KEY_BACKSPACE { act(mut s,.Up) }
     else if key==ui.engine.HOST_KEY_ENTER { act(mut s,.Open) }
-    else if key==ui.engine.HOST_KEY_TAB { act(mut s,if mods.shift {.PreviousTab}else{.OtherSide}) }
+    else if key==ui.engine.HOST_KEY_TAB { act(mut s,if mods.shift && s.split() {.PreviousPane} else if mods.shift {.PreviousTab}else{.OtherSide}) }
     else if key==ui.engine.HOST_KEY_F1 { act(mut s,.Commands) }
     else if key==ui.engine.HOST_KEY_F2 { act(mut s,.Rename) }
     else if key==ui.engine.HOST_KEY_F3 { act(mut s,.Preview) }
@@ -272,11 +306,22 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         return true
     }
     if e.kind==ui.engine.EV_DOWN || e.kind==ui.engine.EV_BLUR || (e.kind>=202 && e.kind<=210) {s.jump=NameJump {}}
+    if s.pointer.band.armed {
+        if e.kind==ui.engine.EV_KEY || e.kind==ui.engine.EV_TEXT {
+            if e.kind==ui.engine.EV_KEY && e.a==ui.engine.HOST_KEY_ESCAPE {end_marquee(mut s,true)}
+            return true
+        }
+        if e.kind==ui.engine.EV_SCROLL {return true}
+        if e.kind==ui.engine.EV_BLUR || e.kind==ui.engine.EV_RESIZE || (e.kind>=202 && e.kind<=210) {
+            end_marquee(mut s,true)
+        }
+    }
     if e.kind>=201 && e.kind<=210 {desktop_event(mut s,e);return true}
     if e.kind==ui.engine.EV_BLUR {
         s.window.hot=0
         s.window.down=false
         cancel_header(mut s)
+        cancel_divider(mut s)
         s.hover_note=""
         s.pointer.armed=false
         s.pointer.thumb=false
@@ -284,6 +329,10 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.pointer.drop=""
         s.last_click=0
         if s.mode is .Menu {set_mode(mut s,.Browse)}
+    }
+    if s.pointer.divider.drag!=PANE_LIMIT && (e.kind==ui.engine.EV_KEY || e.kind==ui.engine.EV_TEXT) {
+        if e.kind==ui.engine.EV_KEY && e.a==ui.engine.HOST_KEY_ESCAPE {cancel_divider(mut s)}
+        return true
     }
     if s.pointer.header.source<FIELD_COUNT && (e.kind==ui.engine.EV_KEY || e.kind==ui.engine.EV_TEXT) {
         if e.kind==ui.engine.EV_KEY && e.a==ui.engine.HOST_KEY_ESCAPE {cancel_header(mut s)}
@@ -298,6 +347,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.refresh_theme=true
     }
     if e.kind==ui.engine.EV_RESIZE {
+        cancel_divider(mut s)
         let old_w=s.width
         let old_h=s.height
         s.width=std.num.max(590.0f32,e.a.to_f32()/16.0)
@@ -310,10 +360,14 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.pointer_x=e.a.to_f32()/16.0
         s.pointer_y=e.b.to_f32()/16.0
         s.mods=ui.engine.mac_mods(e.mods)
-        if handle_pointer(mut s,e.kind) {return true}
-        if e.kind==ui.engine.EV_DOWN && s.mode is .Filter | .Find && (s.pointer_y<TOP || s.pointer_y>TOP+PATH_H) {
-            set_mode(mut s,.Browse)
+        if e.kind==ui.engine.EV_DOWN && s.mode is .Filter | .Find {
+            let m=pane_layout(s,s.active())
+            if s.pointer_y<m.top || s.pointer_y>=m.top+PATH_H || s.pointer_x<m.start || s.pointer_x>=m.start+m.pane {
+                set_mode(mut s,.Browse)
+            }
         }
+        if handle_pointer(mut s,e.kind) {return true}
+
     }
     if e.kind==ui.engine.EV_SCROLL && e.b!=0 {
         if (s.mode is .Browse | .Filter | .Find) && ui.engine.mac_mods(e.mods).cmd {
@@ -322,9 +376,9 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         }
         if s.mode is .Palette | .Menu { choose_relative(mut s,if e.b>0 {-1i64}else{1i64});return true }
         let m=layout(s,false)
-        let side=pane_side(s,s.pointer_x)
+        let side=pane_side(s,s.pointer_x,s.pointer_y)
         if s.pointer_x<m.start || s.pointer_y<TOP { return false }
-        if !s.split() && s.pointer_x>=m.start+m.pane { return false }
+        if s.pointer_y>=s.height-BOTTOM || s.pointer_x>=m.start+m.pane { return false }
         if s.mode is .Browse | .Filter | .Find {
             let grid=s.tabs[s.tab].panes[side].grid()
             let steps=if grid { 1i64 } else if (e.mods & ui.engine.WHEEL_PRECISE)!=0 {1i64} else {3i64}

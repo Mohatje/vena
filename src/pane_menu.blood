@@ -1,0 +1,46 @@
+namespace vena
+
+fn key_label(keys:str) -> str {
+    if std.os.macos() && keys.starts_with("Ctrl ") {return "⌘ ${keys[5..keys.len()]}"}
+    keys.clone()
+}
+
+fn pane_choices(s:State) -> Vec<Choice> {
+    let v:Vec<Choice>=[]
+    if s.pane_count()<PANE_LIMIT {
+        v.push(Choice {label:"Split right",keys:"Ctrl D",act:.SplitRight,icon:"split"})
+        v.push(Choice {label:"Split down",keys:"Ctrl Shift D",act:.SplitDown,icon:"split-down"})
+    }
+    if !s.split() {return v}
+    let zoomed=s.tabs[s.tab].zoomed
+    v.push(Choice {label:"Switch to pane…",keys:"",act:.SwitchTo,icon:"grid",divider:!v.is_empty()})
+    v.push(Choice {label:"Previous pane",keys:"Ctrl [",act:.PreviousPane,icon:"left"})
+    v.push(Choice {label:"Next pane",keys:"Ctrl ]",act:.NextPane,icon:"right"})
+    v.push(Choice {label:if zoomed {"Restore panes"} else {"Zoom pane"},keys:"Ctrl Shift Enter",
+        act:.PaneZoom,icon:if zoomed {"restore"} else {"maximize"},divider:true})
+    v.push(Choice {label:"Equalize panes",keys:if std.os.macos() {"⌘ Ctrl ="} else {"Ctrl Alt ="},act:.EqualPanes,icon:"split"})
+    v.push(Choice {label:"Close pane",keys:"Ctrl W",act:.ClosePane,icon:"close",divider:true})
+    v
+}
+
+fn destination_choices(s:State) -> Vec<Choice> {
+    let v:Vec<Choice>=[]
+    let switch=s.popup.kind is .SwitchTo
+    let moving=s.popup.kind is .MoveTo
+    for i in 0..s.pane_count() {
+        if i==s.side() && !switch {continue}
+        let p=s.tabs[s.tab].panes[i]
+        let folder=if p.leaving() {"Reading…"} else {display_path(p.path,s.home,32)}
+        v.push(Choice {label:"${i+1}   $folder",keys:"",act:if switch {.FocusPane(i)} else {.SendTo(i,moving)},
+            icon:"folder",checked:switch && i==s.side()})
+    }
+    v
+}
+
+fn send_to_pane(mut s:State,side:u64,moving:bool) {
+    if side>=s.pane_count() || side==s.side() || s.active().leaving() {return}
+    let other=s.tabs[s.tab].panes[side]
+    if other.leaving() || other.path=="" {s.say("Destination pane is still loading",true);return}
+    let job=s.active().file_job(if moving {.Move} else {.Copy},other.path.clone())
+    if !job.paths.is_empty() {queue_job(mut s,move job)}
+}

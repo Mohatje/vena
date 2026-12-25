@@ -6,10 +6,10 @@ fn options_menu(mut s:State,target:MenuTarget) {
     if target is .Columns && !(s.active().display is .Details) {set_display(mut s,.Details)}
     open_menu(mut s,target,true)
     let m=pane_layout(s,s.active())
-    let end=m.start+(m.pane+EDGE)*s.side().to_f32()+m.pane
+    let end=m.start+m.pane
     s.pointer.menu_x=end-OPTIONS_W-6.0
-    s.pointer.menu_y=TOP+PATH_H
-    if target is .Appearance {
+    s.pointer.menu_y=m.top+PATH_H
+    if target is .Appearance | .Panes | .SwitchTo {
         s.pointer.menu_x=s.width-OPTIONS_W-(if s.window.custom {CAPTION_BUTTON*3.0+2.0} else {4.0f32})
         s.pointer.menu_y=TOP
     }
@@ -48,7 +48,7 @@ fn appearance_choices(s:State) -> Vec<Choice> {
         Choice {label:"Follow system",keys:"",act:.SystemTheme,icon:"",checked:s.theme=="system"},
         Choice {label:"Compact rows",keys:"",act:.Compact,icon:"",checked:s.compact,divider:true},
         Choice {label:"Places sidebar",keys:"Ctrl B",act:.Sidebar,icon:"",checked:s.bar},
-        Choice {label:"Preview pane",keys:"F3",act:.Preview,icon:"",checked:s.peek && !s.split()},
+        Choice {label:"Preview pane",keys:"F3",act:.Preview,icon:"",checked:s.preview_on()},
         Choice {label:"Vim keys",keys:"F8",act:.Typing,icon:"",checked:!s.type_select,divider:true}
     ]
     if std.os.windows() {choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})}
@@ -91,6 +91,13 @@ fn adjust_field(mut s:State,dir:i32,swap:bool) {
 fn option_hint(target:MenuTarget,short:bool) -> str {
     if target is .Columns {
         return if short {"← →   Width     Shift ← →   Order"} else {"Drag a header to reorder or its divider to resize     ·     ← →   Width     Shift ← →   Order"}
+    }
+    if target is .CopyTo {return "Copy to pane   ·   Choose a destination"}
+    if target is .MoveTo {return "Move to pane   ·   Choose a destination"}
+    if target is .SwitchTo {return "Switch to pane   ·   Tab   Next     Shift Tab   Previous"}
+    if target is .Panes {
+        if std.os.macos() {return "⌘ ⌥ Arrows   Focus     ·     ⌘ Ctrl Arrows   Resize"}
+        return if short {"Ctrl Alt Arrows   Focus     ·     Add Shift to resize"} else {"Ctrl Alt Arrows   Focus     ·     Ctrl Alt Shift Arrows   Resize     ·     Drag a divider"}
     }
     if target is .Views {return "Saved for this folder   ·   Ctrl 1 – 4   Switch views"}
     if target is .Appearance {return "Changes are applied immediately   ·   Esc   Close"}

@@ -1,0 +1,163 @@
+namespace vena
+
+@derive(Copy)
+struct Region {
+    x:f32 = 0.0
+    y:f32 = 0.0
+    w:f32 = 0.0
+    h:f32 = 0.0
+}
+fn Region.contains(r:Region,x:f32,y:f32) -> bool {
+    x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h
+}
+
+struct PanePlan {
+    root:Region = Region {}
+    peek:f32 = 0.0
+    // Coordinates of every pane and branch in window points. Even in
+    // zoom mode we retain the grid for directional focus changes.
+    boxes:[Region;16] = [Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {},Region {}]
+    single:bool = false
+}
+
+fn State.preview_on(s:State) -> bool {
+    if s.split() {s.tabs[s.tab].preview} else {s.peek}
+}
+
+fn workspace(s:State,minimum:Region) -> Region {
+    let split=s.split()
+    let h=s.height-TOP-BOTTOM
+    let min_w=if split && !s.tabs[s.tab].zoomed {minimum.w} else {260.0f32}
+    let side=if s.bar && s.width>=(if split {920.0} else {718.0}) && s.width-SIDE_W-2.0*EDGE>=min_w {SIDE_W} else {0.0}
+    let space=s.width-side-2.0*EDGE
+    let preview=if s.preview_on() && space>=760.0 && space-min_w>242.0 {
+        std.num.min(space-min_w-EDGE,std.num.clamp(s.width*0.25,242.0f32,420.0f32))+EDGE
+    } else {0.0}
+    Region {x:EDGE+side,y:TOP,w:space-preview,h}
+}
+
+priv fn PanePlan.minimum(mut plan:PanePlan,tab:Tab) {
+    for i in 0..tab.panes.len() {
+        plan.boxes[i]=Region {w:260.0,h:if tab.panes[i].display is .Gallery {192.0} else {138.0}}
+    }
+    for j in 0..tab.cuts.len() {
+        let i=tab.cuts.len()-1-j
+        let c=tab.cuts[i]
+        let a=plan.boxes[c.first]
+        let b=plan.boxes[c.second]
+        plan.boxes[PANE_LIMIT+i]=if c.down {Region {w:std.num.max(a.w,b.w),h:a.h+b.h+EDGE}}
+            else {Region {w:a.w+b.w+EDGE,h:std.num.max(a.h,b.h)}}
+    }
+}
+
+fn pane_plan(s:State) -> PanePlan {
+    let tab=s.tabs[s.tab]
+    let plan=PanePlan {}
+    if tab.cuts.is_empty() {
+        plan.root=workspace(s,Region {})
+        plan.boxes[0]=plan.root
+    } else {
+        // Bottom up for minimum sizes, then top down for allocation. The
+        // parent consumes its children's minimums before overwriting them.
+        plan.minimum(tab)
+        let need=plan.boxes[PANE_LIMIT]
+        let root=workspace(s,need)
+        plan.root=root
+        plan.single=tab.zoomed || root.w<need.w || root.h<need.h
+        plan.boxes[PANE_LIMIT]=Region {x:root.x,y:root.y,w:std.num.max(root.w,need.w),h:std.num.max(root.h,need.h)}
+        for i in 0..tab.cuts.len() {
+            let c=tab.cuts[i]
+            let a=plan.boxes[c.first]
+            let b=plan.boxes[c.second]
+            let r=plan.boxes[PANE_LIMIT+i]
+            if c.down {
+                let h=std.num.clamp((r.h-EDGE)*c.ratio,a.h,r.h-EDGE-b.h)
+                plan.boxes[c.first]=Region {x:r.x,y:r.y,w:r.w,h}
+                plan.boxes[c.second]=Region {x:r.x,y:r.y+h+EDGE,w:r.w,h:r.h-h-EDGE}
+            } else {
+                let w=std.num.clamp((r.w-EDGE)*c.ratio,a.w,r.w-EDGE-b.w)
+                plan.boxes[c.first]=Region {x:r.x,y:r.y,w,h:r.h}
+                plan.boxes[c.second]=Region {x:r.x+w+EDGE,y:r.y,w:r.w-w-EDGE,h:r.h}
+            }
+        }
+    }
+    plan.peek=std.num.max(0.0f32,s.width-plan.root.x-plan.root.w-2.0*EDGE)
+    plan
+}
+
+fn PanePlan.shown(plan:PanePlan,s:State,side:u64) -> bool {
+    side<s.pane_count() && (!plan.single || s.side()==side)
+}
+
+fn pane_side(s:State,x:f32,y:f32) -> u64 {
+    if !s.split() {return 0}
+    let plan=pane_plan(s)
+    if !plan.single {
+        for i in 0..s.pane_count() {if plan.boxes[i].contains(x,y) {return i}}
+    }
+    s.side()
+}
+
+@derive(Copy,Eq) enum PaneDirection { Left, Right, Up, Down }
+
+fn State.focus_direction(mut s:State,direction:PaneDirection) {
+    let vertical=direction is .Up | .Down
+    let positive=direction is .Right | .Down
+    if !s.split() {return}
+    let plan=pane_plan(s)
+    let now=plan.boxes[s.side()]
+    let best=s.side()
+    let score=0.0f32
+    for i in 0..s.pane_count() {
+        if i==s.side() {continue}
+        let other=plan.boxes[i]
+        let a=if positive {now} else {other}
+        let b=if positive {other} else {now}
+        let gap=if vertical {b.y-a.y-a.h} else {b.x-a.x-a.w}
+        if gap<0.0 || gap>EDGE+0.1 {continue}
+        let shared=if vertical {std.num.min(a.x+a.w,b.x+b.w)-std.num.max(a.x,b.x)}
+            else {std.num.min(a.y+a.h,b.y+b.h)-std.num.max(a.y,b.y)}
+        if shared>0.0 && (shared>score || (shared==score && i==s.tabs[s.tab].previous)) {
+            score=shared
+            best=i
+        }
+    }
+    s.focus_side(best)
+}
+
+fn State.equal_panes(mut s:State) {
+    let t=s.tab
+    let plan=PanePlan {}
+    plan.minimum(s.tabs[t])
+    for c in mut s.tabs[t].cuts {
+        let a=plan.boxes[c.first]
+        let b=plan.boxes[c.second]
+        c.ratio=if c.down {a.h/(a.h+b.h)} else {a.w/(a.w+b.w)}
+    }
+    s.fit_views()
+}
+
+fn State.resize_pane(mut s:State,direction:PaneDirection) {
+    let vertical=direction is .Up | .Down
+    let positive=direction is .Right | .Down
+    if !s.split() {return}
+    let plan=pane_plan(s)
+    if plan.single {return}
+    let t=s.tab
+    let node=s.side()
+    while node!=PANE_LIMIT {
+        let i=s.tabs[t].parent_cut(node)
+        if i==PANE_LIMIT {return}
+        let c=s.tabs[t].cuts[i]
+        node=PANE_LIMIT+i
+        if c.down!=vertical {continue}
+        let first=plan.boxes[c.first]
+        let branch=plan.boxes[node]
+        let size=if vertical {first.h} else {first.w}
+        let span=if vertical {branch.h} else {branch.w}
+        let delta=if positive {32.0f32} else {-32.0f32}
+        s.tabs[t].cuts[i].ratio=std.num.clamp((size+delta)/(span-EDGE),0.0f32,1.0f32)
+        s.fit_views()
+        return
+    }
+}

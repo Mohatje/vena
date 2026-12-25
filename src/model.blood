@@ -61,9 +61,12 @@ struct Pane {
 }
 
 struct Tab {
-    panes: [Pane; 2] = [Pane {}, Pane {}]
+    panes: Vec<Pane> = [Pane {}]
+    cuts: Vec<SplitCut> = []
     side: u64 = 0
-    split: bool = false
+    previous: u64 = 0
+    zoomed: bool = false
+    preview: bool = false
 }
 
 struct Place { name: str, path: str, icon: str = "folder", pinned: bool = false }
@@ -82,7 +85,7 @@ struct State {
     theme: str = "system"
     refresh_theme:bool = false
     recent:Recent = Recent {}
-    watches:[Watch;2] = [Watch {},Watch {}]
+    watches:[Watch;8] = [Watch {},Watch {},Watch {},Watch {},Watch {},Watch {},Watch {},Watch {}]
     on_focus:bool = false
     next_watch:u64 = 0
     settings_file:str = ""
@@ -100,7 +103,7 @@ struct State {
     peek: bool = true
     inspect: Inspector = Inspector {}
     gallery:Gallery = Gallery {}
-    icon_window:[IconWindow;2] = [IconWindow {},IconWindow {}]
+    icon_window:[IconWindow;8] = [IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {}]
     app_icons:bool = true
     mode: Mode = .Browse
     pointer:Pointer = Pointer {}
@@ -143,8 +146,9 @@ struct State {
 }
 
 fn State.side(s: State) -> u64 { s.tabs[s.tab].side }
-fn State.split(s: State) -> bool { s.tabs[s.tab].split }
-fn State.active(s: State) -> view Pane from { s } { s.tabs[s.tab].panes[s.side()] }
+fn State.split(s: State) -> bool { s.pane_count()>1 }
+fn Tab.current(tab:Tab) -> view Pane from {tab} {tab.panes[tab.side]}
+fn State.active(s: State) -> view Pane from { s } { s.tabs[s.tab].current() }
 fn State.next_id(mut s: State) -> u64 { s.seq += 1; s.seq }
 fn State.say(mut s: State, move msg: str, problem: bool = false) {
     s.notice = move msg
@@ -465,7 +469,9 @@ fn State.can_duplicate(s:State) -> bool {
         && w.handle!=0 && w.path==p.path && !w.dirty
 }
 
-priv fn Pane.duplicate(p:Pane,id:u64,hidden:bool,split:bool) -> Pane {
+@derive(Copy,Eq) enum Duplicate { Tab, Pane }
+fn Pane.duplicate(p:Pane,id:u64,hidden:bool,target:Duplicate) -> Pane {
+    let split=target is .Pane
     let copy=Pane {path:p.path.clone(),order:p.order,applied:p.applied,display:p.display,
         files:p.files.clone(),index:p.index.clone(),snapshot:id}
     if split {
@@ -489,7 +495,7 @@ fn State.add_tab(mut s: State, move target: str) {
     if target==s.active().path && s.can_duplicate() {
         let id=s.next_id()
         s.next_watch=0
-        tab.panes[0]=s.active().duplicate(id,s.hidden,false)
+        tab.panes[0]=s.active().duplicate(id,s.hidden,.Tab)
         s.tabs.push(move tab)
         s.tab=s.tabs.len()-1
         s.last_click=0
@@ -509,46 +515,13 @@ fn State.close_tab(mut s: State, t: u64) {
     if t < s.tab || s.tab >= s.tabs.len() { s.tab -= 1 }
     s.fit_views()
 }
-fn State.toggle_split(mut s: State) {
-    let t = s.tab
-    if s.split() {
-        if s.side() == 1 {
-            let other = std.mem.replace(mut s.tabs[t].panes[1], Pane {})
-            s.tabs[t].panes[0] = move other
-        } else { s.tabs[t].panes[1] = Pane {} }
-        s.tabs[t].side = 0
-        s.tabs[t].split = false
-    } else {
-        let dest = s.active().spot()
-        if dest.path == "" { return }
-        if s.can_duplicate() {
-            let id=s.next_id()
-            s.next_watch=0
-            let other=s.active().duplicate(id,s.hidden,true)
-            s.tabs[t].panes[1]=move other
-            s.tabs[t].split=true
-            s.tabs[t].side=1
-            s.fit_views()
-            s.last_click=0
-            s.notice=""
-            return
-        }
-        s.tabs[t].panes[1].order=s.active().order
-        s.tabs[t].panes[1].display=s.active().display
-        s.tabs[t].split = true
-        s.tabs[t].side = 1
-        s.go(move dest)
-    }
-    s.fit_views()
-}
-
 fn Pane.unmark_all(mut p:Pane) {
     p.range_end=0
     p.marked.clear()
     p.marked_bytes=0
     p.marked_files=0
 }
-priv fn Pane.include(mut p:Pane,id:u64) {
+fn Pane.include(mut p:Pane,id:u64) {
     if p.marked.insert(id) && !p.files[id].folder() {
         p.marked_bytes=p.marked_bytes.saturating_add(p.files[id].bytes)
         p.marked_files+=1

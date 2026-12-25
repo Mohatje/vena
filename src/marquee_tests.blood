@@ -1,0 +1,134 @@
+namespace vena
+
+priv fn drag_event(mut s:State,kind:u32,x:f32,y:f32) -> bool {
+    s.pointer_x=x
+    s.pointer_y=y
+    handle_pointer(mut s,kind)
+}
+
+test "marquee from empty space selects files and folders, shrinks, and cancels" {
+    let s=State {now_ms:1000}
+    s.visit("fixture")
+    assert s.tabs[0].panes[0].finish(1,sample(),false)
+    s.tabs[0].panes[0].mark(2)
+    assert !drag_event(mut s,ui.engine.EV_DOWN,480.0,282.0)
+    assert s.pointer.band.armed && !s.pointer.band.active && s.active().marked.len()==1
+    assert drag_event(mut s,ui.engine.EV_MOVE,170.0,89.0)
+    assert s.pointer.band.active && s.active().marked.len()==3 && s.active().marked_bytes==11
+    assert drag_event(mut s,ui.engine.EV_MOVE,310.0,110.0)
+    assert s.active().marked.len()==2 && s.active().marked_bytes==11
+    end_marquee(mut s,true)
+    assert !s.pointer.band.active && s.active().marked.len()==1 && s.active().marked_bytes==8
+    assert !drag_event(mut s,ui.engine.EV_DOWN,485.0,303.0)
+    assert drag_event(mut s,ui.engine.EV_UP,235.0,89.0)
+    assert s.active().marked.len()==3 && s.active().marked_files==2 && s.active().cursor==0
+    assert !drag_event(mut s,ui.engine.EV_DOWN,485.0,300.0)
+    assert drag_event(mut s,ui.engine.EV_UP,485.0,300.0)
+    assert s.active().marked.len()==0
+}
+
+test "marquee modifiers add or toggle against the original selection across reversals" {
+    let s=State {now_ms:1000}
+    s.tabs[0].panes[0]=scaled_pane(20,0)
+    s.tabs[0].panes[0].mark(1)
+    s.tabs[0].panes[0].mark(7)
+    for toggle in [true,false] {
+        s.mods=ui.Mods {cmd:toggle,shift:!toggle}
+        assert !drag_event(mut s,ui.engine.EV_DOWN,250.0,113.0)
+        assert drag_event(mut s,ui.engine.EV_MOVE,675.0,174.0)
+        assert s.active().marked.len()==(if toggle {4u64} else {5u64})
+        assert s.active().marked.contains(1)!=toggle && s.active().marked.contains(7)
+        assert drag_event(mut s,ui.engine.EV_MOVE,700.0,93.0)
+        assert s.active().marked.len()==(if toggle {2u64} else {3u64})
+        assert s.active().marked.contains(0) && !s.active().marked.contains(2)
+        assert drag_event(mut s,ui.engine.EV_MOVE,320.0,158.0)
+        assert s.active().marked.len()==(if toggle {3u64} else {4u64})
+        assert !s.active().marked.contains(0) && s.active().marked.contains(2)
+        end_marquee(mut s,true)
+        assert s.active().marked.len()==2 && s.active().marked_bytes==10
+    }
+}
+
+test "marquee intersects grid cells in every view and clips to the originating split" {
+    for mode in [Display.Details,Display.List,Display.Tiles,Display.Gallery] {
+        let s=State {width:1600.0,height:1040.0,now_ms:1000}
+        s.tabs[0].panes[0]=scaled_pane(240,8)
+        s.split_pane(false)
+        s.tabs[0].panes[1]=scaled_pane(240,8)
+        s.tabs[0].panes[1].display=mode
+        s.fit_views()
+        let m=pane_layout(s,s.active())
+        let w=(m.pane-14.0)/m.cols.to_f32()
+        let x=m.start+8.0
+        let y=listing_top(m)+4.0
+        assert !drag_event(mut s,ui.engine.EV_DOWN,x,y)
+        assert s.pointer.band.armed
+        let n=std.num.min(2u64,m.cols)
+        assert drag_event(mut s,ui.engine.EV_MOVE,x+w*(n.to_f32()-0.25),y+m.row*2.7)
+        assert s.active().marked.len()==3*n
+        for line in 0..3u64 {
+            for col in 0..m.cols {assert s.active().marked.contains(line*m.cols+col)==(col<n)}
+        }
+        assert drag_event(mut s,ui.engine.EV_MOVE,m.start-140.0,y+m.row*1.1)
+        assert s.pointer.band.rect.x>=m.start && s.active().marked.len()==2
+        assert drag_event(mut s,ui.engine.EV_UP,m.start-140.0,y+m.row*1.1)
+        assert s.side()==1 && s.tabs[0].panes[0].marked.len()==0
+        assert s.pointer.internal.paths.is_empty() && s.transfer.drag.is_empty()
+    }
+}
+
+test "marquee auto-scrolls through long folders without rescanning the original block" {
+    let s=State {width:1100.0,height:520.0,now_ms:1000}
+    s.tabs[0].panes[0]=scaled_pane(50000,0)
+    s.fit_views()
+    let m=pane_layout(s,s.active())
+    assert !drag_event(mut s,ui.engine.EV_DOWN,m.start+14.0,94.0)
+    assert drag_event(mut s,ui.engine.EV_MOVE,455.0,735.0)
+    assert s.pointer.band.wake>0 && s.active().marked.len()==m.lines
+    for _i in 0..150u64 {
+        s.now_ms+=48
+        assert marquee_tick(mut s)
+    }
+    let count=s.active().top+m.lines
+    assert count>1000 && s.active().marked.len()==count
+    assert s.active().marked_bytes==count*(count+1)/2
+    assert drag_event(mut s,ui.engine.EV_MOVE,455.0,0.0)
+    for _i in 0..30u64 {
+        s.now_ms+=48
+        assert marquee_tick(mut s)
+    }
+    assert s.active().marked.len()==s.active().top+1
+    end_marquee(mut s,true)
+    assert s.active().marked.len()==0 && s.active().top==0
+}
+
+test "marquee releases never leak clicks, file drags or queued operations" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixture")
+        assert s.tabs[0].panes[0].finish(1,sample(),false)
+        let sh=ui.Window.open(s.width,s.height,"Marquee",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,515*16,94*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,175*16,139*16)
+        paint(mut s,mut sh,mut scene)
+        assert s.active().marked.len()==3 && s.pointer.band.active
+        send_input(mut s,sh,mut scene,ui.engine.EV_UP,175*16,139*16)
+        assert s.active().marked.len()==3 && !s.pointer.band.armed
+        assert s.last_click==0 && s.active().pending.id==0 && s.transfer.drag.len()==0
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,182*16,114*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,535*16,92*16)
+        assert s.active().marked.len()==2
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        send_input(mut s,sh,mut scene,ui.engine.EV_UP,535*16,92*16)
+        assert s.active().marked.len()==3 && !s.pointer.band.armed
+        click(mut s,sh,mut scene,305,94)
+        assert s.active().marked.len()==0 && s.active().cursor==0
+        assert !s.transfer.queued && s.active().pending.id==0
+    }
+}

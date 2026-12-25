@@ -121,9 +121,16 @@ fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent)
         scene.invalidate()
         return
     }
+    if e.kind==ui.engine.EV_DOWN {
+        s.pointer.name_width=measure_press(s,sh,e.a.to_f32()/16.0,e.b.to_f32()/16.0)
+    }
+    let holding=s.pointer.band.armed
+    let selecting=s.pointer.band.active
     let releasing=e.kind==ui.engine.EV_UP && !s.pointer.internal.paths.is_empty()
     if consume(mut s,e) {
-        if releasing {
+        // The press may already be routed to a row. Disarm it as soon
+        // as a selection drag wins, including Escape before mouse-up.
+        if releasing || (holding && !selecting && (s.pointer.band.active || !s.pointer.band.armed)) {
             let up=ui.engine.HostEvent {kind:ui.engine.EV_UP,mods:0,a:-16,b:-16,t_ns:e.t_ns}
             let _=sh.route_event(up,mut scene,mut s)
         }
@@ -131,6 +138,7 @@ fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent)
         return
     }
     if !sh.route_event(e,mut scene,mut s) {s.quitting=true}
+    if e.kind==ui.engine.EV_DOWN && s.split() {scene.invalidate()}
 }
 fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
     needs { ui.WindowHost, Native, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } {
@@ -154,6 +162,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
     if o.profile {std.sys.Stdio.eprintln("workers_us=${(std.perf.now_ns()-o.start)/1000}")}
     loop {
         s.now_ms = std.perf.now_ns() / 1000000
+        if marquee_tick(mut s) {scene.invalidate()}
         if s.window.command!=0 {Native.window_action(s.window.command);s.window.command=0}
         if s.window.applied!=s.zoom {zoom_window(mut s,mut sh,mut scene)}
         if !shot {sync_caption(mut s)}
@@ -169,7 +178,8 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
         }
         if hints.pending {
             let panes=s.tabs[s.tab].panes
-            let count=panes[0].files.len()+(if s.split() {panes[1].files.len()} else {0u64})
+            let count=0u64
+            for pane in panes {count+=pane.files.len()}
             if hints.ready(s.now_ms,count) {s.next_watch=0}
         }
         if !shot && watch_visible(mut s) {scene.invalidate()}
@@ -232,16 +242,18 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
             let _ = sh.present(mut scene,k,scene.wants_frame())
         }
         if show_later {sh.set_visible(true);show_later=false}
-        let handle=s.mode is .Browse && (s.pointer.handle<FIELD_COUNT || s.pointer.header.resize)
+        let handle=s.mode is .Browse && (s.pointer.handle<FIELD_COUNT || s.pointer.header.resize ||
+            s.pointer.divider.hot!=PANE_LIMIT || s.pointer.divider.drag!=PANE_LIMIT)
         if handle || resizing {
-            let _=sh.set_cursor(if handle {.ResizeEW} else {.Default})
+            let _=sh.set_cursor(if !handle {.Default} else if resizing_rows(s) {.ResizeNS} else {.ResizeEW})
             resizing=handle
         }
         if s.popup.ready {show_shell_menu(mut s);scene.invalidate();continue}
         let wait: u64 = if s.gallery.dirty || (q.readers==0 && s.gallery.busy()) {1} else if q.serial && (s.transfer.active || s.active().pending.id!=0 || !s.inspect.done) {1} else if shot || (o.profile && !std.os.windows()) { 4 } else if !s.inspect.done && !s.inspect.sent { 12 } else if scene.wants_frame() { 16 } else if s.transfer.active {60} else { 350 }
         let n = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
-            let delay=hints.pause(s.now_ms,wait)
+            let normal=if s.pointer.band.wake==0 {wait} else {std.num.min(wait,s.pointer.band.wake.saturating_sub(s.now_ms))}
+            let delay=hints.pause(s.now_ms,normal)
             if shot || o.profile {sh.poll_window(delay,mut into,mut scene,ui.OutlineText {})}
             else {poll_desktop(mut s,mut sh,mut scene,delay,mut into)}
         }

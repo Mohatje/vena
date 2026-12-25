@@ -29,14 +29,14 @@ struct Scanners {
 }
 fn any_pending(s:State) -> bool {
     for tab in s.tabs {
-        if tab.panes[0].pending.id!=0 || tab.panes[1].pending.id!=0 {return true}
+        for p in tab.panes {if p.pending.id!=0 {return true}}
     }
     false
 }
 fn pending(s:State,id:u64) -> bool {
     if s.completion.id==id {return true}
     for tab in s.tabs {
-        if tab.panes[0].pending.id==id || tab.panes[1].pending.id==id { return true }
+        for p in tab.panes {if p.pending.id==id {return true}}
     }
     false
 }
@@ -146,7 +146,7 @@ fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
     abandon(s,scanners.left)
     abandon(s,scanners.right)
     for t in 0..s.tabs.len() {
-        for i in 0..2u64 {
+        for i in 0..s.tabs[t].panes.len() {
             let req=s.tabs[t].panes[i].pending
             if req.id==0 || req.sent {continue}
             let work=Work {id:req.id,path:req.to.path.clone(),order:s.tabs[t].panes[i].order,
@@ -162,7 +162,7 @@ fn accept(mut s:State,move reply:Reply) -> bool {
         return true
     }
     for t in 0..s.tabs.len() {
-        for i in 0..2u64 {
+        for i in 0..s.tabs[t].panes.len() {
             if s.tabs[t].panes[i].pending.id!=reply.id {continue}
             if reply.target!="" {
                 let dir=parent(s.tabs[t].panes[i].pending.to.path)

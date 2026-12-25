@@ -80,7 +80,7 @@ fn file_action(mut s:State,a:Action) {
 }
 fn reload_visible(mut s:State,focus:str="") {
     for t in 0..s.tabs.len() {
-        for side in 0..2u64 {
+        for side in 0..s.tabs[t].panes.len() {
             let p=s.tabs[t].panes[side]
             if p.path=="" {continue}
             if t!=s.tab || p.pending.id!=0 {

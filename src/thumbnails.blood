@@ -63,7 +63,7 @@ struct Gallery {
     refresh:u64 = 0
     signature:str = ""
     // Room for both grid panes. A strip is one packed GPU image per row.
-    rows:[Vec<Strip>;2] = [[],[]]
+    rows:[Vec<Strip>;8] = [[],[],[],[],[],[],[],[]]
     spare:Vec<ui.ImageId> = []
     parked_until:u64 = 0
     order:Vec<Thumbnail> = []
@@ -375,13 +375,18 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     }
     g.dirty=true
     let clips=0u64
-    let first_layout=pane_layout(s,s.tabs[s.tab].panes[0])
+    let plan=pane_plan(s)
+    let first_layout=pane_layout(s,s.tabs[s.tab].panes[0],0)
     g.expanded=false
-    for side in 0..2u64 {
+    for side in 0..PANE_LIMIT {
         let previous=std.mem.replace(mut g.rows[side],[])
+        if !plan.shown(s,side) {
+            for band in previous {if !band.texture.is_none() {g.spare.push(band.texture)}}
+            continue
+        }
         let p=s.tabs[s.tab].panes[side]
-        if (side==0 || s.split()) && p.grid() {
-            let m=pane_layout(s,p)
+        if p.grid() {
+            let m=pane_layout(s,p,side)
             if p.display is .Gallery {g.expanded=true}
             let width=((m.pane-14.0)*g.scale.to_f32()+0.5).to_u64()
             let height=TILE_H_PX/2*g.scale*p.factor()
@@ -425,8 +430,8 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
                 }
                 g.rows[side].push(move band)
             }
-        } else if (side==0 || s.split()) && g.app_icons && g.signature!="" && s.icon_window[side].present && !p.rows.is_empty() {
-            g.icon_columns(side,p,pane_layout(s,p))
+        } else if g.app_icons && g.signature!="" && s.icon_window[side].present && !p.rows.is_empty() {
+            g.icon_columns(side,p,pane_layout(s,p,side))
         }
         for band in previous {
             if !band.texture.is_none() {g.spare.push(band.texture)}
@@ -445,10 +450,11 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
         if videos && sweep>0 {g.reverse_prefix(g.foreground)}
     }
     g.prioritize()
-    for side in 0..(if s.split() {2u64}else{1u64}) {
+    for side in 0..s.pane_count() {
+        if !plan.shown(s,side) {continue}
         let p=s.tabs[s.tab].panes[side]
         if !p.grid() {continue}
-        let m=pane_layout(s,p)
+        let m=pane_layout(s,p,side)
         let page=m.cols*m.lines
         let direction:i32=if recent && p.snapshot==g.last_snapshot && g.last_revision==p.revision &&
             page<=256 && !s.split() && s.watches[side].handle!=0 {
@@ -502,11 +508,13 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
 }
 
 fn grid_signature(s:State) -> str {
+    let plan=pane_plan(s)
     let key=""
-    for side in 0..(if s.split() {2u64}else{1u64}) {
+    for side in 0..s.pane_count() {
+        if !plan.shown(s,side) {continue}
         let p=s.tabs[s.tab].panes[side]
         if !p.grid() {continue}
-        let m=pane_layout(s,p)
+        let m=pane_layout(s,p,side)
         key.push("$side/${p.snapshot}/${p.revision}/${p.top}/${m.cols}/${m.lines}/${m.pane}/${m.row}/${p.path}\0")
     }
     key
@@ -542,7 +550,7 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
     let changed=false
     let start=std.perf.now_ns()
     let burst=start<g.burst_until && g.hits<g.visible
-    for side in 0..2u64 {
+    for side in 0..PANE_LIMIT {
         for line in 0..g.rows[side].len() {
             let band=g.rows[side][line]
             if !band.texture.is_none() && band.drawn==band.keys.len() {
@@ -639,7 +647,7 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
     }
     if s.gallery.parked_until!=0 && std.perf.now_ns()>=s.gallery.parked_until {
         free_strips(s.gallery,mut sh)
-        s.gallery.rows=[[],[]]
+        s.gallery.rows=[[],[],[],[],[],[],[],[]]
         s.gallery.spare.clear()
         s.gallery.parked_until=0
     }

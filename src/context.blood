@@ -73,7 +73,7 @@ fn open_other(mut s:State,move path:str) {
     if path=="" {return}
     let t=s.tab
     if !s.split() {s.toggle_split()}
-    else {s.tabs[t].side=1-s.side()}
+    else {s.focus_side(s.tabs[t].previous)}
     if s.split() {s.visit(move path)}
 }
 fn context_action(mut s:State,a:Action) {
@@ -132,7 +132,9 @@ fn location_event(mut s:State,scene:ui.Scene<Msg>,e:ui.engine.HostEvent) -> bool
     let sidebar=x<m.start && y>=TOP && y<s.height-BOTTOM-28.0
     let inspector=m.peek>0.0 && x>=m.start+m.pane+EDGE
     let tab=y<TOP && e.kind==202
-    let bar=y>=TOP && y<TOP+PATH_H
+    let side=pane_side(s,x,y)
+    let top=pane_layout(s,s.tabs[s.tab].panes[side],side).top
+    let bar=y>=top && y<top+PATH_H
     if !sidebar && !bar && !tab && !inspector {return false}
     let .Some(block)=scene.routing.displayed.block else {return false}
     let displayed=scene.bindings[block]
@@ -144,7 +146,8 @@ fn location_event(mut s:State,scene:ui.Scene<Msg>,e:ui.engine.HostEvent) -> bool
         if scene.rect_of(ui.Id {bits:action.key}) is .Some(rect) && rect.contains(x,y) {
             if sidebar && msg is .Place(place) && place<s.places.len() {
                 path=s.places[place].path.clone()
-            } else if bar && msg is .Crumb(_,dir) {
+            } else if bar && msg is .Crumb(i,dir) {
+                s.focus_side(i)
                 path=dir.clone()
             } else if tab && msg is .SelectTab(t) && t<s.tabs.len() {
                 path=s.tabs[t].panes[s.tabs[t].side].path.clone()

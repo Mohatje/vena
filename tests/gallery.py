@@ -21,6 +21,9 @@ def capture(exe, gallery):
             ("windows","list","dark",1280,790,"src/main.blood"),
             ("light","list","light",1110,630,"src/journey_tests.blood"),
             ("split","split","dark",1280,790,"src/main.blood"),
+            ("panes","panes","dark",1280,790,"src/main.blood"),
+            ("pane-menu","pane-menu","light",1110,630,"src"),
+            ("pane-zoom","pane-zoom","dark",850,510,"src"),
             ("grid","grid","light",1100,680,"src"),
             ("commands","commands","dark",1140,700,"src"),
             ("min","commands","dark",590,360,"src"),
@@ -37,6 +40,8 @@ def capture(exe, gallery):
             ("rename","rename","dark",850,510,"src/model.blood"),
             ("path","path","dark",960,550,"src"),
             ("tabs","tabs","light",780,490,"src"),
+            ("marquee","marquee","dark",1040,680,"src"),
+            ("tile-selection","tile-selection","light",1030,660,"src"),
             ("marks","marks","dark",1040,680,"src"),
             ("overview","marks","dark",1200,750,"src"),
         ):

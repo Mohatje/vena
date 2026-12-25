@@ -9,6 +9,15 @@ static LRESULT CALLBACK trial_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR 
     // posts an immediate leave in that case. Discard its asynchronous
     // response and feed the intended crossings synchronously below.
     if ((msg==WM_MOUSELEAVE || msg==WM_NCMOUSELEAVE) && trial_done==1) return 0;
+    if (msg==WM_GETMINMAXINFO) {
+        // Headless CI desktops can be only 1024x768. Let this hidden
+        // window exercise the same range of sizes as a larger monitor.
+        LRESULT result=DefSubclassProc(h,msg,wp,lp);
+        MINMAXINFO *size=(MINMAXINFO *)lp;
+        size->ptMaxTrackSize.x=8192;
+        size->ptMaxTrackSize.y=8192;
+        return result;
+    }
     if (msg!=TRIAL_MESSAGE) return DefSubclassProc(h,msg,wp,lp);
     RECT client,full;
     trial_done=2;

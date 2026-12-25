@@ -177,6 +177,9 @@ fn glyph(mut c: ui.canvas.Ctx, name: str, a: ui.Color, k:f32) {
     } else if name=="search" {
         circle(mut c,10.5,10.5,6.8,a,k)
         path_stroke(mut c,[16,16,21,21],a,k,2.1)
+    } else if name=="split-down" {
+        path_stroke(mut c,[3,4,21,4,21,20,3,20,3,4],a,k)
+        path_stroke(mut c,[3,12,21,12],a,k)
     } else if name=="sidebar" || name=="peek" || name=="split" {
         path_stroke(mut c,[3,4,21,4,21,20,3,20,3,4],a,k)
         let x:u8 = if name=="peek" { 15 } else if name=="split" { 12 } else { 9 }

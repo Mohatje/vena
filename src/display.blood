@@ -77,6 +77,7 @@ fn set_display(mut s:State,mode:Display) {
     if s.active().search=="" {remember_view(mut s,path,mode)}
     s.tabs[t].panes[i].display=mode
     s.last_click=0
+    s.fit_views()
     reveal(mut s,t,i)
     schedule_save(mut s)
 }
@@ -88,8 +89,13 @@ fn set_default_display(mut s:State) {
     s.say("Default view   ·   ${display_name(s.default_view)}")
 }
 
-fn pane_layout(s:State,p:Pane) -> Layout {
-    let m=layout(s,p.grid())
+fn pane_layout(s:State,p:Pane,side:u64=PANE_LIMIT) -> Layout {
+    let m=if !s.split() {layout(s,p.grid())} else {
+        let plan=pane_plan(s)
+        let i=if side==PANE_LIMIT {s.side()} else {side}
+        let r=if plan.single {plan.root} else {plan.boxes[i]}
+        geometry(s,p.grid(),r,plan.root.x-EDGE,plan.peek)
+    }
     if p.display is .Gallery {
         m.row=136.0
         m.lines=std.num.max(1u64,(m.listing/m.row).to_u64())

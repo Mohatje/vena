@@ -96,9 +96,17 @@ fn watch_visible(mut s:State) -> bool needs {Native} {
     if poll {s.next_watch=s.now_ms+WATCH_INTERVAL}
     // Check an outgoing watch before replacing it, in case the new tab
     // inherited a snapshot from this very pane since the last poll.
-    for side in 0..2u64 {
+    for side in 0..PANE_LIMIT {
+        if side>=s.pane_count() {
+            if s.watches[side].path!="" {
+                poll_watch(mut s,side)
+                if s.watches[side].handle!=0 {Native.unwatch(s.watches[side].handle)}
+                s.watches[side]=Watch {}
+            }
+            continue
+        }
         let p=s.tabs[t].panes[side]
-        let wanted=(side==0 || s.split()) && p.path!="" && p.search==""
+        let wanted=p.path!="" && p.search==""
         let replace= !wanted || s.watches[side].path!=p.path
         if poll || replace {poll_watch(mut s,side)}
         if replace {
@@ -113,7 +121,7 @@ fn watch_visible(mut s:State) -> bool needs {Native} {
     }
     s.on_focus=false
     if !(s.mode is .Browse) || s.transfer.active {return restored}
-    for side in 0..(if s.split() {2u64}else{1u64}) {
+    for side in 0..s.pane_count() {
         let p=s.tabs[t].panes[side]
         if (p.refresh || s.watches[side].dirty) && p.pending.id==0 && p.path!="" {
             let dest=p.spot()
@@ -131,8 +139,7 @@ fn watch_visible(mut s:State) -> bool needs {Native} {
 // event queued for a prior tab or a closed pane cannot refresh the wrong one.
 const DIRECTORY_EVENT:u32=211
 struct WatchSignals {
-    left:Option<ui.FdWake> = .None
-    right:Option<ui.FdWake> = .None
+    sources:[Option<ui.FdWake>;8] = [.None,.None,.None,.None,.None,.None,.None,.None]
     pending:bool = false
     after:u64 = 0
     interval:u64 = 0
@@ -161,12 +168,10 @@ priv fn bind_fd(mut source:Option<ui.FdWake>,mut w:Watch,sh:ui.Window) needs {Na
 
 fn WatchSignals.listen(mut hints:WatchSignals,mut s:State,sh:ui.Window) needs {Native,ui.WindowHost} {
     if std.os.windows() {return}
-    bind_fd(mut hints.left,mut s.watches[0],sh)
-    bind_fd(mut hints.right,mut s.watches[1],sh)
+    for i in 0..PANE_LIMIT {bind_fd(mut hints.sources[i],mut s.watches[i],sh)}
 }
 fn WatchSignals.close(mut hints:WatchSignals) needs {ui.WindowHost} {
-    close_fd(mut hints.left)
-    close_fd(mut hints.right)
+    for source in mut hints.sources {close_fd(mut source)}
 }
 
 // Check the first edit and one immediate follow-up. Editors often

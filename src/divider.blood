@@ -1,0 +1,95 @@
+namespace vena
+
+// A one-point rule with a wider invisible hit target. The portion of the
+// scrollbar nearest the file list remains available for thumb dragging.
+priv fn hit_divider(tab:Tab,plan:PanePlan,x:f32,y:f32) -> u64 {
+    for i in 0..tab.cuts.len() {
+        let c=tab.cuts[i]
+        let a=plan.boxes[c.first]
+        if c.down {
+            let at=a.y+a.h
+            if x>=a.x && x<a.x+a.w && y>=at-3.0 && y<at+EDGE+3.0 {return i}
+        } else {
+            let at=a.x+a.w
+            if y>=a.y && y<a.y+a.h && x>=at-2.0 && x<at+EDGE+3.0 {return i}
+        }
+    }
+    PANE_LIMIT
+}
+
+fn cancel_divider(mut s:State) {
+    let drag=s.pointer.divider
+    let t=s.tab
+    if drag.drag<s.tabs[t].cuts.len() {
+        s.tabs[t].cuts[drag.drag].ratio=drag.original
+        s.fit_views()
+    }
+    s.pointer.divider=Divider {}
+    s.hover_note=""
+}
+
+fn divider_event(mut s:State,kind:u32) -> bool {
+    let d=s.pointer.divider
+    if !s.split() || !(s.mode is .Browse) || s.pointer.thumb || s.pointer.armed || s.pointer.band.armed || s.pointer.header.source<FIELD_COUNT {
+        if d.hot!=PANE_LIMIT || d.drag!=PANE_LIMIT {cancel_divider(mut s)}
+        return false
+    }
+    let t=s.tab
+    let x=s.pointer_x
+    let y=s.pointer_y
+    let plan=pane_plan(s)
+    if plan.single {
+        if d.hot!=PANE_LIMIT || d.drag!=PANE_LIMIT {cancel_divider(mut s)}
+        return false
+    }
+    if d.drag<s.tabs[t].cuts.len() {
+        let c=s.tabs[t].cuts[d.drag]
+        let box=plan.boxes[PANE_LIMIT+d.drag]
+        let pos=if c.down {y-box.y} else {x-box.x}
+        let span=if c.down {box.h} else {box.w}
+        let fraction=std.num.clamp((pos-d.offset)/(span-EDGE),0.0f32,1.0f32)
+        if c.ratio!=fraction {
+            s.tabs[t].cuts[d.drag].ratio=fraction
+            if pos-d.offset+2.0<d.original*(span-EDGE) || pos-d.offset>d.original*(span-EDGE)+2.0 {
+                s.pointer.divider.last=PANE_LIMIT
+            }
+            s.fit_views()
+        }
+        if kind==ui.engine.EV_UP {
+            s.pointer.divider.drag=PANE_LIMIT
+            s.pointer.divider.hot=hit_divider(s.tabs[t],pane_plan(s),x,y)
+            s.hover_note=""
+        }
+        return true
+    }
+    let hot=hit_divider(s.tabs[t],plan,x,y)
+    s.pointer.divider.hot=hot
+    if hot==PANE_LIMIT {
+        if d.hot!=PANE_LIMIT {s.hover_note=""}
+        return false
+    }
+    s.pointer.handle=FIELD_COUNT
+    s.hover_note="Drag to resize panes   ·   Double-click to center"
+    if kind==ui.engine.EV_DOWN {
+        s.last_click=0
+        if d.last==hot && s.now_ms>=d.time && s.now_ms-d.time<435 {
+            s.tabs[t].cuts[hot].ratio=0.5
+            s.pointer.divider=Divider {}
+            s.hover_note=""
+            s.fit_views()
+            return true
+        }
+        let c=s.tabs[t].cuts[hot]
+        let a=plan.boxes[c.first]
+        let offset=if c.down {y-a.y-a.h} else {x-a.x-a.w}
+        s.pointer.divider=Divider {hot,drag:hot,original:c.ratio,offset,last:hot,time:s.now_ms}
+        return true
+    }
+    kind==ui.engine.EV_MOVE
+}
+
+fn resizing_rows(s:State) -> bool {
+    let d=s.pointer.divider
+    let i=if d.drag!=PANE_LIMIT {d.drag} else {d.hot}
+    i<s.tabs[s.tab].cuts.len() && s.tabs[s.tab].cuts[i].down
+}

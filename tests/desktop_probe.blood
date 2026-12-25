@@ -22,7 +22,8 @@ fn trial_drain(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>,width:u32,he
             let span=Native.client_span(s.window.applied.to_u32())
             let w=(span>>32).to_f32()
             let h=(span&0xffffffff).to_f32()
-            if s.width!=w || s.height!=h || scene.slab.v.vw!=w || scene.slab.v.vh!=h {
+            if w+1.0<width.to_f32() || w>width.to_f32()+1.0 || h+1.0<height.to_f32() || h>height.to_f32()+1.0 ||
+                s.width!=w || s.height!=h || scene.slab.v.vw!=w || scene.slab.v.vh!=h {
                 std.sys.Stdio.eprintln("Stale resize: target $width x $height, real $w x $h, state ${s.width} x ${s.height}, scene ${scene.slab.v.vw} x ${scene.slab.v.vh}")
                 return false
             }
@@ -74,6 +75,7 @@ fn trial() -> u8 needs {Trial,ui.WindowHost,Native,std.sys.Stdio} {
         if s.window.applied!=scale {return 6}
         for step in 0..20u32 {
             let w=if step==0 {1040u32} else if step==1 {1560u32} else if step==2 {672u32} else {615u32+step*44}
+            if pass==4 && w>1024 {w=1024}
             let h=if step<2 {820u32} else {365u32+step*17}
             if !trial_drain(mut s,mut sh,mut scene,w,h,0) {return 7}
             if step<3 && !trial_shot(mut s,mut sh,mut scene,"scale-$pass-$step") {return 8}

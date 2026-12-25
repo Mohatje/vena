@@ -3,6 +3,8 @@ namespace vena
 @derive(Copy,Eq)
 enum Action {
     Up, Back, Forward, Reload, Open, Path, Find, FindNext, FindPrevious, Filter, Search, Commands, Hide, OtherLocation
+    Panes, SwitchTo, SplitRight, SplitDown, ClosePane, PaneZoom, PreviousPane, NextPane, EqualPanes
+    FocusPane(u64), SendTo(u64,bool)
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
     Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons
@@ -20,9 +22,17 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Search subfolders", keys:"Ctrl F", act:.Search, icon:"search" },
         Choice { label:"New folder", keys:"Ctrl Shift N", act:.Create, icon:"add" },
         Choice { label:"New file", keys:"Ctrl N", act:.CreateFile, icon:"document" },
-        Choice { label:"Toggle split panes", keys:"Ctrl \\", act:.Split, icon:"split" },
+        Choice { label:"Split right", keys:"Ctrl D", act:.SplitRight, icon:"split" },
+        Choice { label:"Split down", keys:"Ctrl Shift D", act:.SplitDown, icon:"split-down" },
+        Choice { label:"Pane controls", keys:"", act:.Panes, icon:"split" },
+        Choice { label:"Zoom or restore pane", keys:"Ctrl Shift Enter", act:.PaneZoom, icon:"maximize" },
+        Choice { label:"Equalize panes", keys:if std.os.macos() {"⌘ Ctrl ="} else {"Ctrl Alt ="}, act:.EqualPanes, icon:"split" },
+        Choice { label:"Next pane", keys:"Ctrl ]", act:.NextPane, icon:"right" },
+        Choice { label:"Previous pane", keys:"Ctrl [", act:.PreviousPane, icon:"left" },
+        Choice { label:"Close pane", keys:"Ctrl W", act:.ClosePane, icon:"close" },
+        Choice { label:"Toggle split panes", keys:"F4", act:.Split, icon:"split" },
         Choice { label:"Toggle preview", keys:"F3", act:.Preview, icon:"peek" },
-        Choice { label:"Pin or unpin this folder", keys:"Ctrl D", act:.Pin, icon:"pin" },
+        Choice { label:"Pin or unpin this folder", keys:"Ctrl Shift B", act:.Pin, icon:"pin" },
         Choice { label:"Toggle hidden items", keys:"Ctrl H", act:.Hide },
         Choice { label:"Folder view and defaults", keys:"", act:.Views, icon:"grid" },
         Choice { label:"Choose Details columns", keys:"Ctrl Shift ,", act:.Columns, icon:"columns" },
@@ -43,7 +53,7 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Sort by size", keys:"", act:.SortSize },
         Choice { label:"New tab", keys:"Ctrl T", act:.NewTab, icon:"add" },
         Choice { label:"Open folder in new tab", keys:"Ctrl Enter", act:.NewTabHere },
-        Choice { label:"Close tab", keys:"Ctrl W", act:.CloseTab },
+        Choice { label:"Close tab", keys:"Ctrl Shift W", act:.CloseTab },
         Choice { label:"Refresh", keys:"F5", act:.Reload,icon:"refresh" },
         Choice { label:"Parent folder", keys:"Backspace", act:.Up, icon:"up" },
         Choice { label:"Open selection", keys:"Enter", act:.Open,icon:"right" },
@@ -181,6 +191,7 @@ fn submit_mode(mut s:State) {
 
 fn switch_tab(mut s:State,t:u64) {
     if t >= s.tabs.len() { return }
+    s.pointer.divider=Divider {}
     s.tab=t
     s.fit_views()
     s.on_focus=true
@@ -292,7 +303,7 @@ fn act(mut s:State,a:Action) {
         .Hide => {
             s.hidden=!s.hidden
             for tab in mut s.tabs {
-                for j in 0..2u64 {
+                for j in 0..tab.panes.len() {
                     let focus = tab.panes[j].name()
                     tab.panes[j].revealed=""
                     tab.panes[j].rescan(s.hidden,focus)
@@ -316,7 +327,19 @@ fn act(mut s:State,a:Action) {
         }
         .Sidebar => s.bar=!s.bar
         .Split => s.toggle_split()
-        .Preview => { if s.split() { s.toggle_split(); s.peek=true } else { s.peek=!s.peek } }
+        .Panes => options_menu(mut s,.Panes)
+        .SwitchTo => {options_menu(mut s,.SwitchTo);s.choice=i}
+        .SplitRight | .SplitDown => s.split_pane(a is .SplitDown)
+        .ClosePane => s.close_pane(i)
+        .PaneZoom => s.zoom_pane()
+        .NextPane | .PreviousPane => s.cycle_pane(a is .PreviousPane)
+        .FocusPane(side) => s.focus_side(side)
+        .EqualPanes => s.equal_panes()
+        .Preview => {
+            if s.split() {s.tabs[t].preview=!s.tabs[t].preview}
+            else {s.peek=!s.peek}
+            if s.preview_on() && layout(s,false).peek==0.0 {s.say("Widen the window to show the preview")}
+        }
         .Views => options_menu(mut s,.Views)
         .Columns => options_menu(mut s,.Columns)
         .Appearance => options_menu(mut s,.Appearance)
@@ -353,7 +376,7 @@ fn act(mut s:State,a:Action) {
         .CloseTab => s.close_tab(t)
         .NextTab => switch_tab(mut s,(t+1)%n)
         .PreviousTab => switch_tab(mut s,(t+n-1)%n)
-        .OtherSide => { if s.split() { s.tabs[t].side=1-i } else { switch_tab(mut s,(t+1)%n) } }
+        .OtherSide => { if s.split() { s.cycle_pane(false) } else { switch_tab(mut s,(t+1)%n) } }
         .SortName => do_sort(mut s,.Name)
         .SortType => do_sort(mut s,.Kind)
         .SortSize => do_sort(mut s,.Size)
@@ -389,16 +412,15 @@ fn act(mut s:State,a:Action) {
         }
         .CopyOther | .MoveOther => {
             if !s.split() {s.say("Open the second pane with F4");return}
-            if s.tabs[t].panes[1-i].leaving() {s.say("The other pane is still loading",true);return}
-            let dest=s.tabs[t].panes[1-i].path.clone()
-            if dest=="" {return}
-            let job=s.active().file_job(if a is .CopyOther {.Copy}else{.Move},move dest)
-            if !job.paths.is_empty() {queue_job(mut s,move job)}
+            if s.pane_count()>2 {
+                open_menu(mut s,if a is .CopyOther {.CopyTo} else {.MoveTo},true)
+            } else {send_to_pane(mut s,1-i,a is .MoveOther)}
         }
+        .SendTo(side,moving) => send_to_pane(mut s,side,moving)
         .FolderMenu => {
             open_menu(mut s,.Folder,true)
             s.pointer.menu_x=s.pointer_x-OPTIONS_W+14.0
-            s.pointer.menu_y=TOP+PATH_H
+            s.pointer.menu_y=pane_layout(s,s.active()).top+PATH_H
         }
         .Context => request_context(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
         .Shell | .Copy | .Paste | .Cut | .Undo => file_action(mut s,a)
@@ -408,11 +430,11 @@ fn act(mut s:State,a:Action) {
 }
 
 fn pick(mut s:State,side:u64,at:u64) {
-    if side>1 || at>=s.tabs[s.tab].panes[side].rows.len() { return }
+    if side>=s.pane_count() || at>=s.tabs[s.tab].panes[side].rows.len() { return }
     let double = s.last_click!=0 && s.last_side==side && s.last_row==at && s.now_ms>=s.last_click &&
         s.now_ms-s.last_click < 435 && !s.mods.shift && !s.mods.cmd
     let t=s.tab
-    s.tabs[t].side=side
+    s.focus_side(side)
     s.tabs[t].panes[side].point(at,if s.mods.shift {.Extend}else if s.mods.cmd {.Toggle}else{.Replace})
     s.last_click=s.now_ms
     s.last_side=side
@@ -428,7 +450,12 @@ impl ui.App<Msg> for State {
             .Do(a) => act(mut s,a)
             .Window(id) => s.window.command=id
             .Hover(label) => s.hover_note=label.clone()
-            .InPane(side,a) => { let t=s.tab; s.tabs[t].side=side; act(mut s,a) }
+            .InPane(side,a) => {
+                if side<s.pane_count() {
+                    if a is .ClosePane {s.close_pane(side)}
+                    else {s.focus_side(side);act(mut s,a)}
+                }
+            }
             .Place(i) => {
                 if i < s.places.len() {
                     let p=s.places[i].path.clone()
@@ -437,7 +464,7 @@ impl ui.App<Msg> for State {
             }
             .SelectTab(t) => switch_tab(mut s,t)
             .RemoveTab(t) => s.close_tab(t)
-            .Crumb(side,path) => { let t=s.tab; s.tabs[t].side=side; s.visit(path.clone()) }
+            .Crumb(side,path) => { if side<s.pane_count() {s.focus_side(side);s.visit(path.clone())} }
             .Child(id,i) => {
                 if id==s.inspect.id && i<s.inspect.view.children.len() {
                     let child=s.inspect.view.children[i]
@@ -450,7 +477,7 @@ impl ui.App<Msg> for State {
             .Choose(i) => { s.choice=i; submit_mode(mut s) }
             .Confirm => submit_mode(mut s)
             .Cancel => cancel_mode(mut s)
-            .Scroll(side,steps) => scroll_pane(mut s,side,steps)
+            .Scroll(side,steps) => {if side<s.pane_count() {scroll_pane(mut s,side,steps)}}
         }
     }
 }

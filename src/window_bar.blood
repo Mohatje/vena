@@ -55,8 +55,8 @@ fn caption_button(s:State,mut v:ui.View<Msg>,shape:str,id:u32,k:Ink) {
     let close=id==3
     let hot=if close {rgb(0xd63842)} else {k.hover}
     let pressed=if close {rgb(0xb72331)} else {k.cursor}
-    // Emit three stable, opaque quads on every frame. Removing a quad
-    // when the pointer leaves can leave the old fill in a retained layer.
+    // Keep a stable set of three quads. Only the native caption state
+    // controls these colors, even while the pointer is over a Snap target.
     let bg=if s.window.hot!=id {k.base} else if s.window.down {pressed} else {hot}
     let style=v.style(ui.Style {bg:.Some(bg),hover_bg:.Some(bg),pressed_bg:.Some(bg)})
     v.row(shape,ui.Box{w:.Fixed(CAPTION_BUTTON),h:.Fixed(TOP),align:.Center,justify:.Center,style}) {mut v =>

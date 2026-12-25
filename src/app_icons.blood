@@ -52,10 +52,12 @@ fn artwork_signature(mut s:State) -> str {
         if key!="" {key.push("no-icons")}
         return key
     }
-    for side in 0..(if s.split() {2u64} else {1u64}) {
+    let plan=pane_plan(s)
+    for side in 0..s.pane_count() {
+        if !plan.shown(s,side) {continue}
         let p=s.tabs[s.tab].panes[side]
         if p.grid() || p.rows.is_empty() || p.path.starts_with("\\\\") {continue}
-        let m=pane_layout(s,p)
+        let m=pane_layout(s,p,side)
         let old=s.icon_window[side]
         let current=IconWindow {snapshot:p.snapshot,revision:p.revision,first:p.top,count:m.cols*m.lines,present:old.present}
         if current!=old {

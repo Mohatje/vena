@@ -1,0 +1,204 @@
+namespace vena
+
+priv fn add_sample(mut s:State,path:str,down:bool) {
+    if s.active().path!="" {s.split_pane(down)}
+    s.visit(path.clone())
+    let id=s.active().pending.id
+    assert accept(mut s,Reply {id,listing:sample()})
+}
+
+priv fn check_pane_tree(s:State) {
+    let count=s.pane_count()
+    let tab=s.tabs[s.tab]
+    assert count>0 && count<=PANE_LIMIT && tab.cuts.len()+1==count
+    assert tab.side<count && tab.previous<count
+    if count==1 {assert !s.split() && !tab.zoomed;return}
+    let children=Set.new<u64>()
+    for i in 0..tab.cuts.len() {
+        let c=tab.cuts[i]
+        for id in [c.first,c.second] {
+            assert id<count || (id>PANE_LIMIT+i && id<PANE_LIMIT+tab.cuts.len())
+            assert children.insert(id)
+        }
+    }
+    let plan=pane_plan(s)
+    assert !plan.single
+    for i in 0..count {
+        let a=plan.boxes[i]
+        assert a.w>=259.99 && a.h>=137.99
+        assert pane_side(s,a.x+a.w*0.5,a.y+a.h*0.5)==i
+        assert a.x>=plan.root.x && a.y>=plan.root.y
+        assert a.x+a.w<=plan.root.x+plan.root.w+0.1 && a.y+a.h<=plan.root.y+plan.root.h+0.1
+        for j in 0..i {
+            let b=plan.boxes[j]
+            assert a.x+a.w<=b.x || a.y+a.h<=b.y || b.x+b.w<=a.x || b.y+b.h<=a.y
+        }
+    }
+}
+
+test "nested pane trees survive closing any leaf and cycling in visual order" {
+    for round in 0..32u64 {
+        let s=State {width:2710.0,height:1460.0}
+        for i in 0..PANE_LIMIT {
+            s.focus_side((round*3+i*7)%s.pane_count())
+            add_sample(mut s,"dir-$i",(round+i)%3==0)
+            check_pane_tree(s)
+        }
+        let first=s.side()
+        let seen=Set.new<u64>()
+        for _n in 0..PANE_LIMIT {
+            assert seen.insert(s.side())
+            s.cycle_pane(false)
+        }
+        assert s.side()==first
+        s.split_pane(true)
+        assert s.pane_count()==PANE_LIMIT && s.side()==first
+        for n in 1..PANE_LIMIT {
+            s.cycle_pane(true)
+            let i=(round+n*3)%s.pane_count()
+            let keep=s.active().path.clone()
+            let inactive=i!=s.side()
+            s.close_pane(i)
+            check_pane_tree(s)
+            if inactive {assert s.active().path==keep}
+        }
+    }
+}
+
+test "split keyboard focus zoom resize preview and escape leave other panes intact" {
+    let s=State {width:1320.0,height:810.0}
+    add_sample(mut s,"first",false)
+    let cmd=ui.Mods {cmd:true}
+    let shift=ui.Mods {cmd:true,shift:true}
+    let focus=ui.Mods {cmd:true,opt:true}
+    let resize=if std.os.macos() {ui.Mods {cmd:true,ctrl:true}} else {ui.Mods {cmd:true,opt:true,shift:true}}
+    assert action_key(mut s,100,cmd)
+    assert action_key(mut s,100,shift)
+    assert s.side()==2 && s.pane_count()==3 && s.tabs[0].cuts[1].down
+    let stale=s.active().pending.id
+    assert action_key(mut s,ui.engine.HOST_KEY_UP,focus)
+    assert s.side()==1
+    assert action_key(mut s,ui.engine.HOST_KEY_LEFT,focus)
+    assert s.side()==0
+    assert action_key(mut s,ui.engine.HOST_KEY_RIGHT,focus)
+    assert s.side()==1
+    assert action_key(mut s,93,cmd)
+    assert s.side()==2
+    let before=pane_layout(s,s.active())
+    assert action_key(mut s,ui.engine.HOST_KEY_UP,resize)
+    let changed=pane_layout(s,s.active())
+    assert changed.body==before.body+32.0 && changed.pane==before.pane
+    assert action_key(mut s,61,resize)
+    assert pane_layout(s,s.active()).body==before.body
+    assert action_key(mut s,ui.engine.HOST_KEY_ENTER,shift)
+    assert s.tabs[0].zoomed && pane_layout(s,s.active()).pane>before.pane
+    assert action_key(mut s,91,cmd)
+    assert s.side()==1 && s.tabs[0].zoomed
+    assert action_key(mut s,ui.engine.HOST_KEY_ENTER,shift)
+    assert !s.tabs[0].zoomed
+    act(mut s,.Preview)
+    assert s.pane_count()==3 && layout(s,false).peek>0.0
+    act(mut s,.Preview)
+    assert layout(s,false).peek==0.0
+    assert action_key(mut s,ui.engine.HOST_KEY_TAB,ui.Mods {})
+    assert action_key(mut s,119,cmd)
+    assert s.pane_count()==2 && s.side()==1 && !s.quitting
+    assert !accept(mut s,Reply {id:stale,listing:sample()})
+    assert action_key(mut s,119,cmd)
+    assert s.side()==0 && s.active().path=="first" && !s.split()
+    assert action_key(mut s,98,shift) && is_pinned(s)
+    assert action_key(mut s,119,cmd) && s.quitting
+}
+
+test "split dividers track the mouse, restore on Escape, and survive a temporary narrow window" {
+    let s=State {width:1400.0,height:840.0,now_ms:1200}
+    add_sample(mut s,"first",false)
+    add_sample(mut s,"second",false)
+    add_sample(mut s,"third",true)
+    let top=pane_layout(s,s.active())
+    s.pointer_x=top.start+15.0
+    s.pointer_y=top.top-0.5
+    assert handle_pointer(mut s,ui.engine.EV_DOWN) && resizing_rows(s)
+    s.pointer_y-=66.0
+    assert handle_pointer(mut s,ui.engine.EV_MOVE)
+    assert pane_layout(s,s.active()).body==top.body+66.0
+    cancel_divider(mut s)
+    assert pane_layout(s,s.active()).body==top.body
+    s.pointer_x=top.start-0.5
+    s.pointer_y=125.0
+    assert handle_pointer(mut s,ui.engine.EV_DOWN) && !resizing_rows(s)
+    s.pointer_x-=82.0
+    assert handle_pointer(mut s,ui.engine.EV_UP)
+    assert pane_layout(s,s.active()).pane==top.pane+82.0
+    s.equal_panes()
+    assert pane_layout(s,s.active()).pane==top.pane
+    add_sample(mut s,"fourth",false)
+    s.width=590.0
+    s.fit_views()
+    assert pane_plan(s).single && pane_layout(s,s.active()).pane==588.0
+    s.cycle_pane(false)
+    assert s.side()==0 && s.active().path=="first"
+    s.width=1400.0
+    s.fit_views()
+    check_pane_tree(s)
+    assert s.pane_count()==4
+    s.focus_side(3)
+    assert s.active().path=="fourth"
+}
+
+test "split actions select an explicit destination with more than two panes" {
+    let s=State {}
+    add_sample(mut s,"a",false)
+    add_sample(mut s,"b",false)
+    add_sample(mut s,"c",true)
+    act(mut s,.CopyOther)
+    assert s.mode is .Menu && s.popup.kind is .CopyTo && !s.transfer.queued
+    let list=context_choices(s)
+    assert list.len()==2 && list[1].act==Action.SendTo(1,false)
+    s.choice=1
+    submit_mode(mut s)
+    assert s.mode is .Browse && s.transfer.queued
+    assert s.transfer.pending.dest=="b" && s.transfer.pending.paths[0]==join("c","alpha")
+    s.transfer=Transfers {}
+    act(mut s,.MoveOther)
+    cancel_mode(mut s)
+    assert !s.transfer.queued
+}
+
+test "split routing uses the presented nested pane and preserves independent marks" {
+    provide { Native, ui.WindowHost } {
+        let s=State {width:1240.0,height:720.0,now_ms:1000}
+        add_sample(mut s,"left",false)
+        add_sample(mut s,"right",false)
+        add_sample(mut s,"lower",true)
+        let sh=ui.Window.open(s.width,s.height,"Split routing",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        for side in [0u64,1u64,2u64] {
+            let m=pane_layout(s,s.tabs[0].panes[side],side)
+            let x=(m.start+102.0).to_i32()
+            let y=(m.top+PATH_H+LABEL_H+10.0+side.to_f32()*m.row).to_i32()
+            click(mut s,sh,mut scene,x,y,1)
+            assert s.side()==side && s.active().cursor==side
+            assert s.active().marked.len()==1
+            paint(mut s,mut sh,mut scene)
+        }
+        let m=pane_layout(s,s.active())
+        assert right_header(mut s,2,m,m.start+50.0,m.top+PATH_H+10.0)
+        assert s.mode is .Menu && s.popup.kind is .Columns
+        cancel_mode(mut s)
+        let box=pane_plan(s).boxes[1]
+        click(mut s,sh,mut scene,(box.x+box.w-16.0).to_i32(),(box.y+13.0).to_i32())
+        assert s.pane_count()==2 && s.active().path=="lower"
+        assert s.active().marked.len()==1 && s.active().cursor==2
+        let now=pane_layout(s,s.active())
+        assert now.top==TOP && now.body==s.height-TOP-BOTTOM
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,(now.start+95.0).to_i32(),95)
+        assert s.active().cursor==0
+        assert s.tabs[0].panes[0].marked.len()==1
+    }
+}

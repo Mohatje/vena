@@ -131,7 +131,7 @@ fn move_field(mut s:State,from_index:u64,to_index:u64) {
 fn header_hit(s:State,side:u64,m:Layout,x:f32) -> HeaderDrag {
     let p=s.tabs[s.tab].panes[side]
     let plan=detail_plan(s,p,m)
-    let right=m.start+(m.pane+EDGE)*side.to_f32()+m.pane-12.0
+    let right=m.start+m.pane-12.0
     for j in 0..FIELD_COUNT {
         let i=FIELD_COUNT-1-j
         let width=plan.width[i]
@@ -158,17 +158,17 @@ fn cancel_header(mut s:State) {
 fn header_event(mut s:State,kind:u32) -> bool {
     let x=s.pointer_x
     let y=s.pointer_y
-    let band=y>=TOP+PATH_H && y<TOP+PATH_H+LABEL_H
     let drag=s.pointer.header
     let active=drag.source<FIELD_COUNT
+    let side=if active {drag.side} else {pane_side(s,x,y)}
+    let p=s.tabs[s.tab].panes[side]
+    let m=pane_layout(s,p,side)
+    let band=y>=m.top+PATH_H && y<m.top+PATH_H+LABEL_H
     if !active && !band {
         if s.pointer.handle<FIELD_COUNT {s.pointer.handle=FIELD_COUNT;s.hover_note=""}
         return false
     }
-    let side=if active {drag.side} else {pane_side(s,x)}
-    let p=s.tabs[s.tab].panes[side]
-    let m=pane_layout(s,p)
-    let left=m.start+(m.pane+EDGE)*side.to_f32()
+    let left=m.start
     let inside=band && x>=left && x<left+m.pane && p.display is .Details
     if !active && (kind==ui.engine.EV_UP || !(s.mode is .Browse) || s.pointer.thumb || s.pointer.armed) {return false}
     let hit=if inside {header_hit(s,side,m,x)} else {HeaderDrag {side}}
@@ -178,7 +178,7 @@ fn header_event(mut s:State,kind:u32) -> bool {
         s.pointer.handle=handle
         s.pointer.header.side=side
         if kind==ui.engine.EV_DOWN && hit.source<FIELD_COUNT {
-            s.tabs[s.tab].side=side
+            s.focus_side(side)
             s.pointer.header=hit
             s.last_click=0
             return true
@@ -214,10 +214,10 @@ fn header_event(mut s:State,kind:u32) -> bool {
 }
 
 fn right_header(mut s:State,side:u64,m:Layout,x:f32,y:f32) -> bool {
-    let left=m.start+(m.pane+EDGE)*side.to_f32()
-    if x<left || x>=left+m.pane || y<TOP+PATH_H || y>=TOP+PATH_H+LABEL_H {return false}
+    let left=m.start
+    if x<left || x>=left+m.pane || y<m.top+PATH_H || y>=m.top+PATH_H+LABEL_H {return false}
     cancel_header(mut s)
-    s.tabs[s.tab].side=side
+    s.focus_side(side)
     open_menu(mut s,if s.active().display is .Details {.Columns} else {.Views},false)
     true
 }

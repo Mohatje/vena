@@ -1,0 +1,248 @@
+namespace vena
+
+// Half-open cells in the virtual grid, independent of the current scroll.
+@derive(Copy,Eq)
+struct MarkBox {
+    top:u64 = 0
+    bottom:u64 = 0
+    left:u64 = 0
+    right:u64 = 0
+}
+
+struct Marquee {
+    armed:bool = false
+    active:bool = false
+    empty:bool = false
+    tab:u64 = 0
+    side:u64 = 0
+    revision:u64 = 0
+    snapshot:u64 = 0
+    columns:u64 = 1
+    line:u64 = 0
+    selection:Selection = .Replace
+    cursor:u64 = 0
+    anchor:u64 = 0
+    chosen:bool = false
+    bytes:u64 = 0
+    files:u64 = 0
+    cells:MarkBox = MarkBox {}
+    rect:Region = Region {}
+    wake:u64 = 0
+}
+
+fn listing_top(m:Layout) -> f32 {m.top+PATH_H+LABEL_H+1.0}
+
+// Only measure the name under a primary press. A long label can fill the
+// column, but dragging on unused width or metadata should select a box.
+fn measure_press(s:State,sh:ui.Window,x:f32,y:f32) -> f32 needs {ui.WindowHost} {
+    if !(s.mode is .Browse | .Filter | .Find) {return 0.0}
+    let side=pane_side(s,x,y)
+    let p=s.tabs[s.tab].panes[side]
+    if p.grid() {return 0.0}
+    if row_at(s,side,x,y) is .Some(i) {
+        let size=if s.compact || p.matrix() {12.5f32} else {13.0f32}
+        return sh.measure_bytes(p.row(i).name,size,if i==p.cursor {ui.FACE_MEDIUM} else {ui.FACE_REGULAR},[])
+    }
+    0.0
+}
+
+fn select_origin(s:State,m:Layout,side:u64,i:u64) -> bool {
+    if s.mods.shift || s.mods.cmd {return true}
+    let p=s.tabs[s.tab].panes[side]
+    let width=(m.pane-14.0)/m.cols.to_f32()
+    let x=s.pointer_x-m.start-7.0-(i%m.cols).to_f32()*width
+    if p.grid() {
+        let y=s.pointer_y-listing_top(m)-((i-p.top)/m.cols).to_f32()*m.row
+        // A selected tile, its image and its caption can all be dragged.
+        if x<5.0 || x>width-5.0 || y<3.0 || y>m.row-3.0 {return true}
+        if p.marked.contains(p.rows[i]) || y>m.row-22.0 {return false}
+        let image=std.num.min(width-10.0,m.row+8.0)
+        return x<(width-image)/2.0 || x>(width+image)/2.0
+    }
+    let plan=detail_plan(s,p,m)
+    let start=if plan.gutter>0.0 {13.0+plan.gutter} else {5.0f32}
+    if x<start {return true}
+    if p.marked.contains(p.rows[i]) {return false}
+    let end=width-5.0
+    for w in plan.width {if w>0.0 {end-=w+8.0}}
+    let label=if s.pointer.name_width>0.0 {s.pointer.name_width} else {p.row(i).name.len().to_f32()*7.0}
+    x>std.num.min(end,start+30.0+label)
+}
+
+fn arm_marquee(mut s:State,m:Layout,side:u64,empty:bool) {
+    let p=s.tabs[s.tab].panes[side]
+    if p.leaving() {return}
+    let selection=if s.mods.cmd {Selection.Toggle} else if s.mods.shift {Selection.Extend} else {Selection.Replace}
+    s.pointer.start_x=s.pointer_x
+    s.pointer.start_y=s.pointer_y
+    s.pointer.band=Marquee {armed:true,empty,tab:s.tab,side,selection,snapshot:p.snapshot,
+        revision:p.revision,columns:m.cols,line:p.top/m.cols,cursor:p.cursor,anchor:p.anchor,
+        chosen:p.chosen,bytes:p.marked_bytes,files:p.marked_files}
+}
+
+priv fn current_band(s:State,b:Marquee) -> bool {
+    s.tab==b.tab && s.side()==b.side && s.active().revision==b.revision &&
+        s.active().snapshot==b.snapshot && !s.active().leaving()
+}
+
+priv fn restore_marks(mut p:Pane,mut before:Set<u64>,b:Marquee) {
+    p.marked=std.mem.replace(mut before,Set.new())
+    p.marked_bytes=b.bytes
+    p.marked_files=b.files
+    p.cursor=b.cursor
+    p.anchor=b.anchor
+    p.chosen=b.chosen
+    p.top=b.line*b.columns
+    p.range_end=0
+}
+
+fn end_marquee(mut s:State,cancel:bool) {
+    let b=s.pointer.band
+    if b.active && cancel && current_band(s,b) {
+        restore_marks(mut s.tabs[b.tab].panes[b.side],mut s.pointer.before,b)
+    }
+    if b.active {s.pointer.before=Set.new()}
+    s.pointer.band=Marquee {}
+}
+
+// A drag can include tens of thousands of offscreen entries. On each
+// movement only update the strips entering and leaving the rectangle.
+priv fn flip_strip(mut p:Pane,b:Marquee,before:Set<u64>,top:u64,bottom:u64,left:u64,right:u64) {
+    if left>=right || top>=bottom {return}
+    for line in top..bottom {
+        let start=line*b.columns
+        if start+left>=p.rows.len() {break}
+        for at in start+left..std.num.min(start+right,p.rows.len()) {
+            if b.selection is .Extend && before.contains(p.rows[at]) {continue}
+            p.mark(at)
+        }
+    }
+}
+
+priv fn flip_difference(mut p:Pane,b:Marquee,before:Set<u64>,outer:MarkBox,inner:MarkBox) {
+    let top=std.num.max(outer.top,inner.top)
+    let bottom=std.num.min(outer.bottom,inner.bottom)
+    let left=std.num.max(outer.left,inner.left)
+    let right=std.num.min(outer.right,inner.right)
+    if top>=bottom || left>=right {
+        flip_strip(mut p,b,before,outer.top,outer.bottom,outer.left,outer.right)
+        return
+    }
+    flip_strip(mut p,b,before,outer.top,top,outer.left,outer.right)
+    flip_strip(mut p,b,before,bottom,outer.bottom,outer.left,outer.right)
+    flip_strip(mut p,b,before,top,bottom,outer.left,left)
+    flip_strip(mut p,b,before,top,bottom,right,outer.right)
+}
+
+priv fn begin_marquee(mut p:Pane,mut before:Set<u64>,b:Marquee) {
+    before=std.mem.replace(mut p.marked,Set.new())
+    p.range_end=0
+    p.marked_bytes=0
+    p.marked_files=0
+    if !(b.selection is .Replace) {
+        p.marked.reserve(before.len())
+        for id in before.items_view() {p.include(id)}
+        if p.chosen && p.marked.len()==0 && p.cursor<p.rows.len() {p.mark(p.cursor)}
+    }
+}
+
+priv fn column_at(x:f32,m:Layout) -> u64 {
+    let inner=std.num.clamp(x-m.start-7.0,0.0f32,m.pane-14.0)
+    std.num.min(m.cols-1,(inner*m.cols.to_f32()/(m.pane-14.0)).to_u64())
+}
+
+priv fn line_at(y:f32,m:Layout,first:u64) -> u64 {
+    first+std.num.min(m.lines-1,(std.num.max(0.0f32,y-listing_top(m))/m.row).to_u64())
+}
+
+priv fn auto_scroll(y:f32,m:Layout,p:Pane) -> i64 {
+    let up=listing_top(m)+14.0-y
+    let down=y-(listing_top(m)+m.listing-14.0)
+    if up>0.0 && p.top!=0 {return -1-std.num.min(7i64,(up/24.0).to_i64())}
+    if down>0.0 && p.top+m.cols*m.lines<p.rows.len() {return 1+std.num.min(7i64,(down/24.0).to_i64())}
+    0
+}
+
+priv fn apply_box(mut p:Pane,before:Set<u64>,b:Marquee,cells:MarkBox,m:Layout,start:u64,end:u64,x0:f32,x1:f32) {
+    let left=cells.left
+    flip_difference(mut p,b,before,b.cells,cells)
+    flip_difference(mut p,b,before,cells,b.cells)
+    if cells.top*m.cols+left<p.rows.len() {
+        let last=(p.rows.len()-1-left)/m.cols
+        let row=std.num.min(end,last)
+        p.cursor=std.num.min(p.rows.len()-1,row*m.cols+column_at(x1,m))
+        p.anchor=std.num.min(p.rows.len()-1,std.num.min(start,last)*m.cols+column_at(x0,m))
+        p.chosen=true
+    } else {p.cursor=b.cursor;p.anchor=b.anchor;p.chosen=b.chosen}
+}
+
+fn update_marquee(mut s:State) {
+    let b=s.pointer.band
+    if !current_band(s,b) {end_marquee(mut s,false);return}
+    let p=s.tabs[b.tab].panes[b.side]
+    let m=pane_layout(s,p,b.side)
+    if m.cols!=b.columns {end_marquee(mut s,true);return}
+    let line=p.top/m.cols
+    let x0=s.pointer.start_x
+    let y0=s.pointer.start_y
+    let x1=std.num.clamp(s.pointer_x,m.start,m.start+m.pane-7.0)
+    let y1=std.num.clamp(s.pointer_y,listing_top(m),listing_top(m)+m.listing)
+    let origin=std.num.clamp(y0+(b.line.to_i64()-line.to_i64()).to_f32()*m.row,listing_top(m),listing_top(m)+m.listing)
+    let x=std.num.min(x0,x1)
+    let y=std.num.min(origin,y1)
+    s.pointer.band.rect=Region {x,y,w:std.num.max(1.0f32,std.num.max(x0,x1)-x),h:std.num.max(1.0f32,std.num.max(origin,y1)-y)}
+    let start=line_at(y0,m,b.line)
+    let end=line_at(y1,m,line)
+    let left=column_at(x,m)
+    let right=column_at(std.num.max(x0,x1),m)+1
+    let cells=MarkBox {top:std.num.min(start,end),bottom:std.num.max(start,end)+1,left,right}
+    if b.cells!=cells {
+        apply_box(mut s.tabs[b.tab].panes[b.side],s.pointer.before,b,cells,m,start,end,x0,x1)
+        s.pointer.band.cells=cells
+    }
+    if auto_scroll(s.pointer_y,m,s.active())==0 {s.pointer.band.wake=0}
+    else if b.wake==0 {s.pointer.band.wake=s.now_ms+42}
+}
+
+fn marquee_tick(mut s:State) -> bool {
+    let b=s.pointer.band
+    if !b.armed {return false}
+    if !current_band(s,b) {end_marquee(mut s,false);return true}
+    if !b.active || b.wake==0 || s.now_ms<b.wake {return false}
+    let steps=auto_scroll(s.pointer_y,pane_layout(s,s.active()),s.active())
+    s.pointer.band.wake=0
+    if steps==0 {return false}
+    scroll_pane(mut s,b.side,steps)
+    update_marquee(mut s)
+    true
+}
+
+fn marquee_event(mut s:State,kind:u32) -> bool {
+    let b=s.pointer.band
+    if !b.armed {return false}
+    if !current_band(s,b) {end_marquee(mut s,false);return b.active}
+    if kind==ui.engine.EV_DOWN {end_marquee(mut s,true);return false}
+    if !b.active {
+        let dx=s.pointer_x-s.pointer.start_x
+        let dy=s.pointer_y-s.pointer.start_y
+        if dx*dx+dy*dy<25.0 {
+            if kind==ui.engine.EV_UP {
+                end_marquee(mut s,false)
+                if b.empty {
+                    if b.selection is .Replace {s.tabs[b.tab].panes[b.side].unmark_all()}
+                    s.last_click=0
+                    return true
+                }
+            }
+            return false
+        }
+        begin_marquee(mut s.tabs[b.tab].panes[b.side],mut s.pointer.before,b)
+        s.pointer.band.active=true
+        s.last_click=0
+        s.notice=""
+        s.hover_note=""
+    }
+    update_marquee(mut s)
+    if kind==ui.engine.EV_UP {end_marquee(mut s,false)}
+    true
+}

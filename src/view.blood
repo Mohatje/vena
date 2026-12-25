@@ -8,7 +8,9 @@ fn tool_hint(key:str,shape:str) -> str {
     if key=="new" {return "New tab     $mod T"}
     if key=="remove" {return "Close tab"}
     if key=="command" {return "Commands     $mod P"}
-    if key=="split" {return "Split panes     F4"}
+    if key=="split" {return "Pane controls     $mod D   Split right     $mod Shift D   Split down"}
+    if key=="close-pane" {return "Close pane     $mod W"}
+    if key=="restore-panes" {return "Restore panes     $mod Shift Enter"}
     if key=="peek" {return "Preview     F3"}
     if key=="back" {return "Back     Alt ←"}
     if key=="forward" {return "Forward     Alt →"}
@@ -71,7 +73,7 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                 v.row("contents",ui.Box{h:.Fixed(TOP-2.0),align:.Center,gap:5.0,pad:ui.Insets.xy(6.0,0.0)}) { mut v =>
                 let which=s.tabs[t].side
                 let p=s.tabs[t].panes[which]
-                if s.tabs[t].split { icon(mut v,"split","split",k.accent,15.0) }
+                if !s.tabs[t].cuts.is_empty() { icon(mut v,"split","split",k.accent,15.0) }
                 else { line_text(mut v,"idx","${t+1}",.Fixed(15.0),if active {k.accent} else {k.quiet},12.0,ui.FACE_MONO,.Center) }
                 line_text(mut v,"where",p.title(),.Fill,if active {k.text} else {k.muted},12.5,if active {ui.FACE_SEMIBOLD} else {ui.FACE_REGULAR})
                 if s.tabs.len()>1 { tool(mut v,"remove","close",.RemoveTab(t),k,.Plain,18.0) }
@@ -91,7 +93,7 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             }
         } else { tool(mut v,"command","more",.Do(.Commands),k) }
         tool(mut v,"appearance","settings",.Do(.Appearance),k,active_tone(s.mode is .Menu && s.popup.kind is .Appearance))
-        tool(mut v,"split","split",.Do(.Split),k,active_tone(s.split()))
+        tool(mut v,"split","split",.Do(.Panes),k,active_tone(s.split() || (s.mode is .Menu && s.popup.kind is .Panes)))
         tool(mut v,"peek","peek",.Do(.Preview),k,active_tone(m.peek>0.0))
         if s.window.custom {window_buttons(s,mut v,k)}
     }
@@ -138,13 +140,13 @@ fn places(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             }
         }
         let pinned = is_pinned(s)
-        v.row("pin",ui.Box{h:.Fixed(24.0),align:.Center,gap:7.0,pad:ui.Insets.xy(10.0,0.0),
+        v.row("pin",ui.Box{h:.Fixed(24.0),align:.Center,gap:5.0,pad:ui.Insets.xy(8.0,0.0),
                 style:v.style(ui.Style{radius:2.0,hover_bg:.Some(k.hover)})}) { mut v =>
             v.on_click(.Do(.Pin))
             icon(mut v,"icon",if pinned {"close"} else {"pin"},k.quiet,15.0)
-            txt(mut v,"act",if pinned {"Unpin folder"} else {"Pin folder"},k.muted,12.0)
+            txt(mut v,"act",if pinned {"Unpin"} else {"Pin"},k.muted,12.0)
             v.space()
-            txt(mut v,"shortcut",if std.os.macos() {"⌘ D"} else {"Ctrl D"},k.quiet,11.0)
+            txt(mut v,"shortcut",key_label("Ctrl Shift B"),k.quiet,11.0)
         }
     }
 }
@@ -204,7 +206,19 @@ fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             txt(mut v,"count",count_label(p.rows.len()),k.muted,12.5)
             tool(mut v,"exit","close",.Cancel,k)
         } else {
-            if m.pane>365.0 {
+            if s.split() {
+                let current=s.side()==i
+                let color=if current {k.accent} else {k.quiet}
+                let zoomed=s.tabs[s.tab].zoomed
+                let id=if pane_plan(s).single {"${i+1}/${s.pane_count()}"} else {"${i+1}"}
+                v.row("pane-index",ui.Box {w:.Hug,h:.Fixed(21.0),align:.Center,pad:ui.Insets.xy(4.0,0.0),
+                    style:v.style(ui.Style {radius:2.0,hover_bg:.Some(k.hover)})}) {mut v=>
+                    v.on_click(.InPane(i,.SwitchTo))
+                    txt(mut v,"number",id,color,11.5,ui.FACE_MONO)
+                }
+                if zoomed {tool(mut v,"restore-panes","restore",.Do(.PaneZoom),k,.Plain,20.0)}
+            }
+            if m.pane>(if s.split() {421.0} else {365.0}) {
                 tool(mut v,"back","left",.InPane(i,.Back),k,if p.back.is_empty() && p.pending.id==0 {.Dim}else{.Plain})
                 tool(mut v,"forward","right",.InPane(i,.Forward),k,if p.forward.is_empty() {.Dim}else{.Plain})
             }
@@ -217,6 +231,7 @@ fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             if m.pane>400.0 { tool(mut v,"search","search",.InPane(i,.Search),k,active_tone(p.search!="")) }
             tool(mut v,"view","grid",.InPane(i,.Views),k,active_tone(s.mode is .Menu && s.popup.kind is .Views && s.side()==i))
             tool(mut v,"more","more",.InPane(i,.FolderMenu),k)
+            if s.split() {tool(mut v,"close-pane","close",.InPane(i,.ClosePane),k,.Plain,20.0)}
         }
     }
     line_h(mut v,"line",k.hair)
@@ -350,16 +365,25 @@ fn Gallery.measure_caption(mut g:Gallery,sh:ui.Window,name:str,factor:u64=1) nee
 
 fn Gallery.prepare_labels(mut g:Gallery,s:State,sh:ui.Window) needs {ui.WindowHost} {
     if g.signature=="" {return}
-    let base=layout(s,true)
-    let room=(base.pane-14.0)/base.cols.to_f32()-9.0
-    let large=(base.pane-14.0)/std.num.max(1u64,((base.pane-14.0)/208.0).to_u64()).to_f32()-9.0
+    let plan=pane_plan(s)
+    let room=10000.0f32
+    let large=10000.0f32
+    for side in 0..s.pane_count() {
+        let p=s.tabs[s.tab].panes[side]
+        if !plan.shown(s,side) || !p.grid() {continue}
+        let m=pane_layout(s,p,side)
+        let available=(m.pane-14.0)/m.cols.to_f32()-9.0
+        if p.factor()==2 {large=std.num.min(large,available)}
+        else {room=std.num.min(room,available)}
+    }
     if room!=g.caption_room || large!=g.large_room || g.captions.len()>4096 {g.captions.clear()}
     g.caption_room=room
     g.large_room=large
-    for side in 0..(if s.split() {2u64}else{1u64}) {
+    for side in 0..s.pane_count() {
+        if !plan.shown(s,side) {continue}
         let p=s.tabs[s.tab].panes[side]
         if !p.grid() {continue}
-        let m=pane_layout(s,p)
+        let m=pane_layout(s,p,side)
         let last=std.num.min(p.rows.len(),p.top+m.lines*m.cols)
         for i in p.top..last {
             let e=p.row(i)
@@ -506,11 +530,41 @@ fn file_list(s:State,p:Pane,side:u64,m:Layout,plan:DetailPlan,mut v:ui.View<Msg>
     }
 }
 
+fn split_group(s:State,plan:PanePlan,node:u64,mut v:ui.View<Msg>,k:Ink) {
+    if node<PANE_LIMIT {pane_view(s,node,mut v,k);return}
+    let i=node-PANE_LIMIT
+    let c=s.tabs[s.tab].cuts[i]
+    let r=plan.boxes[node]
+    let size=ui.Box {w:.Fixed(r.w),h:.Fixed(r.h)}
+    let color=if s.pointer.divider.hot==i || s.pointer.divider.drag==i {k.accent} else {k.base}
+    let bar=v.style(ui.Style {bg:.Some(color)})
+    if c.down {
+        v.col_ix(node,size) {mut v=>
+            split_group(s,plan,c.first,mut v,k)
+            v.rect("divider",ui.Box {h:.Fixed(EDGE),style:bar})
+            split_group(s,plan,c.second,mut v,k)
+        }
+    } else {
+        v.row_ix(node,size) {mut v=>
+            split_group(s,plan,c.first,mut v,k)
+            v.rect("divider",ui.Box {w:.Fixed(EDGE),h:.Fill,style:bar})
+            split_group(s,plan,c.second,mut v,k)
+        }
+    }
+}
+
+fn pane_group(s:State,mut v:ui.View<Msg>,k:Ink) {
+    if !s.split() {pane_view(s,0,mut v,k);return}
+    let plan=pane_plan(s)
+    if plan.single {pane_view(s,s.side(),mut v,k)}
+    else {split_group(s,plan,PANE_LIMIT,mut v,k)}
+}
+
 fn pane_view(s:State,side:u64,mut v:ui.View<Msg>,k:Ink) {
     let p=s.tabs[s.tab].panes[side]
-    let m=pane_layout(s,p)
+    let m=pane_layout(s,p,side)
     let surface=tray(mut v,k,s.split() && side==s.side())
-    v.col_ix(side,ui.Box{w:.Fixed(m.pane),h:.Fill,style:surface}) { mut v =>
+    v.col_ix(side,ui.Box{w:.Fixed(m.pane),h:.Fixed(m.body),style:surface}) { mut v =>
         address(s,p,side,mut v,k,m)
         let plan=detail_plan(s,p,m)
         columns(s,p,side,mut v,k,m,plan)
@@ -566,7 +620,9 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             let amount=human_bytes(p.marked_bytes)
             txt(mut v,"bytes",if p.marked_files<p.marked.len() {"$amount in files"}else{amount},k.muted,11.5,ui.FACE_MONO)
         }
-        if s.pointer.drop!="" {
+        if s.pointer.band.active {
+            line_text(mut v,"drag","Drag to select   ·   Esc   Cancel",.Fill,k.muted,11.5)
+        } else if s.pointer.drop!="" {
             let effect=if s.pointer.drop_move {"Move to"}else{"Copy to"}
             line_text(mut v,"drop","$effect  ${s.pointer.drop}",.Fill,k.accent,12.0)
         } else if s.transfer.active {
@@ -579,7 +635,7 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             line_text(mut v,"jump",label,.Fill,if s.jump.found {k.text} else {k.accent},12.5,ui.FACE_MEDIUM)
             txt(mut v,"exit","Esc   Clear",k.quiet,11.5)
         }
-        else if s.mode is .Menu && s.popup.kind is .Views | .Columns | .Appearance {
+        else if s.mode is .Menu && s.popup.kind is .Views | .Columns | .Appearance | .Panes | .CopyTo | .MoveTo | .SwitchTo {
             line_text(mut v,"options",option_hint(s.popup.kind,s.width<850.0),.Fill,k.muted,11.5)
         }
         else if s.mode is .Find {
@@ -622,6 +678,19 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
     }
 }
 
+fn paint_marquee(s:State,mut v:ui.View<Msg>,k:Ink) {
+    let r=s.pointer.band.rect
+    let tint=ui.Color.from_rgb(if s.dark {0xff7668} else {0xc03c30},0.14)
+    let style=v.style(ui.Style {bg:.Some(tint),border_w:1.0,border:.Some(k.accent)})
+    v.col("selection-box",ui.Box {h:.Fill}) {mut v=>
+        v.spacer("top",.Fill,.Fixed(r.y))
+        v.row("line",ui.Box {h:.Fixed(r.h)}) {mut v=>
+            v.spacer("offset",.Fixed(r.x),.Fill)
+            v.rect("band",ui.Box {w:.Fixed(r.w),h:.Fill,style})
+        }
+    }
+}
+
 fn draw_app(s:State,mut v:ui.View<Msg>) {
     // A viewport change alters the virtualized rows and fixed pane widths.
     let _=v.width()
@@ -634,12 +703,12 @@ fn draw_app(s:State,mut v:ui.View<Msg>) {
             tab_strip(s,mut v,k,m)
             v.row("body",ui.Box{h:.Fill,pad:ui.Insets.xy(EDGE,0.0),gap:EDGE}) { mut v =>
                 places(s,mut v,k,m)
-                pane_view(s,0,mut v,k)
-                if s.split() { pane_view(s,1,mut v,k) }
-                else if m.peek>0.0 { preview(s,mut v,k,m) }
+                pane_group(s,mut v,k)
+                if m.peek>0.0 { preview(s,mut v,k,m) }
             }
             status(s,mut v,k)
         }
+        if s.pointer.band.active {paint_marquee(s,mut v,k)}
         if s.mode is .Menu { context_view(s,mut v,k) }
         else if !(s.mode is .Browse | .Filter | .Find) { prompt(s,mut v,k) }
     }
