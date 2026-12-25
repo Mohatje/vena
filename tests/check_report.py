@@ -41,6 +41,9 @@ def verify(filename):
 if __name__=="__main__":
     version = (HERE.parent/"VERSION").read_text(encoding="ascii").strip()
     report = HERE.parent/"benchmarks"/(version+".zip")
+    if not report.is_file():
+        # The README links to this paired report until a new comparison is published.
+        report = HERE.parent/"benchmarks"/"0.2.0.zip"
     if report.is_file():
         verify(report)
     else:

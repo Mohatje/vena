@@ -11,12 +11,20 @@ struct Options {
     software:bool = false
     no_settings:bool = false
     profile:bool = false
+    fixed_viewport:bool = false
     navigate:bool = false
     scroll:bool = false
     idle:bool = false
     media:bool = false
     walk:bool = false
     start:u64 = 0
+}
+
+// A headless surface always honors a requested benchmark size, even
+// on a CI monitor smaller than that surface. Ordinary Windows benchmarks
+// continue to use a real hidden window at the size Windows assigned.
+fn Options.offscreen(o:Options) -> bool {
+    o.shot!="" || (o.profile && (o.fixed_viewport || !std.os.windows()))
 }
 
 fn options(args: Vec<str>) -> Options {
@@ -26,6 +34,7 @@ fn options(args: Vec<str>) -> Options {
         let a = args[i].clone()
         i += 1
         if a=="--no-settings" {opts.no_settings=true;continue}
+        if a=="--fixed-viewport" {opts.fixed_viewport=true;continue}
         if a=="--hardware" { opts.software=false;continue }
         if a=="--software" { opts.software=true;continue }
         if a=="--bench-scroll" || a=="--bench-idle" {
@@ -149,7 +158,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
     let shot = o.shot != ""
     s.window.custom=std.os.windows()
     let show_later=s.window.custom && !shot && !o.profile
-    if !shot {sync_caption(mut s)}
+    if !o.offscreen() {sync_caption(mut s)}
     let start = std.perf.now_ns()
     let title = ""
     let hints=WatchSignals {}
@@ -166,7 +175,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
         if marquee_tick(mut s) {scene.invalidate()}
         if s.window.command!=0 {Native.window_action(s.window.command);s.window.command=0}
         if s.window.applied!=s.zoom {zoom_window(mut s,mut sh,mut scene)}
-        if !shot {sync_caption(mut s)}
+        if !o.offscreen() {sync_caption(mut s)}
         if shell_requests(mut s,sh,mut scene) {scene.invalidate()}
         if interact(mut s,mut sh) { scene.invalidate() }
         if persist(mut s,false) {scene.invalidate()}
@@ -250,7 +259,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
             resizing=handle
         }
         if s.popup.ready {show_shell_menu(mut s);scene.invalidate();continue}
-        let wait: u64 = if s.gallery.dirty || (q.readers==0 && s.gallery.busy()) {1} else if q.serial && (s.transfer.active || s.active().pending.id!=0 || !s.inspect.done) {1} else if shot || (o.profile && !std.os.windows()) { 4 } else if !s.inspect.done && !s.inspect.sent { 12 } else if scene.wants_frame() { 16 } else if s.transfer.active {60} else { 350 }
+        let wait: u64 = if s.gallery.dirty || (q.readers==0 && s.gallery.busy()) {1} else if q.serial && (s.transfer.active || s.active().pending.id!=0 || !s.inspect.done) {1} else if o.offscreen() { 4 } else if !s.inspect.done && !s.inspect.sent { 12 } else if scene.wants_frame() { 16 } else if s.transfer.active {60} else { 350 }
         let n = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
             let normal=if s.pointer.band.wake==0 {wait} else {std.num.min(wait,s.pointer.band.wake.saturating_sub(s.now_ms))}
@@ -304,7 +313,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
     needs {Native,ui.WindowHost,std.tasks.Tasks,std.sys.Stdio,std.sys.Fs} {
     let serial=q.serial
     let readers=q.readers
-    let mode = if o.shot != "" || (o.profile && !std.os.windows()) { ui.SurfaceMode.Headless {scale:.Scale1x} } else {
+    let mode = if o.offscreen() { ui.SurfaceMode.Headless {scale:.Scale1x} } else {
         ui.SurfaceMode.Standard {start_hidden:o.profile || std.os.windows(),tabbed:true, min_w_pt:590.0, min_h_pt:360.0}
     }
     let do_pre=!serial && s.active().grid() && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
@@ -348,7 +357,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
             2u8
         } else {
             if o.profile {std.sys.Stdio.eprintln("window_us=${(std.perf.now_ns()-o.start)/1000}")}
-            let host = if o.shot != "" || (o.profile && !std.os.windows()) { 0u64 } else { sh.host_handle() }
+            let host = if o.offscreen() { 0u64 } else { sh.host_handle() }
             if host!=0 {
                 let attach=Native.attach(host)
                 if attach!=0 {s.pointer.local_only=true;s.now_ms=std.perf.now_ns()/1000000;s.say("Desktop integration · ${os_error(attach)}",true)}

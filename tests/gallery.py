@@ -11,10 +11,16 @@ def capture(exe, gallery):
     gallery.mkdir(exist_ok=True, parents=True)
     (ROOT/"out").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"out", prefix="frames-") as directory:
-        repo = Path(directory)/"Studio"/"Development"/"Projects"/"Vena"
+        # A long, reproducible path exercises elision without exposing the
+        # checkout's parent folders in the status bar of captured frames.
+        projects = (Path(directory)/"Workspace"/"Studio"/"Engineering"/"Developer Tools"/
+                    "Desktop Applications"/"Native Apps"/"Blood"/"Projects")
+        for workspace in ("Archive","Benchmarks","Design","Media","Notes","Releases"):
+            (projects/workspace).mkdir(parents=True)
+        repo = projects/"Vena"
         for name in ("src","native","tests","scripts"):
             shutil.copytree(ROOT/name, repo/name,ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("package.blood","package.lock","README.md","DESIGN.md"):
+        for name in ("package.blood","package.lock","README.md","DESIGN.md","LICENSE","RELEASE.md","VERSION"):
             if (ROOT/name).is_file():
                 shutil.copyfile(ROOT/name,repo/name)
         for label,scene,theme,width,height,folder in (

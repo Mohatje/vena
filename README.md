@@ -4,11 +4,11 @@
 
 A compact graphical file explorer built in [Blood](https://github.com/anomalyco/blood) with Anomaly’s native `ui` and `image` packages. Press **; g** to jump to a name beginning with G, or **/report** and **Enter** to highlight names and move through them with **n** and **N**. The first screen fits 32 rows at 1200 × 750.
 
-Vena 0.2.0 is a daily-use trial. It leaves file associations alone and has no updater, account, telemetry, plug-in manager or background index. Closing the window ends the process after active operations finish.
+Vena 0.3.0 is a daily-use trial. It leaves file associations alone and has no updater, account, telemetry, plug-in manager or background index. Closing the window ends the file manager after active operations finish. The optional [Win+E tray control](#wine-on-windows) stays available until you turn it off.
 
 ![Vena showing a dense file list, marked files and a code preview](https://github.com/Mohatje/vena/blob/main/assets/vena.png?raw=true)
 
-In the [Windows comparison](docs/performance.md), Vena opened a 100,000-file folder in 29.5 ms inside a running window. The first 48 thumbnails in a 50,000-file mixed library took 70 ms. Drawing every page took 22.2 seconds on the same PC. [Download the interactive benchmark report](https://github.com/Mohatje/vena/releases/download/v0.2.0/Vena-benchmarks.zip) to inspect individual runs.
+In the [0.2.0 Windows comparison](docs/performance.md), Vena opened a 100,000-file folder in 29.5 ms inside a running window. The first 48 thumbnails in a 50,000-file mixed library took 70 ms. Drawing every page took 22.2 seconds on the same PC. [Download the interactive benchmark report](https://github.com/Mohatje/vena/releases/download/v0.2.0/Vena-benchmarks.zip) to inspect individual runs.
 
 ## Install
 
@@ -26,15 +26,31 @@ In the [Windows comparison](docs/performance.md), Vena opened a 100,000-file fol
 
 Use [the release page](https://github.com/Mohatje/vena/releases/latest) for updates and SHA-256 checksums. Sign in with an account that has access to this repository. For example, with the authenticated GitHub CLI you can run `gh release download --repo Mohatje/vena --pattern Vena-windows-x64.msi`. Pass a folder or filename to the executable to open that location directly.
 
+## Win+E on Windows
+
+To open a Vena window with **Win+E**, press **Ctrl+comma** and turn on **Use Win+E for Vena**. The switch is off on a fresh install. Enabling it starts a tray process for your account and registers it to run when you sign in. It works even with no Vena windows open. Double-click the tray icon to open a window.
+
+To switch back immediately, turn the option off or right-click Vena’s tray icon and choose **Restore File Explorer**. This also removes the sign-in entry. Disable it before moving a portable copy or switching between portable and installed versions. It does not replace the Windows shell or change file associations. Other Win+E remappers may conflict.
+
+The same controls work from the folder containing `Vena.exe`. Run `.\Vena.exe --enable-win-e`, `.\Vena.exe --win-e-status` or `.\Vena.exe --disable-win-e`. Use the tray or Appearance to see the current state when running the graphical executable. [Implementation and command exit codes](docs/build.md#wine).
+
 ## First five minutes
 
 1. Press **Ctrl+L**, type a path and use **Tab** to complete it. Try a relative folder, `..` or `~`. A file path selects the file in its folder.
 2. Use **j/k** or the arrows. Press **27G** to jump to row 27. In Details, **h/l** go up or open. In a grid they move left and right. **Enter** opens, **Backspace** goes up and **Alt+Left** goes back in every view.
 3. Use **/** for highlights, **f** to filter the list or **Ctrl+F** to search subfolders. Try `report *.pdf` for a recursive search. **F8** switches between Vim keys and typing to select.
-4. Press **F4** to split. Navigate in the right pane, then use **Tab** to switch sides. Mark files with **Space** and move between them with **j/k**. **Shift+F5** copies to the opposite pane. **Shift+F6** moves.
-5. Press **Ctrl+Shift+C** to copy selected paths as text for your editor or agent. **Ctrl+D** pins the current folder. **g 1** jumps to the first pin.
+4. Press **Ctrl+D** to split right or **Ctrl+Shift+D** to split down. Use **Ctrl+Alt+arrows** to focus any neighbor, or **Tab** to cycle. **Ctrl+Shift+Enter** zooms the active pane. Press it again to restore the layout.
+5. Press **Ctrl+Shift+C** to copy selected paths as text for your editor or agent. **Ctrl+Shift+B** pins the current folder. **g 1** jumps to the first pin.
 
 Press **?** or **Ctrl+P** for searchable commands. Point at a toolbar icon to see its action and shortcut in the status bar. [All shortcuts and mouse actions](docs/shortcuts.md) are available offline.
+
+## Work across folders
+
+Use the split button on the tab strip to create up to eight panes in a tab. Each has its own folder, history, scroll position and selection. Click a pane number to jump to a folder, drag a divider to resize or double-click to center it. **Ctrl+W** closes one pane. **Ctrl+Shift+W** closes the tab. When the window becomes too small to fit the layout, Vena keeps the focused pane visible. Widen it again to restore the others.
+
+Drag from empty space or the row numbers to select a rectangle. **Shift** adds to the selection, **Ctrl** toggles and **Esc** cancels the drag. Hold near an edge to scroll. **Space** marks files from the keyboard. **Shift+F5** copies to another pane and **Shift+F6** moves. With three or more open, Vena asks you to choose the destination.
+
+![Split view with two folders stacked beside a third](https://github.com/Mohatje/vena/blob/main/assets/panes.png?raw=true)
 
 ## Views and appearance
 
@@ -64,7 +80,7 @@ Use disposable copies for your first transfers and keep backups. **Delete** open
 
 ## Preferences
 
-Vena starts with 20-point rows, Details, Vim keys and the system theme. Places and preview appear when space permits. Vena saves pins, window size, hidden-file visibility, keyboard mode, appearance, Details columns and explicit view overrides for up to 256 folders (128 KiB of paths). A saved grid preference from 0.1.1 becomes the default view. Tabs, history, undo data and search queries stay in memory.
+Vena starts with 20-point rows, Details, Vim keys and the system theme. Places and preview appear when space permits. Vena saves pins, window size, hidden-file visibility, keyboard mode, appearance, Details columns and explicit view overrides for up to 256 folders (128 KiB of paths). A saved grid preference from 0.1.1 becomes the default view. Tabs, split layouts, history, undo data and search queries stay in memory.
 
 | Platform | Settings file |
 | --- | --- |

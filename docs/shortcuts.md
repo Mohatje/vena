@@ -20,7 +20,7 @@ Press **F8** or click **Vim keys** in the status bar to switch to type-to-select
 | Page Up / Page Down | Move by a screen |
 | Ctrl+L, F6 | Edit the path. Tab completes, Shift+Tab cycles backward. |
 | g h / g d / g e | Home / Downloads / Desktop |
-| Ctrl+D, g 1 through g 9 | Pin or unpin the current folder, jump to a pin |
+| Ctrl+Shift+B, g 1 through g 9 | Pin or unpin the current folder, jump to a pin |
 | F5, Ctrl+R | Read the current folder again |
 
 Entering a filename with **Ctrl+L** selects it in its folder. A directly addressed hidden file becomes visible in that pane without changing the general hidden-file preference. You can paste a quoted path from Windows.
@@ -46,12 +46,12 @@ For example, type **/report**, press **Enter**, then use **n** and **N** to move
 | Keys | Action |
 | --- | --- |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 | Details / Tiles / Multi-column list / Large gallery |
-| Ctrl+comma | Open Appearance. Choose zoom, theme, row density, sidebar, preview and keyboard behavior. On Windows you can also turn off app icons. |
+| Ctrl+comma | Open Appearance. Choose zoom, theme, row density, sidebar, preview and keyboard behavior. On Windows, manage app icons and the optional Win+E tray control. |
 | Ctrl+plus / Ctrl+minus / Ctrl+0 | Zoom in / out / reset. Ctrl+wheel also zooms. |
 | Ctrl+Shift+comma | Edit Details columns. Also available by right-clicking a heading. |
 | , n / , t / , m / , s | Sort by name / type / modified / size. Repeat to reverse. Folders stay first. |
 | . or Ctrl+H | Toggle hidden entries |
-| F3 | Toggle the preview. From split view, keep the active side and show its preview. |
+| F3 | Toggle the focused pane’s preview while keeping other panes open. |
 | Ctrl+B | Toggle Places |
 | ?, Ctrl+P, Ctrl+K, F1 | Search commands and settings |
 | Shift+F10 | Actions for the selection, or the folder if empty |
@@ -73,12 +73,23 @@ Search stops at 25,000 matches and queues up to 150,000 directories. It skips li
 | --- | --- |
 | Ctrl+T or t | New tab at the current path |
 | Ctrl+Enter | Open the selected folder in a new tab |
-| Ctrl+W | Close the current tab. The last tab closes the app. |
+| Ctrl+W | Close the focused pane. If unsplit, close the current tab. |
+| Ctrl+Shift+W | Close the entire tab, including its splits. Closing the last tab closes this window. |
 | [ / ], Ctrl+Shift+Tab / Ctrl+Tab | Previous / next tab |
 | Alt+1 through Alt+9 | Jump to a numbered tab |
-| F4 or Ctrl+\ | Toggle split. Closing the split keeps the active side. |
-| Tab | Switch panes, or advance to the next tab when unsplit |
-| Shift+F5 / Shift+F6 | Copy / move the selection into the other pane |
+| Ctrl+D / Ctrl+Shift+D | Split right / down. Repeat on any pane, up to eight panes per tab. |
+| Ctrl+Alt+arrows | Focus the neighboring pane in that direction |
+| Ctrl+[ / Ctrl+] | Previous / next pane. When unsplit, navigate back / forward. |
+| Tab / Shift+Tab | Next / previous pane in layout order. Cycle tabs if unsplit. |
+| Ctrl+Alt+Shift+arrows | Move the nearest corresponding divider |
+| Ctrl+Alt+= or Ctrl+Alt+0 | Equalize pane sizes |
+| Ctrl+Shift+Enter | Zoom the active pane or restore the existing layout |
+| F4 or Ctrl+\ | Create a pair or collapse a pair to the active folder. With more panes, toggle zoom. |
+| Shift+F5 / Shift+F6 | Copy / move the selection to the other pane. Choose a destination if three or more panes are open. |
+
+On macOS, **Command+D** and **Command+Shift+D** create splits. Use **Command+Option+arrows** to focus, **Command+Control+arrows** to resize and **Command+Control+=** to equalize.
+
+Click the split icon for pane actions or the number beside a path to switch by folder. The focused pane has a colored border and number. Drag any divider to resize, double-click it to center or press **Esc** during the drag to restore its position. If the window is too small, the focused pane fills the area. The other panes remain available with Tab. The full layout returns when there is room.
 
 ## Change files
 
@@ -101,6 +112,8 @@ Marks take precedence over the cursor for batch actions. Changing a filter clear
 ## Mouse
 
 Double-click to open. Shift-click selects a range and Ctrl-click toggles individual items. Click a heading to sort, a breadcrumb to jump, a tab to switch or **…** for folder actions. Drag the scrollbar thumb for long jumps.
+
+Drag from whitespace, a row number, an unused part of a row or a tile edge to select a rectangle. **Ctrl+drag** toggles the items inside the rectangle. **Shift+drag** adds to the original marks. The box stays in its starting pane. Hold near the top or bottom to scroll and press **Esc** before releasing to cancel. To drag files, start on a name, icon or selected item. Add Shift after you start dragging to request a move.
 
 On Windows, right-click a file, selection, empty area, breadcrumb, tab, preview child, sidebar folder or drive for the classic shell menu. **Shift+right-click** requests extended commands. The **Vena** submenu contains app actions for that target. Shell extensions vary by installation. If the shell cannot supply a menu, Vena can fall back to its own actions. Commands run directly by the shell have their own confirmation and undo behavior.
 

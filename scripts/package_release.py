@@ -303,7 +303,7 @@ Homepage: https://github.com/Mohatje/vena
 Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libvulkan1, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, xkb-data, xdg-utils
 Recommends: wl-clipboard, xclip, libavformat60, libswscale7
 Description: Keyboard-driven graphical file explorer built with Blood
- Browse directories, manage files in two panes and preview media.
+ Browse directories, manage files across split panes and preview media.
  This build requires x86-64-v3 and Vulkan.
 """, encoding="utf-8")
     deb = OUTPUT/"Vena-linux-x64.deb"

@@ -46,6 +46,7 @@ fn sample_media(mut t:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -
         if t.media.ready==0 {
             t.media.ready=elapsed
             t.media.count=g.drawn
+            std.sys.Stdio.eprintln("view_width=${s.width.to_u64()} view_height=${s.height.to_u64()} slots_visible=${s.visible_rows()}")
             std.sys.Stdio.eprintln("entries=${p.rows.len()} first_rows_us=${t.first_us} sorted_us=${t.full_us} first_picture_us=${t.media.first} viewport_us=$elapsed visible=${g.visible} shown=${g.drawn} failed=${g.failed} first_decodes=${g.decoded}")
         }
         if t.walk {

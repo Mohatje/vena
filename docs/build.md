@@ -30,6 +30,14 @@ $env:BLOOD_NO_VERDICT_CACHE = '1'
 blood --frozen test --ubsan --timeout 120
 ```
 
+### Win+E
+
+The Windows app checks the single-argument shortcut commands before it starts the file manager or allocates a rendering surface. The per-user Run value `VenaWinE` points to the exact quoted path of this copy with `--win-e-listen`. The process uses [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) when available. Windows reserves Win combinations, so a dedicated [low-level keyboard callback](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc) can filter the exact chord. It checks modifiers only for E, posts one launch request per press and never stores or transmits key events. A nonprinting key pair prevents a bare Win release from opening Start, following the [PowerToys design notes](https://github.com/microsoft/PowerToys/blob/main/doc/devdocs/modules/keyboardmanager/keyboardmanager.md).
+
+Use `--enable-win-e` to opt in and `--disable-win-e` to restore Explorer. `--win-e-status` exits with 0 for running and registered, 1 for off, 2 for a conflict, 3 for a stopped listener with an existing sign-in entry and 4 for a running listener without that entry. From PowerShell use `(Start-Process .\Vena.exe -ArgumentList '--win-e-status' -WindowStyle Hidden -Wait -PassThru).ExitCode`.
+
+`python tests/desktop.py` opens one hidden Win32 window. It sends a series of client resizes and caption transitions through the application event loop, checks model and scene dimensions against the real client area, and tests pixels for all three buttons at four zoom levels. The keyboard adapter test uses synthetic inputs and substitutes an in-memory startup value. Only a fresh hosted CI runner exercises the MSI install, upgrade and removal sequence.
+
 ## Linux
 
 Build with Blood 0.0.22, Clang 20 or newer, lld, Vulkan and development headers for the [Blood native renderer](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/ui). For Debian-based systems the desktop packages include `libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev libvulkan1 xkb-data xdg-utils`. Install the appropriate Vulkan driver. For a software-only environment, Mesa’s Vulkan drivers include lavapipe. A working system font and Fontconfig configuration are required.
@@ -58,6 +66,8 @@ Use macOS 15+ with Xcode Command Line Tools 16.3 or newer. Run `VENA_TEST=1 sh s
 | `src/main.blood`, `pipeline.blood`, `work.blood`, `search.blood` | Native event loop, cancellation, bounded worker queues and directory reads |
 | `src/model.blood`, `files.blood`, `order.blood`, `name_order.blood`, `watch.blood`, `completion.blood` | Panes, history, marks, paths, sorting and path completion |
 | `src/view.blood`, `ink.blood`, `layout.blood`, `prompt.blood`, `window_bar.blood` | Blood UI, theme, geometry, vector glyphs, tab strip and dialogs |
+| `src/splits.blood`, `pane_layout.blood`, `pane_menu.blood`, `divider.blood`, `marquee.blood` | Pane tree, layout, directional focus, divider dragging and rectangle selection |
+| `src/live.blood`, `shortcut.blood`, `native/shortcut_win.c` | Live resize callback and opt-in Win+E tray process |
 | `src/display.blood`, `columns.blood`, `options.blood`, `settings.blood` | Per-folder views, Details columns, zoom and saved preferences |
 | `src/find.blood`, `jump.blood` | In-place matching, next and previous navigation and type-to-select |
 | `src/commands.blood`, `keys.blood`, `pointer.blood`, `menu.blood`, `context.blood` | Shared actions for keyboard, mouse, command and context menus |
@@ -71,6 +81,8 @@ Use macOS 15+ with Xcode Command Line Tools 16.3 or newer. Run `VENA_TEST=1 sh s
 
 The original design notes in `DESIGN.md` describe the research. The HTML concept is an early sketch and is never loaded by Vena.
 
+Use `--fixed-viewport` with `--bench-library` to request an offscreen surface at the exact logical width and height regardless of monitor limits. CI checks the standard 48-tile layout and, on Windows, also checks the window size assigned by the desktop.
+
 For the paired measurements, diagnostic binaries, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
 
 ## Packaging
@@ -79,9 +91,9 @@ For the paired measurements, diagnostic binaries, generated fixtures and pixel c
 
 ## GitHub releases
 
-[Build and release](https://github.com/Mohatje/vena/actions/workflows/build.yml) runs for pushes to `main`, pull requests, manual runs and version tags. Each native job downloads the matching Blood archive, verifies its SHA-256, builds locked dependencies, runs the test suite, launches the built app and tests the distribution package. The job summary includes a small timing and coverage check. Each job tests rendered pixels and saves 25 native frames in a separate Actions artifact for three days. Linux and macOS also check H.264 frames. On Windows with Media Foundation and `imageio-ffmpeg`, use `python tests/media_render.py dist/Vena.exe --videos --full --formats` to exercise local video, TIFF and AVIF support. Hardware, software graphics and hosted-runner load vary. Compare release candidates on the same machine before making performance claims.
+[Build and release](https://github.com/Mohatje/vena/actions/workflows/build.yml) runs for pushes to `main`, pull requests, manual runs and version tags. Each native job downloads the matching Blood archive, verifies its SHA-256, builds locked dependencies, runs the test suite, launches the built app and tests the distribution package. The job summary includes a small timing and coverage check. Each job tests rendered pixels and saves 30 native frames in a separate Actions artifact for three days. Linux and macOS also check H.264 frames. On Windows with Media Foundation and `imageio-ffmpeg`, use `python tests/media_render.py dist/Vena.exe --videos --full --formats` to exercise local video, TIFF and AVIF support. Hardware, software graphics and hosted-runner load vary. Compare release candidates on the same machine before making performance claims.
 
-- Windows Server 2025 builds an x64 ZIP and a per-user MSI with the WiX tools on the runner. The MSI installs to `%LOCALAPPDATA%\Vena`, adds a Start menu shortcut and registers an uninstall entry. Keep the product upgrade code stable between releases. CI reads back the packaged icon, installs a test MSI with an older version number and upgrades it. It checks the old registration and a retired file are gone, checks the installed executable and the Start menu target, then starts the app and removes the MSI. Preferences must survive both upgrade and removal.
+- Windows Server 2025 builds an x64 ZIP and a per-user MSI with the WiX tools on the runner. The MSI installs to `%LOCALAPPDATA%\Vena`, adds a Start menu shortcut and registers an uninstall entry. Keep the product upgrade code stable between releases. CI reads back the packaged icon, installs a test MSI with an older version number and upgrades it. It checks the old registration and a retired file are gone, checks the installed executable and the Start menu target, then starts the app and removes the MSI. Preferences must survive both upgrade and removal. A Win+E opt-in must survive an upgrade and disappear on uninstall.
 - Ubuntu 24.04 x64 tests on Vulkan, starts an X11 window under Xvfb, builds a tarball and a Debian package, verifies the desktop entry, then installs, launches and removes the package on the hosted runner. The Debian package installs to `/opt/vena` with a `/usr/bin/vena` symlink.
 - Apple silicon macOS 15 runs the native tests, builds the app bundle, and checks its ad-hoc signature, icon and executable after unzipping.
 

@@ -9,12 +9,22 @@ import tempfile
 from smoke import ROOT, run
 
 
-def trial(exe, mode, path):
-    raw = run(exe, mode, path, threads=8)
+def trial(exe, mode, path, *, fixed=True):
+    flags = ["--fixed-viewport"] if fixed and mode=="--bench-library" else []
+    raw = run(exe, mode, *flags, path, threads=8)
     values = {k:int(v) for k,v in re.findall(r"(\w+)=(\d+)",raw)}
     if mode == "--bench-library":
         assert values["entries"] == values["covered"] == values["last"] == 256, raw
-        assert values["visible"] == values["shown"] == 48, raw
+        w, h = values["view_width"], values["view_height"]
+        if fixed:
+            assert (w,h) == (1200,750), raw
+        space = w - (156 if w>=718 else 0) - 2
+        preview = max(242,min(420,w/4))+1 if space>=760 else 0
+        capacity = max(1,int((space-preview-14)//120)) * max(1,(h-107)//80)
+        assert values["slots_visible"] == capacity, raw
+        assert values["visible"] == values["shown"] == min(capacity,256), raw
+        if fixed:
+            assert values["shown"] == 48, raw
         assert values["decoded"] >= 256 and values["shown_cells"] >= 256, raw
         assert values["missing_cells"] == values["failed"] == values["fallback"] == 0, raw
     else:
@@ -48,6 +58,10 @@ def summarize(exe):
             samples = [trial(exe, mode, directory) for _ in range(3)]
             for key, label in metrics.items():
                 rows.append(f"| {label} | {median(s[key] for s in samples)/1000:.2f} ms |")
+        if sys.platform=="win32":
+            desktop = trial(exe,"--bench-library",media,fixed=False)
+            rows.extend(["", f"Also covered 256 images in a real hidden {desktop['view_width']} × "
+                f"{desktop['view_height']} window with {desktop['shown']} thumbnails on the first page."])
         message = "\n".join(rows)+"\n"
         print(message,flush=True)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
