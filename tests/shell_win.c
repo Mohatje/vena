@@ -11,6 +11,39 @@ uint64_t blood_ui_post_event(uint64_t host,uint64_t kind,uint64_t mods,int64_t x
     return 1;
 }
 
+
+static void test_popup(const uint8_t *paths,size_t n,UINT flags) {
+    IShellItemArray *items=NULL;
+    IContextMenu *menu=NULL;
+    assert(SUCCEEDED(shell_items(paths,n,&items)));
+    assert(SUCCEEDED(context_for(items,flags,&menu)) && menu);
+    HMENU popup=CreatePopupMenu();
+    assert(popup);
+    const uint8_t commands[]="Open in new tab\tCtrl+Enter\0Copy path\0Pin folder";
+    assert(SUCCEEDED(populate_menu(menu,popup,flags,commands,sizeof(commands)-1)));
+    int total=GetMenuItemCount(popup);
+    assert(total>2);
+    HMENU extra=GetSubMenu(popup,total-1);
+    assert(extra && GetMenuItemCount(extra)==3 && GetMenuItemID(extra,0)==APP_FIRST);
+    assert(app_verb(menu,GetMenuItemID(extra,2),flags)==APP_FIRST+2);
+    assert(!app_verb(menu,0,flags));
+    printf("Shell popup flags %u has %d Windows slots and %d Vena entries\n",flags,total-2,GetMenuItemCount(extra));
+    DestroyMenu(popup);
+    IContextMenu_Release(menu);
+    IShellItemArray_Release(items);
+}
+
+static void test_location(const char *relative) {
+    wchar_t *absolute=absolute_path((const uint8_t*)relative,strlen(relative));
+    assert(absolute);
+    uint8_t path[32768];
+    size_t n=utf8(absolute,path,sizeof(path));
+    free(absolute);
+    assert(n);
+    test_popup(path,n,CON_BACKGROUND);
+    test_popup(path,n,CON_DIRECTORY);
+}
+
 int main(void) {
     HRESULT hr=OleInitialize(NULL);
     assert(SUCCEEDED(hr));
@@ -85,6 +118,10 @@ int main(void) {
     DestroyMenu(popup);
     IContextMenu_Release(menu);
     IShellItemArray_Release(items);
+    test_popup(paths,strlen((char*)paths),CON_RENAME);
+    test_popup(paths,count,CON_EXTENDED);
+    test_location("tests");
+    test_location("\\");
     clear_files();
     OleUninitialize();
     return 0;

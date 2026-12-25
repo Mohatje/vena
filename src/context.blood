@@ -1,0 +1,171 @@
+namespace vena
+
+// Only an explicit context request opens the Windows shell. The toolbar
+// actions and the portable menu remain available without shell integration.
+struct Popup {
+    kind:MenuTarget = .Item
+    path:str = ""
+    ready:bool = false
+    extended:bool = false
+    tab:u64 = 0
+    side:u64 = 0
+    selection:Vec<str> = []
+}
+
+priv fn request_context(mut s:State,kind:MenuTarget,keyboard:bool,extended:bool=false,move location:str="") {
+    if !(s.mode is .Browse | .Filter) {return}
+    if kind is .Item | .Folder && s.active().leaving() {s.say("Reading the destination");return}
+    s.pointer.armed=false
+    s.last_click=0
+    open_menu(mut s,kind,keyboard)
+    s.popup.extended=extended
+    s.popup.tab=s.tab
+    s.popup.side=s.side()
+    if kind is .Location | .File {s.popup.path=move location}
+    else if kind is .Folder {s.popup.path=s.active().path.clone()}
+    else {
+        let p=s.active()
+        if p.cursor<p.rows.len() && p.row(p.cursor).folder() && p.marked.len()<=1 {s.popup.path=p.target()}
+    }
+    if std.os.windows() && s.window.custom && !s.pointer.local_only {
+        if kind is .Item {s.popup.selection=s.active().selection()}
+        else {s.popup.selection.push(s.popup.path.clone())}
+        if s.popup.selection.is_empty() || s.popup.selection[0]=="" {return}
+        s.popup.ready=true
+        set_mode(mut s,.Browse)
+    }
+}
+
+fn location_choices(s:State) -> Vec<Choice> {
+    let v:Vec<Choice>=[]
+    if s.popup.kind is .Location {
+        v.push(Choice {label:"Open here",keys:"",act:.Open,icon:"right"})
+        v.push(Choice {label:"Open in new tab",keys:"",act:.NewTabHere,icon:"add"})
+        v.push(Choice {label:"Open in other pane",keys:"",act:.OtherLocation,icon:"split"})
+        v.push(Choice {label:pin_label(s,s.popup.path),keys:"",act:.Pin,icon:"pin"})
+    }
+    v.push(Choice {label:"Copy path",keys:"",act:.CopyPath,icon:"copy"})
+    v
+}
+fn pin_label(s:State,path:str) -> str {
+    for place in s.places {if place.path==path && place.pinned {return "Unpin folder"}}
+    "Pin folder"
+}
+fn shell_choices(s:State) -> Vec<Choice> {
+    let v:Vec<Choice>=[]
+    for c in context_choices(s) {
+        if c.act is .Open | .Shell | .Context | .Trash | .Copy | .Cut | .Rename {continue}
+        v.push(Choice {label:c.label.clone(),keys:c.keys.clone(),act:c.act,icon:c.icon.clone()})
+    }
+    if s.popup.kind is .Item && s.popup.path!="" {
+        v.push(Choice {label:"Open in other pane",keys:"",act:.OtherLocation,icon:"split"})
+        v.push(Choice {label:pin_label(s,s.popup.path),keys:"",act:.Pin,icon:"pin"})
+    }
+    if s.popup.kind is .Folder {v.push(Choice {label:"Copy folder path",keys:"",act:.CopyPath,icon:"copy"})}
+    v
+}
+fn open_other(mut s:State,move path:str) {
+    if path=="" {return}
+    let t=s.tab
+    if !s.split() {s.toggle_split()}
+    else {s.tabs[t].side=1-s.side()}
+    if s.split() {s.visit(move path)}
+}
+fn context_action(mut s:State,a:Action) {
+    let path=s.popup.path.clone()
+    let kind=s.popup.kind
+    if a is .OtherLocation {open_other(mut s,move path);return}
+    if path!="" && !(kind is .File) {
+        if a is .Pin {pin_path(mut s,move path);schedule_save(mut s);return}
+        if a is .NewTabHere {s.add_tab(move path);return}
+        if a is .Open {s.visit(move path);return}
+    }
+    if a is .CopyPath && !(kind is .Item) && path!="" {s.copy_text=move path;return}
+    act(mut s,a)
+}
+
+fn show_shell_menu(mut s:State) needs {Native} {
+    s.popup.ready=false
+    let paths=std.mem.replace(mut s.popup.selection,[])
+    if paths.is_empty() || s.popup.tab!=s.tab || s.popup.side!=s.side() {return}
+    if s.popup.kind is .Item && s.active().selection()!=paths {s.say("Selection changed · open the menu again");return}
+    if s.popup.kind is .Folder && s.active().path!=s.popup.path {return}
+    let choices=shell_choices(s)
+    let labels:Vec<str>=[]
+    for c in choices {
+        let label=if c.keys=="" {c.label.clone()} else {"${c.label}\t${c.keys}"}
+        labels.push(move label)
+    }
+    let flags=if s.popup.kind is .Folder {1u32}
+        else if s.popup.path!="" && !(s.popup.kind is .File) {2u32} else {0u32}
+    if s.popup.kind is .Item && paths.len()==1 {flags|=4}
+    if s.popup.extended {flags|=8}
+    let id=Native.context(std.text.join(paths,"\0"),std.text.join(labels,"\0"),flags,
+        (s.pointer.menu_x*16.0).to_i32(),(s.pointer.menu_y*16.0).to_i32())
+    let err=(id>>32).to_u32()
+    s.on_focus=true
+    if err!=0 {
+        if (id&1)==0 {set_mode(mut s,.Menu)}
+        s.say("Windows menu · ${os_error(err)}",true)
+        return
+    }
+    if id>=32768 && id<32768+choices.len() {context_action(mut s,choices[id-32768].act)}
+    else if id==36864 {context_action(mut s,.Open)}
+    else if id==36865 {act(mut s,.Rename)}
+    else if id==36866 {act(mut s,.Reload)}
+    else if id==36867 {act(mut s,.Paste)}
+}
+
+// Use the rectangles Blood actually presented. A scrolled sidebar or
+// shortened breadcrumb must act on the node under the pointer.
+fn location_event(mut s:State,scene:ui.Scene<Msg>,e:ui.engine.HostEvent) -> bool {
+    if !(s.mode is .Browse | .Filter) {return false}
+    let x=e.a.to_f32()/16.0
+    let y=e.b.to_f32()/16.0
+    let m=layout(s,false)
+    if y>=s.height-BOTTOM {return false}
+    let sidebar=x<m.start && y>=TOP && y<s.height-BOTTOM-28.0
+    let inspector=m.peek>0.0 && x>=m.start+m.pane+EDGE
+    let tab=y<TOP && e.kind==202
+    let bar=y>=TOP && y<TOP+PATH_H
+    if !sidebar && !bar && !tab && !inspector {return false}
+    let .Some(block)=scene.routing.displayed.block else {return false}
+    let displayed=scene.bindings[block]
+    let path=""
+    let file=false
+    for action in displayed.actions {
+        let msg=displayed.msgs[action.msg.to_u64()]
+        if !(msg is .Place(_) | .Crumb(_,_) | .SelectTab(_) | .Child(_,_)) {continue}
+        if scene.rect_of(ui.Id {bits:action.key}) is .Some(rect) && rect.contains(x,y) {
+            if sidebar && msg is .Place(place) && place<s.places.len() {
+                path=s.places[place].path.clone()
+            } else if bar && msg is .Crumb(_,dir) {
+                path=dir.clone()
+            } else if tab && msg is .SelectTab(t) && t<s.tabs.len() {
+                path=s.tabs[t].panes[s.tabs[t].side].path.clone()
+            } else if inspector && msg is .Child(id,j) && id==s.inspect.id && j<s.inspect.view.children.len() {
+                let child=s.inspect.view.children[j]
+                file=!child.folder()
+                path=join(s.inspect.path,child.name)
+            }
+            if path!="" {break}
+        }
+    }
+    if path=="" {return false}
+    if s.mode is .Filter {set_mode(mut s,.Browse)}
+    s.pointer_x=x
+    s.pointer_y=y
+    s.jump=NameJump {}
+    if e.kind==203 {
+        if !file {s.add_tab(move path)}
+    } else if e.kind==202 {
+        request_context(mut s,if file {.File} else {.Location},false,e.mods!=0,move path)
+    } else if !file && e.kind==207 {
+        s.pointer.drop=move path
+        s.pointer.drop_move=e.mods!=0
+    } else if !file && e.kind==206 && !s.transfer.active {
+        s.transfer.paste=move path
+        s.transfer.drop=true
+    }
+    true
+}

@@ -11,12 +11,16 @@ struct Settings {
     compact: bool = true
     hidden: bool = false
     grid: bool = false
+    type_select: bool = true
+    zoom: u64 = 100
     width: u64 = 1200
     height: u64 = 750
 }
 fn settings(s:State) -> Settings {
     let prefs=Settings {theme:s.theme.clone(),sidebar:s.bar,preview:s.peek,compact:s.compact,
-        hidden:s.hidden,grid:s.default_grid,width:s.width.to_u64(),height:s.height.to_u64()}
+        hidden:s.hidden,grid:s.default_grid,type_select:s.type_select,zoom:s.zoom,
+        width:(s.width*s.window.applied.to_f32()/100.0+0.5).to_u64(),
+        height:(s.height*s.window.applied.to_f32()/100.0+0.5).to_u64()}
     for place in s.places {if place.pinned {prefs.pins.push(place.path.clone())}}
     prefs
 }
@@ -30,6 +34,8 @@ fn apply_settings(mut s:State,p:Settings) {
     s.bar=p.sidebar
     s.hidden=p.hidden
     s.compact=p.compact
+    s.type_select=p.type_select
+    s.zoom=std.num.clamp(p.zoom,75u64,160u64)
     s.default_grid=p.grid
     s.tabs[0].panes[0].grid=p.grid
     s.width=std.num.clamp(p.width,590u64,3840u64).to_f32()

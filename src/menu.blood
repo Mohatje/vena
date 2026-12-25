@@ -1,10 +1,11 @@
 namespace vena
 
 fn context_choices(s:State) -> Vec<Choice> {
+    if s.popup.kind is .Location | .File {return location_choices(s)}
     let v:Vec<Choice>=[]
     if s.transfer.background {
         v.push(Choice {label:"New folder",keys:"Ctrl Shift N",act:.Create,icon:"folder"})
-        v.push(Choice {label:"New file",keys:"a",act:.CreateFile,icon:"document"})
+        v.push(Choice {label:"New file",keys:"Ctrl N",act:.CreateFile,icon:"document"})
         v.push(Choice {label:"Paste",keys:"Ctrl V",act:.Paste,icon:"paste"})
         if !s.active().rows.is_empty() {v.push(Choice {label:"Selection actions",keys:"Shift F10",act:.Context,icon:"list"})}
         v.push(Choice {label:"Refresh",keys:"F5",act:.Reload,icon:"refresh"})
@@ -30,13 +31,15 @@ fn context_choices(s:State) -> Vec<Choice> {
     }
     v
 }
-@derive(Copy,Eq) enum MenuTarget { Folder, Item }
+@derive(Copy,Eq) enum MenuTarget { Folder, Item, Location, File }
 fn open_menu(mut s:State,target:MenuTarget,keyboard:bool) {
     if !(s.mode is .Browse | .Filter) {return}
     let m=layout(s,s.active().grid)
+    s.popup=Popup {kind:target}
     let p=s.active()
-    let x=m.start+(m.pane+EDGE)*s.side().to_f32()+55.0
-    let row=if p.cursor>=p.top {(p.cursor-p.top)/m.cols}else{0u64}
+    let offset=if p.cursor>=p.top {p.cursor-p.top} else {0u64}
+    let x=m.start+(m.pane+EDGE)*s.side().to_f32()+55.0+(offset%m.cols).to_f32()*(m.pane-14.0)/m.cols.to_f32()
+    let row=std.num.min(offset/m.cols,m.lines-1)
     s.pointer.menu_x=if keyboard {x}else{s.pointer_x}
     s.pointer.menu_y=if keyboard {TOP+PATH_H+LABEL_H+m.row*(1.0+row.to_f32())}else{s.pointer_y}
     s.transfer.background=target is .Folder

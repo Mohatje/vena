@@ -12,7 +12,7 @@ fn tool_hint(key:str,shape:str) -> str {
     if key=="peek" {return "Preview     F3"}
     if key=="back" {return "Back     Alt ←"}
     if key=="forward" {return "Forward     Alt →"}
-    if key=="up" {return "Parent folder     h"}
+    if key=="up" {return "Parent folder     Alt ↑"}
     if key=="filter" {return "Filter names     /"}
     if key=="search" {return "Search subfolders     $mod F"}
     if key=="unfilter" || key=="exit" {return "Clear filter     Esc"}
@@ -40,7 +40,6 @@ fn tool(mut v:ui.View<Msg>,key:str,shape:str,move click:Msg,k:Ink,tone:ToolTone 
     v.on_input(|move e| tool_input(key,shape,e))
 }
 
-fn tab_space(s:State,m:Layout) -> f32 {s.width-m.side-(if s.width>900.0 {288.0}else{215.0})}
 fn tab_capacity(s:State,m:Layout) -> u64 {std.num.max(1u64,(tab_space(s,m)/106.0).to_u64())}
 fn tab_width(s:State,m:Layout) -> f32 {
     let count=std.num.min(tab_capacity(s,m),s.tabs.len())
@@ -82,7 +81,7 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
         v.space()
         if s.width>900.0 {
             let bg = v.style(ui.Style{radius:2.0,hover_bg:.Some(k.hover)})
-            v.row("command",ui.Box{w:.Hug,h:.Fixed(23.0),align:.Center,gap:7.0,pad:ui.Insets.xy(9.0,0.0),style:bg}) { mut v =>
+            v.row("command",ui.Box{w:.Fixed(126.0),h:.Fixed(23.0),align:.Center,gap:7.0,pad:ui.Insets.xy(9.0,0.0),style:bg}) { mut v =>
                 v.on_click(.Do(.Commands))
                 txt(mut v,"label","Commands",k.muted,12.5)
                 keycap(mut v,"mod",if std.os.macos() { "⌘ P" } else { "Ctrl P" },k)
@@ -90,6 +89,7 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
         } else { tool(mut v,"command","more",.Do(.Commands),k) }
         tool(mut v,"split","split",.Do(.Split),k,active_tone(s.split()))
         tool(mut v,"peek","peek",.Do(.Preview),k,active_tone(m.peek>0.0))
+        if s.window.custom {window_buttons(s,mut v,k)}
     }
 }
 
@@ -128,7 +128,7 @@ fn places(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                         line_text(mut v,"name",p.name,.Fill,if active{k.text}else{k.normal},12.5,if active{ui.FACE_MEDIUM}else{ui.FACE_REGULAR})
                         if p.pinned {pin_index+=1}
                         let hint=if p.pinned && pin_index<=9 {"g $pin_index"} else if p.icon=="home" {"g h"} else if p.icon=="download" {"g d"} else if p.icon=="desktop" {"g e"} else {""}
-                        if hint!="" { txt(mut v,"key",hint,k.quiet,11.0,ui.FACE_MONO) }
+                        if !s.type_select && hint!="" { txt(mut v,"key",hint,k.quiet,11.0,ui.FACE_MONO) }
                     }
                 }
             }
@@ -466,6 +466,11 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             txt(mut v,"abort","Esc   Cancel",k.accent,11.5,ui.FACE_MEDIUM)
             v.on_click(.Do(.Clear))
         }
+        else if s.jump.until_ms!=0 {
+            let label=if s.jump.query=="" {"Jump to name…"} else if s.jump.found {"Jump   ${s.jump.query}"} else {"No match   ${s.jump.query}"}
+            line_text(mut v,"jump",label,.Fill,if s.jump.found {k.text} else {k.accent},12.5,ui.FACE_MEDIUM)
+            txt(mut v,"exit","Esc   Clear",k.quiet,11.5)
+        }
         else if s.notice!="" { line_text(mut v,"notice",s.notice,.Fill,if s.problem{k.accent}else{k.normal},12.5) }
         else if s.prefix!="" { line_text(mut v,"prefix",if s.prefix=="g" {"g    Top      h    Home      d    Downloads      e    Desktop"}else{"n    Name       t    Type       m    Modified       s    Size"},.Fill,k.accent,12.0) }
         else if s.hover_note!="" && s.mode is .Browse {line_text(mut v,"shortcut",s.hover_note,.Fill,k.normal,12.0)}
@@ -482,10 +487,16 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             if s.width>=850.0 {
                 txt(mut v,"mark","Space   Mark",k.quiet,12.0)
                 txt(mut v,"filter","/   Filter",k.quiet,12.0)
-                txt(mut v,"jump","g   Go",k.quiet,12.0)
+                if !s.type_select { txt(mut v,"jump","g   Go",k.quiet,12.0) }
             }
-            txt(mut v,"help","?   Commands",k.muted,11.5)
-            v.on_click(.Do(.Commands))
+            v.row("keys",ui.Box{w:.Hug,h:.Fill,align:.Center,pad:ui.Insets.xy(4.0,0.0),style:v.style(ui.Style{hover_bg:.Some(k.hover)})}) { mut v =>
+                v.on_click(.Do(.Typing))
+                txt(mut v,"label",if s.type_select {"F8   Type"}else{"F8   Vim"},k.muted,11.5)
+            }
+            v.row("help",ui.Box{w:.Hug,h:.Fill,align:.Center}) { mut v =>
+                v.on_click(.Do(.Commands))
+                txt(mut v,"label","?   Commands",k.muted,11.5)
+            }
         }
     }
 }

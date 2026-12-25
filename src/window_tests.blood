@@ -24,7 +24,7 @@ fn click(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,x:i32,y:i32,mods:u32=0
 }
 test "desktop frame routes mouse presses, keyboard chords, text focus and fields" {
     provide { Native, ui.WindowHost } {
-        let s=State {now_ms:1000}
+        let s=State {type_select:false,now_ms:1000}
         s.visit("fixture")
         assert s.tabs[0].panes[0].finish(1,sample(),false)
         let sh=ui.Window.open(s.width,s.height,"Vena test",.Dark,.Headless {scale:.Scale1x})

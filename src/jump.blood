@@ -1,0 +1,84 @@
+namespace vena
+
+// A name jump only moves the cursor. The listing, filter and sort stay put.
+// The same input path handles direct typing and one-off jumps in Vim mode.
+struct NameJump {
+    query:str = ""
+    found:bool = false
+    until_ms:u64 = 0
+}
+
+fn start_jump(mut s:State) {
+    s.prefix=""
+    s.count=0
+    s.jump=NameJump {until_ms:s.now_ms+1800}
+}
+
+fn jump_match(p:Pane,i:u64,q:str) -> bool {
+    if i>=p.rows.len() {return false}
+    let key=p.row(i).key
+    if p.search!="" {
+        let last=std.text.rfind(key,sep()) ?? key.len()
+        if last==key.len() {return key.starts_with(q)}
+        let matches=key[last+1..key.len()].starts_with(q)
+        return matches
+    }
+    key.starts_with(q)
+}
+
+fn jump_to_name(mut s:State,move query:str,next:bool) {
+    let n=s.active().rows.len()
+    let begin=if next {s.active().cursor+1} else {s.active().cursor}
+    let needle=lower(query)
+    s.jump=NameJump {query,until_ms:s.now_ms+1250}
+    for offset in 0..n {
+        let i=begin+offset
+        if i>=n {i-=n}
+        if jump_match(s.active(),i,needle) {
+            let at=i.to_i64()-s.active().cursor.to_i64()
+            let keep=if s.type_select {Selection.Replace} else {Selection.Keep}
+            move_cursor(mut s,at,keep)
+            s.jump.found=true
+            return
+        }
+    }
+}
+
+fn jump_char(mut s:State,ch:u32) {
+    let letter=std.text.from_scalar(ch)
+    let previous=s.jump.query
+    if previous.len()>=256 {return}
+    let cycle=previous!="" && lower(previous)==lower(letter)
+    let next=if cycle {letter.clone()} else {"$previous$letter"}
+    let first=cycle || previous==""
+    jump_to_name(mut s,move next,first)
+}
+
+fn jump_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
+    if s.jump.until_ms==0 {return false}
+    if mods.cmd || mods.opt {s.jump=NameJump {};return false}
+    if key==ui.engine.HOST_KEY_ESCAPE {s.jump=NameJump {};return true}
+    if key==ui.engine.HOST_KEY_BACKSPACE {
+        let end=s.jump.query.len()
+        if end!=0 {
+            end-=1
+            while end>0 && (s.jump.query.byte(end)&192)==128 {end-=1}
+        }
+        if end==0 {s.jump=NameJump {}}
+        else {
+            let q=s.jump.query[0..end].clone()
+            jump_to_name(mut s,move q,false)
+        }
+        return true
+    }
+    if key==ui.engine.HOST_KEY_SPACE {jump_char(mut s,' ');return true}
+    if key==ui.engine.HOST_KEY_ENTER {
+        let ok=s.jump.found && jump_match(s.active(),s.active().cursor,lower(s.jump.query))
+        if !ok {return true}
+        s.jump=NameJump {}
+        return false
+    }
+    // A printable keydown precedes its text event on some backends.
+    if key>=ui.engine.HOST_KEY_UP {s.jump=NameJump {}}
+    false
+}

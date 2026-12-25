@@ -2,8 +2,8 @@ namespace vena
 
 @derive(Copy,Eq)
 enum Action {
-    Up, Back, Forward, Reload, Open, Path, Filter, Search, Commands, Hide
-    Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme
+    Up, Back, Forward, Reload, Open, Path, Filter, Search, Commands, Hide, OtherLocation
+    Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     NewTab, CloseTab, NextTab, PreviousTab, OtherSide, NewTabHere
     SortName, SortType, SortDate, SortSize, SelectAll, Clear, Mark, Pin, CopyPath
     Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, CopyOther, MoveOther, Reveal
@@ -16,25 +16,25 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Filter this folder", keys:"/", act:.Filter, icon:"filter" },
         Choice { label:"Search subfolders", keys:"Ctrl F", act:.Search, icon:"search" },
         Choice { label:"New folder", keys:"Ctrl Shift N", act:.Create, icon:"add" },
-        Choice { label:"New file", keys:"a", act:.CreateFile, icon:"document" },
+        Choice { label:"New file", keys:"Ctrl N", act:.CreateFile, icon:"document" },
         Choice { label:"Toggle split panes", keys:"Ctrl \\", act:.Split, icon:"split" },
         Choice { label:"Toggle preview", keys:"F3", act:.Preview, icon:"peek" },
         Choice { label:"Pin or unpin this folder", keys:"Ctrl D", act:.Pin, icon:"pin" },
-        Choice { label:"Toggle hidden items", keys:".", act:.Hide },
+        Choice { label:"Toggle hidden items", keys:"Ctrl H", act:.Hide },
         Choice { label:"Switch grid / details", keys:"Ctrl 2 / 1", act:.Grid, icon:"grid" },
         Choice { label:"Toggle compact rows", keys:"", act:.Compact, icon:"list" },
         Choice { label:"Toggle sidebar", keys:"Ctrl B", act:.Sidebar, icon:"sidebar" },
         Choice { label:"Switch light / dark", keys:"", act:.Theme },
         Choice { label:"Follow system theme", keys:"", act:.SystemTheme },
-        Choice { label:"Sort by name", keys:", n", act:.SortName },
-        Choice { label:"Sort by type", keys:", t", act:.SortType },
-        Choice { label:"Sort by date modified", keys:", m", act:.SortDate },
-        Choice { label:"Sort by size", keys:", s", act:.SortSize },
+        Choice { label:"Sort by name", keys:"", act:.SortName },
+        Choice { label:"Sort by type", keys:"", act:.SortType },
+        Choice { label:"Sort by date modified", keys:"", act:.SortDate },
+        Choice { label:"Sort by size", keys:"", act:.SortSize },
         Choice { label:"New tab", keys:"Ctrl T", act:.NewTab, icon:"add" },
         Choice { label:"Open folder in new tab", keys:"Ctrl Enter", act:.NewTabHere },
         Choice { label:"Close tab", keys:"Ctrl W", act:.CloseTab },
         Choice { label:"Refresh", keys:"F5", act:.Reload,icon:"refresh" },
-        Choice { label:"Parent folder", keys:"h", act:.Up, icon:"up" },
+        Choice { label:"Parent folder", keys:"Backspace", act:.Up, icon:"up" },
         Choice { label:"Open selection", keys:"Enter", act:.Open,icon:"right" },
         Choice { label:"Rename", keys:"F2", act:.Rename,icon:"rename" },
         Choice { label:"Copy file paths", keys:"Ctrl Shift C", act:.CopyPath,icon:"copy" },
@@ -51,7 +51,12 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Next tab", keys:"Ctrl Tab", act:.NextTab },
         Choice { label:"Previous tab", keys:"Ctrl Shift Tab", act:.PreviousTab },
         Choice { label:"Back", keys:"Alt Left", act:.Back, icon:"left" },
-        Choice { label:"Forward", keys:"Alt Right", act:.Forward, icon:"right" }
+        Choice { label:"Forward", keys:"Alt Right", act:.Forward, icon:"right" },
+        Choice { label:"Switch type to select / Vim keys", keys:"F8", act:.Typing, icon:"list" },
+        Choice { label:"Jump to a name", keys:";", act:.Jump, icon:"search" },
+        Choice { label:"Zoom in", keys:"Ctrl +", act:.ZoomIn, icon:"add" },
+        Choice { label:"Zoom out", keys:"Ctrl -", act:.ZoomOut, icon:"minimize" },
+        Choice { label:"Reset zoom", keys:"Ctrl 0", act:.ZoomReset, icon:"maximize" }
     ]
 }
 
@@ -69,6 +74,7 @@ fn filtered_commands(q:str) -> Vec<Choice> {
 
 enum Msg {
     Do(Action)
+    Window(u32)
     Hover(str)
     InPane(u64,Action)
     Place(u64)
@@ -94,6 +100,7 @@ fn set_mode(mut s:State, mode:Mode, value:str="") {
     }
     s.completion=Completion {}
     s.hover_note=""
+    s.jump=NameJump {}
     s.mode = mode
     s.choice = 0
     s.edit.set(value)
@@ -134,7 +141,7 @@ fn submit_mode(mut s:State) {
         if s.choice < cmds.len() {
             let item = cmds[s.choice].act
             set_mode(mut s,.Browse)
-            act(mut s,item)
+            if mode is .Menu {context_action(mut s,item)} else {act(mut s,item)}
         }
     } else if mode is .Path {
         if value.trim()=="" { return }
@@ -202,8 +209,7 @@ fn clear_selection(mut s:State) {
     } else if s.active().search!="" { s.history(true) }
     else { s.notice=""; s.tabs[t].panes[i].fault="" }
 }
-fn toggle_pin(mut s:State) {
-    let path=s.active().path.clone()
+fn pin_path(mut s:State,move path:str) {
     if path=="" { return }
     for i in 0..s.places.len() {
         if s.places[i].path==path {
@@ -219,6 +225,7 @@ fn toggle_pin(mut s:State) {
 }
 
 fn act(mut s:State,a:Action) {
+    s.jump=NameJump {}
     let t=s.tab
     let i=s.side()
     let n=s.tabs.len()
@@ -254,6 +261,19 @@ fn act(mut s:State,a:Action) {
             }
             s.say(if s.hidden { "Showing hidden items" } else { "Hidden items off" })
         }
+        .ZoomIn | .ZoomOut | .ZoomReset => {
+            zoom_step(mut s,if a is .ZoomIn {1i32} else if a is .ZoomOut {-1i32} else {0i32})
+            s.say("Zoom   ${s.zoom}%")
+            schedule_save(mut s)
+        }
+        .Jump => start_jump(mut s)
+        .Typing => {
+            s.type_select=!s.type_select
+            s.count=0
+            s.prefix=""
+            s.say(if s.type_select {"Type to select a name   ·   F8 for Vim keys"} else {"Vim keys   ·   ; to jump by name   ·   F8 for typing"})
+            schedule_save(mut s)
+        }
         .Sidebar => s.bar=!s.bar
         .Split => s.toggle_split()
         .Preview => { if s.split() { s.toggle_split(); s.peek=true } else { s.peek=!s.peek } }
@@ -281,7 +301,8 @@ fn act(mut s:State,a:Action) {
             s.tabs[t].panes[i].mark(at)
             move_cursor(mut s,1,.Keep)
         }
-        .Pin => toggle_pin(mut s)
+        .Pin => {let path=s.active().path.clone();pin_path(mut s,move path)}
+        .OtherLocation => {let path=s.active().target();open_other(mut s,move path)}
         .CopyPath => {
             let items=s.active().selection()
             s.copy_text=if items.is_empty() { s.active().path.clone() } else { std.text.join(items,"\n") }
@@ -323,7 +344,7 @@ fn act(mut s:State,a:Action) {
             s.pointer.menu_x=s.pointer_x-233.0
             s.pointer.menu_y=TOP+PATH_H
         }
-        .Context => open_menu(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
+        .Context => request_context(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
         .Shell | .Copy | .Paste | .Cut | .Undo => file_action(mut s,a)
     }
     if a is .Grid {s.default_grid=s.active().grid}
@@ -349,6 +370,7 @@ impl ui.App<Msg> for State {
     fn on(mut s:State,msg:Msg,mut _cmds:ui.Cmds<Msg>) {
         match msg {
             .Do(a) => act(mut s,a)
+            .Window(id) => s.window.command=id
             .Hover(label) => s.hover_note=label.clone()
             .InPane(side,a) => { let t=s.tab; s.tabs[t].side=side; act(mut s,a) }
             .Place(i) => {

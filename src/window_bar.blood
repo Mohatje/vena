@@ -1,0 +1,111 @@
+namespace vena
+
+const CAPTION_BUTTON:f32=43.0
+const CAPTION_EVENT:u32=212
+@derive(Copy)
+struct WindowBar {
+    custom:bool = false
+    maximized:bool = false
+    hover:bool = false
+    down:bool = false
+    command:u32 = 0
+    applied:u64 = 100
+    left:i32 = -1
+    right:i32 = -1
+    logo:i32 = -1
+    scale:u64 = 0
+}
+fn tab_start(m:Layout) -> f32 {if m.side>0.0 {m.side+EDGE} else {26.0}}
+fn tool_reserve(s:State) -> f32 {
+    let controls=if s.window.custom {CAPTION_BUTTON*3.0+2.0} else {0.0f32}
+    controls+(if s.width>900.0 {178.0} else {75.0})
+}
+fn tab_space(s:State,m:Layout) -> f32 {
+    // Keep an empty stretch for dragging even when tabs overflow.
+    let reserve=if s.window.custom {92.0f32} else {72.0f32}
+    std.num.max(98.0f32,s.width-tab_start(m)-tool_reserve(s)-reserve)
+}
+fn tab_at(s:State,m:Layout,x:f32) -> Option<u64> {
+    let start=tab_start(m)
+    if x<start {return .None}
+    let cap=tab_capacity(s,m)
+    let first=if s.tab<cap {0u64} else {s.tab+1-cap}
+    let index=((x-start)/(tab_width(s,m)+2.0)).to_u64()
+    if index<cap && first+index<s.tabs.len() {.Some(first+index)} else {.None}
+}
+fn sync_caption(mut s:State) needs {Native} {
+    if !s.window.custom {return}
+    let m=layout(s,false)
+    let count=std.num.min(s.tabs.len(),tab_capacity(s,m))
+    let overflow=if s.tabs.len()>count {53.0f32} else {0.0f32}
+    let last=tab_start(m)+(tab_width(s,m)+2.0)*count.to_f32()+25.0+overflow
+    let left=(last*16.0).to_i32()
+    let right=((tool_reserve(s)+2.0)*16.0).to_i32()
+    let logo=if m.side>0.0 {((m.side-34.0)*16.0).to_i32()} else {0i32}
+    if s.window.left==left && s.window.right==right && s.window.logo==logo && s.window.scale==s.window.applied {return}
+    s.window.left=left
+    s.window.right=right
+    s.window.logo=logo
+    s.window.scale=s.window.applied
+    let flags=Native.caption(left,right,logo,(TOP*16.0).to_i32(),(CAPTION_BUTTON*16.0).to_i32(),s.window.applied.to_u32())
+    s.window.custom=flags!=0
+    s.window.maximized=(flags&2)!=0
+}
+fn caption_button(s:State,mut v:ui.View<Msg>,shape:str,id:u32,k:Ink) {
+    let close=id==3
+    let hot=if close {rgb(0xd63842)} else {k.hover}
+    let bg:Option<ui.Color>=if id==2 && s.window.hover {.Some(if s.window.down {k.cursor} else {hot})} else {Option<ui.Color>.None}
+    let style=v.style(ui.Style {bg,hover_bg:.Some(hot),pressed_bg:.Some(if close {rgb(0xb72331)} else {k.cursor})})
+    v.row(shape,ui.Box{w:.Fixed(CAPTION_BUTTON),h:.Fixed(TOP),align:.Center,justify:.Center,style}) {mut v =>
+        v.on_click(.Window(id))
+        icon(mut v,"icon",shape,k.normal,16.0)
+    }
+}
+fn window_buttons(s:State,mut v:ui.View<Msg>,k:Ink) {
+    v.row("caption",ui.Box{w:.Fixed(CAPTION_BUTTON*3.0),h:.Fixed(TOP),gap:0.0}) {mut v =>
+        caption_button(s,mut v,"minimize",1,k)
+        caption_button(s,mut v,if s.window.maximized {"restore"} else {"maximize"},2,k)
+        caption_button(s,mut v,"close-window",3,k)
+    }
+}
+fn zoom_step(mut s:State,change:i32) {
+    let steps=[75u64,80u64,90u64,100u64,110u64,125u64,140u64,150u64,160u64]
+    if change==0 {s.zoom=100}
+    if change>0 {
+        for amount in steps {
+            if amount>s.zoom {s.zoom=amount;break}
+        }
+    }
+    if change<0 {
+        let target=75u64
+        for amount in steps {
+            if amount>=s.zoom {break}
+            target=amount
+        }
+        s.zoom=target
+    }
+}
+fn zoom_window(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) needs {ui.WindowHost,Native} {
+    if s.zoom==s.window.applied {return}
+    let before=s.window.applied
+    let w=(s.width*before.to_f32()/s.zoom.to_f32()+0.5).to_u32()
+    let h=(s.height*before.to_f32()/s.zoom.to_f32()+0.5).to_u32()
+    if w<590 || h<360 {
+        s.zoom=before
+        s.say("Enlarge the window to zoom in")
+        return
+    }
+    if s.window.custom {Native.window_action(4)}
+    let ok=sh.set_ui_scale(s.zoom*10)
+    if ok {sh.set_logical_size(w,h)}
+    if s.window.custom {Native.window_action(5)}
+    if !ok {
+        s.zoom=before
+        s.say("Zoom is unavailable on this display",true)
+        return
+    }
+    s.window.applied=s.zoom
+    let e=ui.engine.HostEvent {kind:ui.engine.EV_RESIZE,mods:0,a:(w*16).to_i32(),b:(h*16).to_i32(),t_ns:std.perf.now_ns()}
+    route(mut s,sh,mut scene,e)
+    scene.invalidate()
+}

@@ -116,6 +116,16 @@ fn glyph(mut c: ui.canvas.Ctx, name: str, a: ui.Color, k:f32) {
     else if name=="add" {
         path_stroke(mut c,[5,12,19,12],a,k)
         path_stroke(mut c,[12,5,12,19],a,k)
+    } else if name=="minimize" {
+        path_stroke(mut c,[4,13,20,13],a,k,1.65)
+    } else if name=="maximize" {
+        path_stroke(mut c,[5,5,19,5,19,19,5,19,5,5],a,k,1.65)
+    } else if name=="restore" {
+        path_stroke(mut c,[4,8,16,8,16,20,4,20,4,8],a,k,1.65)
+        path_stroke(mut c,[8,8,8,4,20,4,20,16,16,16],a,k,1.65)
+    } else if name=="close-window" {
+        path_stroke(mut c,[5,5,19,19],a,k,1.7)
+        path_stroke(mut c,[5,19,19,5],a,k,1.7)
     } else if name=="close" {
         path_stroke(mut c,[6,6,18,18],a,k,2.0)
         path_stroke(mut c,[6,18,18,6],a,k,2.0)

@@ -1,0 +1,171 @@
+namespace vena
+
+test "tile motions follow arrows, accept a count, repeat and never open a file" {
+    let s=State {type_select:false}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(90),false)
+    act(mut s,.Grid)
+    let cols=layout(s,true).cols
+    assert cols>1
+    assert text_key(mut s,'l') && s.active().cursor==1
+    assert text_key(mut s,'j') && s.active().cursor==1+cols
+    assert action_key(mut s,ui.engine.HOST_KEY_UP,ui.Mods {}) && s.active().cursor==1
+    assert text_key(mut s,'3') && text_key(mut s,'l') && s.active().cursor==4
+    assert text_key(mut s,'2') && text_key(mut s,'h') && s.active().cursor==2
+    let repeated=ui.engine.HostEvent {kind:ui.engine.EV_TEXT,mods:ui.engine.MOD_REPEAT,a:0,b:104,t_ns:0}
+    assert consume(mut s,repeated) && s.active().cursor==1
+    assert action_key(mut s,ui.engine.HOST_KEY_LEFT,ui.Mods {}) && s.active().cursor==0
+    assert text_key(mut s,'h') && s.active().cursor==0
+    assert text_key(mut s,'G') && text_key(mut s,'l') && s.active().cursor==89
+    assert s.active().pending.id==0 && s.open_target==""
+    act(mut s,.Grid)
+    assert text_key(mut s,'l') && s.open_target!=""
+}
+
+priv fn typed(mut s:State,ch:u32) -> bool {
+    consume(mut s,ui.engine.HostEvent {kind:ui.engine.EV_TEXT,mods:0,a:0,b:ch.to_i32(),t_ns:0})
+}
+
+test "typing selects, cycles, corrects a prefix and opens the match in one Enter" {
+    let s=State {type_select:true,now_ms:1000}
+    let list=Listing {}
+    for name in ["Alpha","Hotel","House","Kit","Languages","Zèbre"] {
+        list.files.push(Entry {name:name.clone(),key:lower(name),flags:1})
+    }
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,move list,false)
+    assert typed(mut s,'H') && s.active().name()=="Hotel"
+    assert typed(mut s,'h') && s.active().name()=="House"
+    assert typed(mut s,'h') && s.active().name()=="Hotel"
+    assert typed(mut s,'o') && typed(mut s,'u') && s.active().name()=="House"
+    assert s.active().filter=="" && s.active().rows.len()==6
+    assert typed(mut s,'x') && !s.jump.found
+    assert action_key(mut s,ui.engine.HOST_KEY_ENTER,ui.Mods {}) && s.active().pending.id==0
+    assert action_key(mut s,ui.engine.HOST_KEY_BACKSPACE,ui.Mods {}) && s.jump.found
+    assert action_key(mut s,ui.engine.HOST_KEY_ESCAPE,ui.Mods {}) && s.jump.until_ms==0
+    assert typed(mut s,'z') && typed(mut s,232) && s.jump.found
+    assert action_key(mut s,ui.engine.HOST_KEY_BACKSPACE,ui.Mods {}) && s.jump.query=="z"
+    assert action_key(mut s,ui.engine.HOST_KEY_F8,ui.Mods {}) && !s.type_select
+    assert typed(mut s,'k') && s.active().name()=="Languages"
+    assert typed(mut s,';') && typed(mut s,'k') && s.active().name()=="Kit"
+    assert action_key(mut s,ui.engine.HOST_KEY_ENTER,ui.Mods {}) && s.active().pending.to.path==join("fixtures","Kit")
+}
+
+test "Vena 0.1.1 preferences still load with the new keyboard setting" {
+    let prev="{\"version\":1,\"theme\":\"dark\",\"pins\":[],\"sidebar\":false,\"preview\":false,\"compact\":false,\"hidden\":false,\"grid\":false,\"width\":1000,\"height\":700}"
+    let prefs:Settings=std.json.decode(prev) ?? Settings {version:0}
+    assert prefs.type_select && prefs.version==1 && !prefs.sidebar && !prefs.compact && prefs.width==1000
+}
+
+test "the Windows tab strip routes system buttons and zoom keeps the same drawing surface" {
+    if !std.os.windows() {return}
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixture")
+        assert s.tabs[0].panes[0].finish(1,sample(),false)
+        let sh=ui.Window.open(s.width,s.height,"Vena caption",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        assert Native.attach(sh.host_handle())==0
+        defer Native.detach()
+        s.window.custom=true
+        sync_caption(mut s)
+        assert s.window.custom
+        paint(mut s,mut sh,mut scene)
+        let original=sh.pixel_size()
+        for i in 0..3u32 {
+            click(mut s,sh,mut scene,1092+i.to_i32()*43,15)
+            assert s.window.command==i+1
+            s.window.command=0
+        }
+        press(mut s,sh,mut scene,61,1)
+        send_input(mut s,sh,mut scene,ui.engine.EV_SCROLL,0,384,1)
+        assert s.zoom==125
+        zoom_window(mut s,mut sh,mut scene)
+        sync_caption(mut s)
+        paint(mut s,mut sh,mut scene)
+        assert s.width==960.0 && s.height==600.0 && s.window.applied==125
+        assert settings(s).width==1200 && settings(s).height==750
+        assert sh.pixel_size().w==original.w && sh.pixel_size().h==original.h
+        click(mut s,sh,mut scene,934,15)
+        assert s.window.command==3
+        s.window.command=0
+        press(mut s,sh,mut scene,48,1)
+        zoom_window(mut s,mut sh,mut scene)
+        assert s.width==1200.0 && s.height==750.0 && s.window.applied==100
+        assert sh.pixel_size().w==original.w && sh.pixel_size().h==original.h
+    }
+}
+
+test "context actions follow the clicked sidebar place, drive and multi-selection" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000,peek:false}
+        s.places.push(Place {name:"Home",path:"house"})
+        s.places.push(Place {name:"Pinned",path:"books",pinned:true})
+        s.places.push(Place {name:"Drive",path:"volume",icon:"drive"})
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        let sh=ui.Window.open(s.width,s.height,"Vena context",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        s.window.custom=std.os.windows()
+        paint(mut s,mut sh,mut scene)
+        let names=["house","books","volume"]
+        for i in 0..3u64 {
+            send_input(mut s,sh,mut scene,202,48*16,(69+i.to_i32()*55)*16)
+            assert s.popup.path==names[i] && s.popup.kind is .Location
+            assert s.popup.ready==std.os.windows()
+            assert s.active().path=="fixture" && s.active().pending.id==0
+            s.popup.ready=false
+            set_mode(mut s,.Browse)
+            context_action(mut s,.CopyPath)
+            assert s.copy_text==names[i]
+        }
+        click(mut s,sh,mut scene,260,113)
+        click(mut s,sh,mut scene,260,133,2)
+        send_input(mut s,sh,mut scene,202,260*16,113*16,1)
+        assert s.popup.kind is .Item && s.popup.extended
+        assert s.active().name()=="readme.md" && s.active().marked.len()==2
+        if std.os.windows() {assert s.popup.selection.len()==2 && s.popup.ready}
+        s.popup.ready=false
+        set_mode(mut s,.Browse)
+        send_input(mut s,sh,mut scene,202,260*16,450*16)
+        assert s.popup.kind is .Folder && s.popup.path=="fixture"
+        if std.os.windows() {assert s.popup.selection.len()==1 && s.popup.selection[0]=="fixture"}
+        s.popup.ready=false
+        set_mode(mut s,.Browse)
+        send_input(mut s,sh,mut scene,202,260*16,93*16)
+        assert s.popup.path==join("fixture","alpha") && s.active().marked.len()==0
+        s.popup.ready=false
+        set_mode(mut s,.Browse)
+        send_input(mut s,sh,mut scene,203,48*16,124*16)
+        assert s.tabs.len()==2 && s.active().pending.to.path=="books"
+    }
+}
+
+test "sidebar actions use the currently painted row after scrolling" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000}
+        for i in 0..80u64 {s.places.push(Place {name:"Pin $i",path:"dir-$i",pinned:true})}
+        let sh=ui.Window.open(s.width,s.height,"Vena places",.Light,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,55*16,102*16)
+        send_input(mut s,sh,mut scene,ui.engine.EV_SCROLL,0,-88*16)
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,202,55*16,102*16)
+        let pointed=s.popup.path.clone()
+        assert s.popup.kind is .Location && pointed!="" && pointed!="dir-1"
+        cancel_mode(mut s)
+        paint(mut s,mut sh,mut scene)
+        click(mut s,sh,mut scene,55,102)
+        assert s.active().pending.to.path==pointed
+    }
+}

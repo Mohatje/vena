@@ -85,6 +85,10 @@ struct State {
     settings_file:str = ""
     save_at:u64 = 0
     default_grid:bool = false
+    type_select:bool = true
+    zoom:u64 = 100
+    window:WindowBar = WindowBar {}
+    jump:NameJump = NameJump {}
     hidden: bool = false
     bar: bool = true
     peek: bool = true
@@ -92,6 +96,7 @@ struct State {
     gallery:Gallery = Gallery {}
     mode: Mode = .Browse
     pointer:Pointer = Pointer {}
+    popup:Popup = Popup {}
     transfer: Transfers = Transfers {}
     intent: Job = Job {}
     intent_dir:str = ""
@@ -378,6 +383,7 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
 }
 
 fn State.go(mut s: State, move dest: Spot, how: Travel = .Open) {
+    s.jump=NameJump {}
     if dest.path == "" { return }
     let t = s.tab
     let i = s.side()

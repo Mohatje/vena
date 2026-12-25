@@ -6,17 +6,19 @@
 // Blood's Win32 host owns its HWND and primary-button stream. The subclass
 // adds desktop-only events and never touches the host's internal structs.
 extern uint64_t blood_ui_post_event(uint64_t,uint64_t,uint64_t,int64_t,int64_t);
-enum { V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT,V_WATCH };
+enum { V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT,V_WATCH,V_FRAME };
 static struct {
     HWND hwnd;
     uint64_t host;
-    BOOL ole,registered,dragging;
+    BOOL ole,registered,dragging,subclassed;
     IContextMenu3 *context;
+    IContextMenu2 *context2;
 } window;
+#include "frame_win.h"
+
 static uint64_t send_event(UINT kind,LONG x,LONG y,UINT mods) {
-    UINT dpi=GetDpiForWindow(window.hwnd);
-    if (!dpi) dpi=96;
-    return blood_ui_post_event(window.host,kind,mods,MulDiv(x,96*16,dpi),MulDiv(y,96*16,dpi));
+    UINT dpi=window_dpi(window.hwnd);
+    return blood_ui_post_event(window.host,kind,mods,window_points(x,dpi),window_points(y,dpi));
 }
 static BOOL CALLBACK find_window(HWND hwnd,LPARAM ctx) {
     wchar_t name[96];
@@ -27,14 +29,21 @@ static BOOL CALLBACK find_window(HWND hwnd,LPARAM ctx) {
 }
 static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR context) {
     (void)context;
+    if (frame.active) {
+        BOOL handled;
+        LRESULT result=caption_message(hwnd,msg,wp,lp,&handled);
+        if (handled) return result;
+    }
     if (window.context && (msg==WM_MENUCHAR || msg==WM_INITMENUPOPUP || msg==WM_DRAWITEM || msg==WM_MEASUREITEM)) {
         LRESULT result=0;
         if (IContextMenu3_HandleMenuMsg2(window.context,msg,wp,lp,&result)==S_OK) return result;
     }
+    if (window.context2 && (msg==WM_INITMENUPOPUP || msg==WM_DRAWITEM || msg==WM_MEASUREITEM) &&
+        IContextMenu2_HandleMenuMsg(window.context2,msg,wp,lp)==S_OK) return 0;
     switch(msg) {
         case WM_RBUTTONUP:
         case WM_MBUTTONUP:
-            send_event(msg==WM_RBUTTONUP?V_RIGHT:V_MIDDLE,GET_X_LPARAM(lp),GET_Y_LPARAM(lp),0);
+            send_event(msg==WM_RBUTTONUP?V_RIGHT:V_MIDDLE,GET_X_LPARAM(lp),GET_Y_LPARAM(lp),(wp&MK_SHIFT)!=0);
             return 0;
         case WM_XBUTTONUP:
             send_event(GET_XBUTTON_WPARAM(wp)==XBUTTON1?V_BACK:V_FORWARD,0,0,0);
@@ -42,6 +51,9 @@ static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR i
         case WM_CONTEXTMENU:
             if (lp==-1) send_event(V_CONTEXT,0,0,0);
             return 0;
+        case WM_KEYUP:
+            if (wp==VK_APPS) {send_event(V_CONTEXT,0,0,0);return 0;}
+            break;
         case WM_KEYDOWN:
             if (wp==VK_APPS) return 0;
             break;
@@ -135,6 +147,7 @@ uint32_t vena_attach(uint64_t host) {
     EnumThreadWindows(GetCurrentThreadId(),find_window,(LPARAM)&window.hwnd);
     if (!window.hwnd) return ERROR_INVALID_WINDOW_HANDLE;
     if (!SetWindowSubclass(window.hwnd,handle,1,0)) return ERROR_INVALID_FUNCTION;
+    window.subclassed=TRUE;
     HICON icon=LoadIconW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101));
     if (icon) {
         SendMessageW(window.hwnd,WM_SETICON,ICON_BIG,(LPARAM)icon);
@@ -152,6 +165,7 @@ void vena_detach(void) {
     if (window.hwnd) RemoveWindowSubclass(window.hwnd,handle,1);
     if (window.ole) OleUninitialize();
     clear_files();
+    memset(&frame,0,sizeof(frame));
     memset(&window,0,sizeof(window));
 }
 
@@ -253,35 +267,139 @@ uint32_t vena_drag(const uint8_t *s,size_t n) {
     if (items) IShellItemArray_Release(items);
     return win_hresult(hr);
 }
-uint32_t vena_menu(const uint8_t *s,size_t n) {
+// Query the folder itself for a background menu. Binding a selection array
+// instead gives the menu for the folder *as an item in its parent*.
+enum {
+    CON_BACKGROUND=1, CON_DIRECTORY=2, CON_RENAME=4, CON_EXTENDED=8,
+    APP_FIRST=0x8000, APP_OPEN=0x9000, APP_RENAME, APP_REFRESH, APP_PASTE
+};
+static HRESULT context_for(IShellItemArray *items,UINT flags,IContextMenu **menu) {
+    *menu=NULL;
+    if (!(flags&CON_BACKGROUND))
+        return IShellItemArray_BindToHandler(items,NULL,&BHID_SFUIObject,&IID_IContextMenu,(void**)menu);
+    IShellItem *item=NULL;
+    IShellFolder *folder=NULL;
+    HRESULT hr=IShellItemArray_GetItemAt(items,0,&item);
+    if (SUCCEEDED(hr)) hr=IShellItem_BindToHandler(item,NULL,&BHID_SFObject,&IID_IShellFolder,(void**)&folder);
+    if (SUCCEEDED(hr)) {
+        hr=IShellFolder_CreateViewObject(folder,window.hwnd,&IID_IContextMenu,(void**)menu);
+        if (FAILED(hr)) {
+            IShellView *view=NULL;
+            hr=IShellFolder_CreateViewObject(folder,window.hwnd,&IID_IShellView,(void**)&view);
+            if (SUCCEEDED(hr)) {
+                hr=IShellView_GetItemObject(view,SVGIO_BACKGROUND,&IID_IContextMenu,(void**)menu);
+                IShellView_Release(view);
+            }
+        }
+        IShellFolder_Release(folder);
+    }
+    if (item) IShellItem_Release(item);
+    return hr;
+}
+
+// The app owns the labels and dispatches the selected action in Blood.
+// Extension verbs stay in their original order and ID range.
+static BOOL add_vena_menu(HMENU popup,const uint8_t *labels,size_t length) {
+    if (!length) return TRUE;
+    if (length>65536) return FALSE;
+    HMENU extra=CreatePopupMenu();
+    if (!extra) return FALSE;
+    UINT id=APP_FIRST;
+    for (size_t offset=0;offset<length;) {
+        const uint8_t *end=memchr(labels+offset,0,length-offset);
+        size_t next=end?(size_t)(end-labels):length;
+        wchar_t *label=wide(labels+offset,next-offset);
+        BOOL ok=label && *label && id<APP_OPEN && AppendMenuW(extra,MF_STRING,id++,label);
+        free(label);
+        if (!ok) {DestroyMenu(extra);return FALSE;}
+        offset=next+1;
+    }
+    if (GetMenuItemCount(popup)>0) AppendMenuW(popup,MF_SEPARATOR,0,NULL);
+    if (!AppendMenuW(popup,MF_POPUP,(UINT_PTR)extra,L"&Vena")) {
+        DestroyMenu(extra);
+        return FALSE;
+    }
+    return TRUE; // popup now owns extra
+}
+static HRESULT populate_menu(IContextMenu *menu,HMENU popup,UINT flags,const uint8_t *labels,size_t length) {
+    UINT request=CMF_NORMAL|CMF_EXPLORE;
+    if (flags&CON_RENAME) request|=CMF_CANRENAME;
+    if (flags&CON_EXTENDED) request|=CMF_EXTENDEDVERBS;
+    HRESULT hr=IContextMenu_QueryContextMenu(menu,popup,0,1,APP_FIRST-1,request);
+    if (FAILED(hr)) return hr;
+    if (GetMenuItemCount(popup)<=0) return E_NOINTERFACE;
+    if (!add_vena_menu(popup,labels,length)) return E_OUTOFMEMORY;
+    return S_OK;
+}
+static UINT app_verb(IContextMenu *menu,UINT id,UINT flags) {
+    if (!id || id>=APP_FIRST) return id;
+    wchar_t verb[128]={0};
+    if (FAILED(IContextMenu_GetCommandString(menu,id-1,GCS_VERBW,NULL,(LPSTR)verb,127))) return 0;
+    verb[127]=0;
+    if ((flags&CON_RENAME) && !_wcsicmp(verb,L"rename")) return APP_RENAME;
+    if ((flags&CON_DIRECTORY) && !_wcsicmp(verb,L"open")) return APP_OPEN;
+    if (flags&CON_BACKGROUND) {
+        if (!_wcsicmp(verb,L"refresh")) return APP_REFRESH;
+        if (!_wcsicmp(verb,L"paste")) return APP_PASTE;
+    }
+    return 0;
+}
+static HRESULT invoke_shell(IContextMenu *menu,UINT verb,POINT pos,UINT flags) {
+    CMINVOKECOMMANDINFOEX info={0};
+    info.cbSize=sizeof(info);
+    info.hwnd=window.hwnd;
+    info.fMask=CMIC_MASK_UNICODE|CMIC_MASK_PTINVOKE;
+    if (flags&CON_EXTENDED) info.fMask|=CMIC_MASK_SHIFT_DOWN;
+    if (GetKeyState(VK_CONTROL)&0x8000) info.fMask|=CMIC_MASK_CONTROL_DOWN;
+    info.lpVerb=MAKEINTRESOURCEA(verb-1);
+    info.lpVerbW=MAKEINTRESOURCEW(verb-1);
+    info.nShow=SW_SHOWNORMAL;
+    info.ptInvoke=pos;
+    return IContextMenu_InvokeCommand(menu,(CMINVOKECOMMANDINFO*)&info);
+}
+
+// Return zero for cancel/success, a menu id for an application command,
+// or a Win32 error in the high word. A displayed menu must never be retried.
+uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
+                      uint32_t flags,int32_t x,int32_t y) {
     IShellItemArray *items=NULL;
     IContextMenu *menu=NULL;
-    HRESULT hr=shell_items(s,n,&items);
-    if (SUCCEEDED(hr)) hr=IShellItemArray_BindToHandler(items,NULL,&BHID_SFUIObject,&IID_IContextMenu,(void**)&menu);
+    HMENU popup=NULL;
+    uint64_t result=0;
+    BOOL shown=FALSE;
+    HRESULT hr=window.hwnd && window.ole?shell_items(s,n,&items):E_UNEXPECTED;
+    if (SUCCEEDED(hr)) hr=context_for(items,flags,&menu);
     if (SUCCEEDED(hr)) {
-        HMENU popup=CreatePopupMenu();
+        popup=CreatePopupMenu();
         if (!popup) hr=E_OUTOFMEMORY;
-        else {
-            IContextMenu_QueryInterface(menu,&IID_IContextMenu3,(void**)&window.context);
-            hr=IContextMenu_QueryContextMenu(menu,popup,0,1,0x7fff,CMF_NORMAL|CMF_EXPLORE);
-            if (SUCCEEDED(hr)) {
-                POINT pt;GetCursorPos(&pt);
-                UINT verb=TrackPopupMenuEx(popup,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,window.hwnd,NULL);
-                if (verb) {
-                    CMINVOKECOMMANDINFOEX info={0};
-                    info.cbSize=sizeof(info);info.hwnd=window.hwnd;
-                    info.fMask=CMIC_MASK_UNICODE|CMIC_MASK_PTINVOKE;
-                    info.lpVerb=MAKEINTRESOURCEA(verb-1);
-                    info.lpVerbW=MAKEINTRESOURCEW(verb-1);
-                    info.nShow=SW_SHOWNORMAL;info.ptInvoke=pt;
-                    hr=IContextMenu_InvokeCommand(menu,(CMINVOKECOMMANDINFO*)&info);
-                }
-            }
-            if (window.context) {IContextMenu3_Release(window.context);window.context=NULL;}
-            DestroyMenu(popup);
+    }
+    if (SUCCEEDED(hr)) {
+        if (FAILED(IContextMenu_QueryInterface(menu,&IID_IContextMenu3,(void**)&window.context)))
+            IContextMenu_QueryInterface(menu,&IID_IContextMenu2,(void**)&window.context2);
+        hr=populate_menu(menu,popup,flags,labels,length);
+    }
+    if (SUCCEEDED(hr)) {
+        UINT dpi=window_dpi(window.hwnd);
+        POINT pt={screen_pixels(x,dpi),screen_pixels(y,dpi)};
+        if (x<0 || y<0) GetCursorPos(&pt);
+        else ClientToScreen(window.hwnd,&pt);
+        ReleaseCapture();
+        shown=TRUE;
+        UINT verb=TrackPopupMenuEx(popup,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,window.hwnd,NULL);
+        if (verb) {
+            result=app_verb(menu,verb,flags);
+            if (!result) hr=invoke_shell(menu,verb,pt,flags);
         }
     }
+    if (popup) DestroyMenu(popup);
+    if (window.context) {IContextMenu3_Release(window.context);window.context=NULL;}
+    if (window.context2) {IContextMenu2_Release(window.context2);window.context2=NULL;}
     if (menu) IContextMenu_Release(menu);
     if (items) IShellItemArray_Release(items);
-    return win_hresult(hr);
+    if (FAILED(hr) && hr!=HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        return ((uint64_t)win_hresult(hr)<<32)|(shown?1u:0u);
+    return result;
+}
+uint32_t vena_menu(const uint8_t *s,size_t n) {
+    return (uint32_t)(vena_context(s,n,NULL,0,0,-1,-1)>>32);
 }

@@ -148,14 +148,7 @@ fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
     s.pointer_x=x
     s.pointer_y=y
     if e.kind==203 && y<TOP {
-        let cap=tab_capacity(s,m)
-        let first=if t<cap {0u64}else{t+1-cap}
-        let start=if m.side>0.0 {m.side+EDGE}else{26.0f32}
-        let w=tab_width(s,m)+2.0
-        if x>=start {
-            let offset=((x-start)/w).to_u64()
-            if offset<cap && first+offset<s.tabs.len() {s.close_tab(first+offset)}
-        }
+        if tab_at(s,m,x) is .Some(index) {s.close_tab(index)}
         return
     }
     if !in_body(m,x,y,side) {return}
@@ -169,8 +162,8 @@ fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
         }
         let keep=p.marked.contains(p.rows[i])
         if !keep {s.tabs[t].panes[side].point(i)}else{s.tabs[t].panes[side].cursor=i}
-        open_menu(mut s,.Item,false)
-    } else if e.kind==202 {open_menu(mut s,.Folder,false)}
+        request_context(mut s,.Item,false,e.mods!=0)
+    } else if e.kind==202 {request_context(mut s,.Folder,false,e.mods!=0)}
 }
 fn shell_requests(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -> bool needs {Native,ui.WindowHost} {
     let changed=false

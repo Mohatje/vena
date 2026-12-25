@@ -52,6 +52,8 @@ fn options(args: Vec<str>) -> Options {
 }
 
 fn configure(mut s: State, o: Options) needs { Native } {
+    // The timing harness replays the original Vim key sequence.
+    if o.profile || o.bench {s.type_select=false}
     s.width = o.width
     s.height = o.height
     s.dark = if o.theme == "" { Native.dark() != 0 } else { o.theme == "--dark" }
@@ -114,6 +116,10 @@ fn render_frame(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) -> ui.engi
 fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent) needs {ui.WindowHost} {
     if e.kind==ui.engine.EV_QUIT { s.quitting=true;return }
     if e.kind==201 {return} // A worker wake only signals that a queue may be ready.
+    if (e.kind==202 || e.kind==203 || e.kind==206 || e.kind==207) && location_event(mut s,scene,e) {
+        scene.invalidate()
+        return
+    }
     let releasing=e.kind==ui.engine.EV_UP && !s.pointer.internal.paths.is_empty()
     if consume(mut s,e) {
         if releasing {
@@ -132,6 +138,9 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
     let empty = ui.engine.HostEvent {kind:0, mods:0, a:0, b:0, t_ns:0}
     let events = std.buf.filled<ui.engine.HostEvent>(64,empty)
     let shot = o.shot != ""
+    s.window.custom=std.os.windows()
+    let show_later=s.window.custom && !shot && !o.profile
+    if !shot {sync_caption(mut s)}
     let start = std.perf.now_ns()
     let title = ""
     let hints=WatchSignals {}
@@ -143,6 +152,9 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
     if o.profile {std.sys.Stdio.eprintln("workers_us=${(std.perf.now_ns()-o.start)/1000}")}
     loop {
         s.now_ms = std.perf.now_ns() / 1000000
+        if s.window.command!=0 {Native.window_action(s.window.command);s.window.command=0}
+        if s.window.applied!=s.zoom {zoom_window(mut s,mut sh,mut scene)}
+        if !shot {sync_caption(mut s)}
         if shell_requests(mut s,sh,mut scene) {scene.invalidate()}
         if interact(mut s,mut sh) { scene.invalidate() }
         if persist(mut s,false) {scene.invalidate()}
@@ -180,6 +192,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
             else {break}
         }
         if s.notice != "" && s.now_ms >= s.until_ms { s.notice = ""; scene.invalidate() }
+        if s.jump.until_ms!=0 && s.now_ms>=s.jump.until_ms {s.jump=NameJump {};scene.invalidate()}
         if s.count>0 && s.now_ms>=s.count_until { s.count=0; scene.invalidate() }
         if s.prefix != "" && s.now_ms >= s.prefix_until { s.prefix = ""; scene.invalidate() }
         if s.active().path != title {
@@ -216,6 +229,8 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
         } else if !(k is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(scene.wants_frame()) {
             let _ = sh.present(mut scene,k,scene.wants_frame())
         }
+        if show_later {sh.set_visible(true);show_later=false}
+        if s.popup.ready {show_shell_menu(mut s);scene.invalidate();continue}
         let wait: u64 = if s.gallery.dirty || (q.readers==0 && s.gallery.busy()) {1} else if q.serial && (s.transfer.active || s.active().pending.id!=0 || !s.inspect.done) {1} else if shot || (o.profile && !std.os.windows()) { 4 } else if !s.inspect.done && !s.inspect.sent { 12 } else if scene.wants_frame() { 16 } else if s.transfer.active {60} else { 350 }
         let n = {
             let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,64)
@@ -265,7 +280,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
     let serial=q.serial
     let readers=q.readers
     let mode = if o.shot != "" || (o.profile && !std.os.windows()) { ui.SurfaceMode.Headless {scale:.Scale1x} } else {
-        ui.SurfaceMode.Standard {start_hidden:o.profile,tabbed:true, min_w_pt:590.0, min_h_pt:360.0}
+        ui.SurfaceMode.Standard {start_hidden:o.profile || std.os.windows(),tabbed:true, min_w_pt:590.0, min_h_pt:360.0}
     }
     let do_pre=!serial && s.active().grid && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
     let pre_path=if do_pre {s.active().pending.to.path.clone()}else{""}
