@@ -1,0 +1,76 @@
+namespace vena
+
+// Only tests/operations.py supplies the temporary tree. All changes remain
+// on that volume. Undo of rename / move is a reverse move, never Trash.
+fn timed_job(label:str,move job:Job,count:u64) -> Outcome needs {Native,std.sys.Stdio,std.tasks.Tasks} {
+    let before=std.perf.now_ns()
+    let r=execute_batch(move job)
+    let ns=std.perf.now_ns()-before
+    std.sys.Stdio.eprintln("$label,$ns,${r.completed}")
+    if r.completed!=count || r.cancelled || r.skipped!=0 {
+        std.sys.Stdio.eprintln(r.issue)
+    }
+    r
+}
+
+fn operations(root:str) -> u8 needs {Native,std.sys.Stdio,std.tasks.Tasks} {
+    if !leaf(root).starts_with("vena-operations-") || Native.is_file(join(root,".fixture"))==0 {return 1}
+    Native.start()
+    let new=join(root,"notes.txt")
+    let moved=join(root,"Moved")
+    let flat=join(root,"Flat")
+    let small=join(root,"Small")
+    let large=join(root,"Large.bin")
+    let copy=join(root,"Copy")
+    let busy=join(root,"Existing")
+    if timed_job("new_file",Job {kind:.NewFile,dest:new.clone()},1).completed!=1 {return 2}
+    if timed_job("new_folder",Job {kind:.NewFolder,dest:moved.clone()},1).completed!=1 {return 3}
+    let rename=timed_job("rename",Job {kind:.Rename,dest:join(root,"notes-final.txt"),paths:[new.clone()]},1)
+    if rename.completed!=1 {return 4}
+    if timed_job("undo_rename",Job {kind:.Undo,undo:move rename.undo},1).completed!=1 {return 5}
+
+    let path=join(root,"Text.md")
+    let info=status_of(path)
+    let file=Entry {name:"Text.md",key:"text.md",stamp:info.modified,bytes:info.bytes}
+    let text=Look {id:1,path,file,hidden:false}
+    let t=std.perf.now_ns()
+    let line_count=0u64
+    for _i in 0..100u64 {line_count+=read_preview(text).body.lines.len()}
+    let dt=std.perf.now_ns()-t
+    std.sys.Stdio.eprintln("preview_text_100,$dt,$line_count")
+    if line_count!=16000 {return 6}
+    let folder=Look {id:2,path:small.clone(),file:Entry {name:"Small",key:"small",flags:1},hidden:false}
+    t=std.perf.now_ns()
+    let children=0u64
+    for _i in 0..25u64 {children+=read_preview(folder).body.children.len()}
+    dt=std.perf.now_ns()-t
+    std.sys.Stdio.eprintln("preview_folder_25,$dt,$children")
+    if children!=2400 {return 7}
+    t=std.perf.now_ns()
+    let checks=0u64
+    for _i in 0..1000u64 {if info.unchanged(status_of(text.path)) {checks+=1}}
+    dt=std.perf.now_ns()-t
+    std.sys.Stdio.eprintln("identity_1000,$dt,$checks")
+    if checks!=1000 {return 8}
+    let p=Pane {path:small.clone(),files:read_folder(small,Sort {}).files}
+    p.rescan(false)
+    p.select_all()
+    if timed_job("copy_files_96",p.file_job(.Copy,flat.clone()),96).completed!=96 {return 9}
+    let tree=join(root,"Tree")
+    if timed_job("copy_tree",Job {kind:.Copy,dest:copy.clone(),paths:[tree]},1).completed!=1 {return 10}
+    if timed_job("copy_32mib",Job {kind:.Copy,dest:copy.clone(),paths:[large]},1).completed!=1 {return 11}
+    let collision=timed_job("collisions_1000",Job {kind:.Copy,dest:busy,paths:[text.path.clone()]},1)
+    if collision.completed!=1 || collision.kept!=1 || leaf(collision.file)!="Text (1001).md" {return 12}
+    let move_job=timed_job("move_files_96",p.file_job(.Move,moved.clone()),96)
+    if move_job.completed!=96 {return 13}
+    if timed_job("undo_move_96",Job {kind:.Undo,undo:move move_job.undo},96).completed!=96 {return 14}
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Native,std.sys.Host,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let args=std.os.args()
+        if args.len()!=1 {return 1}
+        operations(args[0])
+    }
+}

@@ -1,0 +1,97 @@
+namespace vena
+// A second probe for completed UI actions. The script runs in the stock
+// event loop, with an explicit readback before measuring each next input.
+fn bench_key(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,key:i32,mods:u32=0) needs {ui.WindowHost} {
+    route(mut s,sh,mut scene,ui.engine.HostEvent {
+        kind:ui.engine.EV_KEY,a:key,b:0,mods,t_ns:std.perf.now_ns()
+    })
+}
+fn bench_type(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,value:str) needs {ui.WindowHost} {
+    for ch in value.chars() {
+        route(mut s,sh,mut scene,ui.engine.HostEvent {
+            kind:ui.engine.EV_TEXT,a:0,b:ch.to_i32(),mods:0,t_ns:std.perf.now_ns()
+        })
+    }
+}
+
+fn action_frame(mut stats:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -> u8
+        needs {ui.WindowHost,std.sys.Stdio} {
+    if any_pending(s) || s.completion.id!=0 {return 0}
+    let n=stats.key_index
+    let query="test-98765"
+    if n==0 {
+        if s.active().files.len()!=100000 {return 3}
+    } else {
+        if !readback(mut stats,sh) {return 3}
+        let elapsed=std.perf.now_ns()-stats.key_begin
+        let p=s.active()
+        std.sys.Stdio.eprintln("readback,$n,$elapsed,${p.rows.len()},${p.cursor},${p.marked.len()},${s.tabs.len()}")
+        let ok=match n {
+            1 => p.order.desc && p.cursor==99999
+            2 => !p.order.desc && p.cursor==0
+            3 => p.cursor==50000
+            4 => p.marked.len()==50000 && p.cursor==99999
+            28 => p.marked.len()==49976 && p.cursor==99975
+            29 | 31 => p.marked.len()==0
+            30 => p.marked.len()==100000
+            32 => s.mode is .Filter
+            36 => p.filter=="test" && p.rows.len()==12500
+            42 => p.filter==query && p.rows.is_empty()
+            43 => s.mode is .Browse && p.rows.len()==100000
+            44 => s.mode is .Palette
+            45 => s.mode is .Palette && s.edit.value=="sort"
+            47 => s.split() && s.side()==1 && p.files.len()==100000
+            48 => s.split() && s.side()==0
+            49 => !s.split()
+            51 => s.tabs.len()==2 && p.rows.len()==100000
+            52 => s.tabs.len()==1
+            53 => s.hidden
+            54 => !s.hidden
+            55 => !s.peek
+            56 => s.peek
+            57 => p.order.by is .Size
+            58 => p.order.by is .Modified
+            59 => p.order.by is .Name && p.rows.len()==100000
+            60 | 62 => p.path==parent(s.launch)
+            61 | 63 => p.path==s.launch && p.rows.len()==100000 && p.cursor==99975
+            64 => s.mode is .Path
+            65 => s.mode is .Path && s.edit.value=="test-99"
+            66 => s.completion.choices.len()==138 && s.edit.value.ends_with("test-992.ts")
+            67 => s.mode is .Browse
+            _ => true
+        }
+        if !ok {std.sys.Stdio.eprintln("wrong state at step $n");return 3}
+    }
+    if n>=67 {return 2}
+    stats.key_index+=1
+    stats.key_begin=std.perf.now_ns()
+    if n<2 {bench_type(mut s,sh,mut scene,",n")}
+    else if n==2 {bench_type(mut s,sh,mut scene,"50001G")}
+    else if n==3 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_END,2)}
+    else if n<28 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_UP,2)}
+    else if n==29 {bench_key(mut s,sh,mut scene,97,1)}
+    else if n==31 {bench_type(mut s,sh,mut scene,"/")}
+    else if n>=32 && n<42 {bench_type(mut s,sh,mut scene,query[n-32..n-31])}
+    else if n==43 {bench_key(mut s,sh,mut scene,112,1)}
+    else if n==44 {bench_type(mut s,sh,mut scene,"sort")}
+    else if n==46 || n==48 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_F4)}
+    else if n==47 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)}
+    else if n==49 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_F5)}
+    else if n==50 {bench_key(mut s,sh,mut scene,116,1)}
+    else if n==51 {bench_key(mut s,sh,mut scene,119,1)}
+    else if n==52 || n==53 {bench_key(mut s,sh,mut scene,104,1)}
+    else if n==54 || n==55 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_F3)}
+    else if n==56 {bench_type(mut s,sh,mut scene,",s")}
+    else if n==57 {bench_type(mut s,sh,mut scene,",m")}
+    else if n==58 {bench_type(mut s,sh,mut scene,",n")}
+    else if n==59 || n==61 {bench_key(mut s,sh,mut scene,91,1)}
+    else if n==60 || n==62 {bench_key(mut s,sh,mut scene,93,1)}
+    else if n==63 {bench_key(mut s,sh,mut scene,108,1)}
+    else if n==64 {
+        bench_key(mut s,sh,mut scene,97,1)
+        bench_type(mut s,sh,mut scene,"test-99")
+    }
+    else if n==65 {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB)}
+    else {bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)}
+    1
+}

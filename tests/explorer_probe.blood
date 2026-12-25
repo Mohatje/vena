@@ -1,0 +1,157 @@
+namespace vena
+
+// A standalone driver linked to the actual model and worker code in either
+// checkout. A single-threaded queue lets the caller time the completed action
+// even when the normal UI sends work to a background worker.
+fn pump(mut s:State,q:Pipeline) -> bool needs {Native} {
+    for _i in 0..10u64 {
+        let _=watch_visible(mut s)
+        submit(mut s,q.jobs,q.scans)
+        submit_completion(mut s,q.jobs)
+        q.service(s)
+        while q.results.try_recv() is .Ok(r) {
+            let _=accept(mut s,move r)
+        }
+        if !any_pending(s) && s.completion.id==0 {return s.active().fault==""}
+    }
+    false
+}
+
+fn valid_order(p:Pane) -> bool {
+    for i in 1..p.rows.len() {
+        if compare_entries(p.row(i-1),p.row(i),p.order) is .Greater {return false}
+    }
+    true
+}
+
+fn timing(label:str,begin:u64,count:u64) needs {std.sys.Stdio} {
+    let duration=std.perf.now_ns()-begin
+    std.sys.Stdio.eprintln("$label,$duration,$count")
+}
+
+fn models(path:str,n:u64) -> u8 needs {Native,std.sys.Stdio} {
+    let s=State {peek:false}
+    defer close_watches(mut s)
+    let q=Pipeline.new(true)
+    defer q.release()
+    defer q.close()
+    let start=std.perf.now_ns()
+    s.visit(path.clone())
+    if !pump(mut s,q) {return 2}
+    timing("open",start,s.active().rows.len())
+    if s.active().rows.len()!=n || !valid_order(s.active()) || n<1000 {return 3}
+
+    let last=n-1
+    s.tabs[0].panes[0].point(n/2)
+    s.tabs[0].panes[0].mark(4)
+    s.tabs[0].panes[0].mark(n/2)
+    s.tabs[0].panes[0].mark(last)
+    start=std.perf.now_ns()
+    let few=s.active().selection()
+    timing("three_paths",start,few.len())
+    if few.len()!=3 || few[1]!=s.active().target() {return 4}
+    start=std.perf.now_ns()
+    let batch=s.active().file_job(.Copy)
+    timing("three_copy_plan",start,batch.paths.len())
+    if batch.paths!=few {return 5}
+    let selected=s.active().name()
+    for col in [Column.Name,Column.Kind,Column.Size,Column.Modified,Column.Name] {
+        let label=match col {
+            .Name => if s.active().order.by is .Name {"reverse_name"}else{"sort_name"}
+            .Kind => "sort_kind"
+            .Size => "sort_size"
+            .Modified => "sort_modified"
+        }
+        start=std.perf.now_ns()
+        do_sort(mut s,col)
+        if !pump(mut s,q) {return 6}
+        timing(label,start,s.active().rows.len())
+        if !valid_order(s.active()) || s.active().name()!=selected || s.active().marked.len()!=3 {return 7}
+        if s.active().rows.len()!=n {return 8}
+    }
+    start=std.perf.now_ns()
+    s.tabs[0].panes[0].select_all()
+    timing("mark_all",start,s.active().marked.len())
+    if s.active().marked.len()!=n {return 9}
+    start=std.perf.now_ns()
+    let paths=s.active().selection()
+    timing("all_paths",start,paths.len())
+    if paths.len()!=n {return 10}
+    start=std.perf.now_ns()
+    let roots=selected_roots(paths)
+    timing("batch_roots",start,roots.len())
+    if paths!=roots {return 11}
+    start=std.perf.now_ns()
+    s.tabs[0].panes[0].point(0)
+    timing("clear_marks",start,s.active().marked.len())
+    if s.active().marked.len()!=0 {return 12}
+    start=std.perf.now_ns()
+    s.tabs[0].panes[0].point(n/2,.Extend)
+    timing("shift_half",start,s.active().marked.len())
+    if s.active().marked.len()!=n/2+1 {return 13}
+    start=std.perf.now_ns()
+    for i in 1..=24u64 {
+        s.tabs[0].panes[0].point(n/2+i,.Extend)
+    }
+    timing("shift_24",start,s.active().marked.len())
+    if s.active().marked.len()!=n/2+25 {return 14}
+    s.tabs[0].panes[0].point(0)
+    start=std.perf.now_ns()
+    update_filter(mut s,"test")
+    timing("filter",start,s.active().rows.len())
+    if s.active().rows.len()!=n/8 {return 15}
+    start=std.perf.now_ns()
+    for key in ["test-","test-9","test-98","test-987","test-9876","test-98765"] {
+        update_filter(mut s,key.clone())
+    }
+    timing("extend_filter",start,s.active().rows.len())
+    if !s.active().rows.is_empty() {return 16}
+    start=std.perf.now_ns()
+    update_filter(mut s,"test")
+    timing("backspace_filter",start,s.active().rows.len())
+    if s.active().rows.len()!=n/8 {return 17}
+    start=std.perf.now_ns()
+    update_filter(mut s,"")
+    timing("show_all",start,s.active().rows.len())
+    if s.active().rows.len()!=n {return 18}
+    start=std.perf.now_ns()
+    for i in 0..10000u64 {
+        s.tabs[0].panes[0].point(i%n)
+        reveal(mut s,0,0)
+    }
+    timing("cursor_10000",start,s.active().cursor)
+    if s.active().cursor!=9999%n {return 19}
+    start=std.perf.now_ns()
+    s.go(s.active().spot(),.Reload)
+    if !pump(mut s,q) {return 20}
+    timing("refresh",start,s.active().rows.len())
+    if s.active().rows.len()!=n || !valid_order(s.active()) {return 21}
+    start=std.perf.now_ns()
+    s.go(Spot {path:path.clone(),search:"test *.png"})
+    if !pump(mut s,q) {return 22}
+    timing("search",start,s.active().rows.len())
+    if s.active().rows.len()!=(n+23)/24 || !valid_order(s.active()) {return 23}
+    start=std.perf.now_ns()
+    s.history(true)
+    if !pump(mut s,q) {return 24}
+    timing("back",start,s.active().rows.len())
+    if s.active().rows.len()!=n {return 25}
+    start=std.perf.now_ns()
+    let _=watch_visible(mut s)
+    s.mode=.Path
+    s.edit.set("test-99")
+    complete_path(mut s,false)
+    if !pump(mut s,q) {return 26}
+    timing("complete",start,s.completion.choices.len())
+    if s.completion.choices.is_empty() {return 27}
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Native,std.sys.Host } {
+        let args=std.os.args()
+        if args.len()!=2 {return 1}
+        let n=std.num.parse_u64(args[1]) ?? 0
+        models(args[0],n)
+    }
+}
