@@ -98,6 +98,8 @@ struct State {
     peek: bool = true
     inspect: Inspector = Inspector {}
     gallery:Gallery = Gallery {}
+    icon_window:[IconWindow;2] = [IconWindow {},IconWindow {}]
+    app_icons:bool = true
     mode: Mode = .Browse
     pointer:Pointer = Pointer {}
     popup:Popup = Popup {}

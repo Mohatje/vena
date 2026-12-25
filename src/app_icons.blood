@@ -1,0 +1,149 @@
+namespace vena
+
+// Only executable resources and shortcuts have per-file artwork. Other
+// types use Vena's vector glyphs, without invoking a shell extension.
+fn has_icon_file(e:Entry) -> bool {
+    if e.folder() || e.offline() || e.link() || e.bytes==0 {return false}
+    let k=e.key
+    if k.len()<5 || k.byte(k.len()-4)!='.' {return false}
+    k.ends_with(".exe") || k.ends_with(".ico") || k.ends_with(".cpl") || k.ends_with(".scr") ||
+        (k.ends_with(".lnk") && e.bytes<=1048576)
+}
+
+fn shortcut_badge(mut frame:Raster) {
+    // A small blue arrow keeps the shortcut visibly distinct from its target.
+    let mask=[0u32,62,6,10,18,32,0]
+    let edge=std.num.max(7u64,frame.w*3/8)
+    for y in 0..edge {
+        let bits=mask[y*7/edge]
+        for x in 0..edge {
+            let at=((frame.h-edge+y)*frame.w+x)*4
+            let blue=(bits&(64u32>>(x*7/edge).to_u32()))!=0
+            frame.pixels[at]=if blue {26u8} else {250u8}
+            frame.pixels[at+1]=if blue {81u8} else {250u8}
+            frame.pixels[at+2]=if blue {180u8} else {250u8}
+            frame.pixels[at+3]=255
+        }
+    }
+}
+
+fn file_art(path:str,edge:u64) -> Raster needs {Native} {
+    if edge<16 || edge>128 {return Raster {}}
+    let pixels=Vec.filled<u8>(edge*edge*4,0)
+    if Native.file_icon(path,edge.to_u32(),mut pixels.items.slice_mut(0,edge*edge*4))==0 {return Raster {}}
+    let frame=Raster {w:edge,h:edge,pixels}
+    if lower(suffix(path))=="lnk" {shortcut_badge(mut frame)}
+    frame
+}
+
+@derive(Copy,Eq)
+struct IconWindow {
+    snapshot:u64 = 0
+    revision:u64 = 0
+    first:u64 = 0
+    count:u64 = 0
+    present:bool = false
+}
+
+fn artwork_signature(mut s:State) -> str {
+    let key=grid_signature(s)
+    if !std.os.windows() {return key}
+    if !s.app_icons {
+        if key!="" {key.push("no-icons")}
+        return key
+    }
+    for side in 0..(if s.split() {2u64} else {1u64}) {
+        let p=s.tabs[s.tab].panes[side]
+        if p.grid() || p.rows.is_empty() || p.path.starts_with("\\\\") {continue}
+        let m=pane_layout(s,p)
+        let old=s.icon_window[side]
+        let current=IconWindow {snapshot:p.snapshot,revision:p.revision,first:p.top,count:m.cols*m.lines,present:old.present}
+        if current!=old {
+            current.present=false
+            for i in p.top..std.num.min(p.rows.len(),p.top+current.count) {
+                if has_icon_file(p.row(i)) {current.present=true;break}
+            }
+            s.icon_window[side]=current
+        }
+        if current.present {
+            key.push("icons/$side/${current.snapshot}/${current.revision}/${current.first}/${m.cols}/${m.lines}/${m.row}\0")
+        }
+    }
+    key
+}
+
+fn Gallery.enqueue_icon(mut g:Gallery,dir:str,e:Entry,edge:u64) -> str {
+    if !has_icon_file(e) || dir.starts_with("\\\\") {return ""}
+    let path=join(dir,e.name)
+    let key="$path\0${e.bytes}\0${e.stamp}\0${g.refresh}\0icon$edge"
+    g.visible+=1
+    if g.wanted.insert(key.clone()) {
+        if g.cache.lookup(key) is .Some(index) {
+            g.slots[index].touch=g.epoch
+            if !g.slots[index].frame.pixels.is_empty() {g.hits+=1}
+        }
+        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind:.Other,epoch:g.epoch,icon_edge:edge})
+    }
+    key
+}
+
+// Details and List use a narrow vertical texture for each visible icon
+// column. This keeps uploads and GPU slots bounded even on a 4K monitor.
+fn Gallery.icon_columns(mut g:Gallery,side:u64,p:Pane,m:Layout) {
+    let width=16*g.scale
+    let height=m.lines*m.row.to_u64()*g.scale
+    for col in 0..m.cols {
+        let band=Strip {width,height,vertical:true}
+        for row in 0..m.lines {
+            let i=p.top+col+row*m.cols
+            let key=if i<p.rows.len() {g.enqueue_icon(p.path,p.row(i),width)} else {""}
+            band.keys.push(move key)
+        }
+        g.rows[side].push(move band)
+    }
+}
+fn Gallery.vertical_icons(g:Gallery,side:u64) -> bool {
+    g.signature!="" && !g.rows[side].is_empty() && g.rows[side][0].vertical
+}
+
+fn Gallery.app_icon(g:Gallery,side:u64,col:u64,line:u64) -> bool {
+    if !g.vertical_icons(side) || col>=g.rows[side].len() {return false}
+    let band=g.rows[side][col]
+    line<band.painted.len() && band.painted[line]
+}
+
+fn icon_pixels(g:Gallery,band:Strip) -> Vec<u8> {
+    let w=band.width
+    let pixels=Vec.filled<u8>(w*band.height*4,0)
+    if band.keys.is_empty() {return pixels}
+    let stride=band.height/band.keys.len()
+    if stride<w {return pixels}
+    for line in 0..band.keys.len() {
+        let key=band.keys[line]
+        if key=="" {continue}
+        if g.cache.lookup(key) is .Some(i) {
+            let icon=g.slots[i].frame
+            if icon.w!=w || icon.h!=w || icon.pixels.len()!=w*w*4 {continue}
+            let row=line*stride+(stride-w)/2
+            std.buf.copy_from_slice(mut pixels.items,row*w*4,icon.pixels.view_of(),0,w*w*4)
+        }
+    }
+    pixels
+}
+
+fn icon_overlay(s:State,side:u64,m:Layout,plan:DetailPlan,mut v:ui.View<Msg>) {
+    let offset=if plan.gutter>0.0 {plan.gutter+13.0} else {5.0f32}
+    let height=m.row*m.lines.to_f32()
+    let width=(m.pane-14.0)/m.cols.to_f32()
+    v.row("column-art",ui.Box{h:.Fixed(height)}) {mut v=>
+        for col in 0..m.cols {
+            let art=s.gallery.rows[side][col].texture
+            v.row_ix(col,ui.Box{w:.Fixed(width),h:.Fill}) {mut v=>
+                if !art.is_none() {
+                    v.spacer("offset",.Fixed(offset),.Fill)
+                    v.image("apps",ui.Size {w:16.0,h:height},art)
+                }
+            }
+        }
+    }
+}

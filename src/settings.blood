@@ -14,6 +14,7 @@ struct Settings {
     default_view: str = ""
     views: Vec<FolderView> = []
     details: DetailPrefs = DetailPrefs {}
+    app_icons: bool = true
     type_select: bool = false
     zoom: u64 = 100
     width: u64 = 1200
@@ -21,7 +22,7 @@ struct Settings {
 }
 fn settings(s:State) -> Settings {
     let prefs=Settings {theme:s.theme.clone(),sidebar:s.bar,preview:s.peek,compact:s.compact,
-        hidden:s.hidden,grid:s.default_view is .Tiles | .Gallery,type_select:s.type_select,zoom:s.zoom,
+        hidden:s.hidden,grid:s.default_view is .Tiles | .Gallery,type_select:s.type_select,app_icons:s.app_icons,zoom:s.zoom,
         default_view:display_name(s.default_view),views:s.views.clone(),details:s.details.clone(),
         width:(s.width*s.window.applied.to_f32()/100.0+0.5).to_u64(),
         height:(s.height*s.window.applied.to_f32()/100.0+0.5).to_u64()}
@@ -39,6 +40,7 @@ fn apply_settings(mut s:State,p:Settings) {
     s.hidden=p.hidden
     s.compact=p.compact
     s.type_select=p.type_select
+    s.app_icons=p.app_icons
     s.details=restore_fields(p.details)
     s.zoom=std.num.clamp(p.zoom,75u64,160u64)
     // Older versions stored only one global grid flag.

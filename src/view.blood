@@ -285,9 +285,12 @@ fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout,plan:D
         if plan.gutter>0.0 {
             line_text(mut v,"index","${i+1}",.Fixed(plan.gutter),if p.cursor==i && s.side()==side { k.accent } else { k.quiet },11.0,ui.FACE_MONO,.Right)
         }
-        if p.marked.contains(p.rows[i]) { icon(mut v,"check","check",k.accent,15.0) }
-        else { entry_icon(mut v,e,k) }
+        let art=s.gallery.app_icon(side,0,i-p.top)
+        if art {v.spacer("native",.Fixed(15.0),.Fill)}
+        else if p.marked.contains(p.rows[i]) {icon(mut v,"check","check",k.accent,15.0)}
+        else {entry_icon(mut v,e,k)}
         line_text(mut v,"name",e.name,.Fill,text,if s.compact{12.5}else{13.0},if p.cursor==i {ui.FACE_MEDIUM}else{ui.FACE_REGULAR})
+        if art && p.marked.contains(p.rows[i]) {icon(mut v,"mark","check",k.accent,15.0)}
         if e.link() { txt(mut v,"link","↗",k.quiet,12.0) }
         for j in 0..FIELD_COUNT {
             let w=plan.width[j]
@@ -466,10 +469,13 @@ fn name_row(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) 
             if s.pointer.drop!="" && e.folder() && join(p.path,e.name)==s.pointer.drop {st.bg=.Some(k.selected)}
             v.row_ix(col,ui.Box{w:.Fixed(width),h:.Fill,align:.Center,gap:6.0,pad:ui.Insets.xy(5.0,0.0),style:v.style(st)}) { mut v =>
                 v.on_click(.Pick(side,i))
-                if p.marked.contains(p.rows[i]) {icon(mut v,"check","check",k.accent,15.0)}
+                let art=s.gallery.app_icon(side,col,line)
+                if art {v.spacer("native",.Fixed(15.0),.Fill)}
+                else if p.marked.contains(p.rows[i]) {icon(mut v,"check","check",k.accent,15.0)}
                 else {entry_icon(mut v,e,k)}
                 let text=if p.highlighted(i) {k.hit_text} else if p.cursor==i {k.text} else if e.hidden() {k.muted} else {k.normal}
                 line_text(mut v,"name",e.name,.Fill,text,12.5,if p.cursor==i {ui.FACE_MEDIUM} else {ui.FACE_REGULAR})
+                if art && p.marked.contains(p.rows[i]) {icon(mut v,"mark","check",k.accent,15.0)}
             }
         }
     }
@@ -477,6 +483,27 @@ fn name_row(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) 
 
 fn tray(mut v:ui.View<Msg>,k:Ink,active:bool) -> ui.StyleId {
     v.style(ui.Style {bg:.Some(k.sheet),radius:0.0,border:.Some(if active {k.accent}else{k.hair}),border_w:1.0,clip_children:true})
+}
+
+fn file_list(s:State,p:Pane,side:u64,m:Layout,plan:DetailPlan,mut v:ui.View<Msg>,k:Ink) {
+    v.col("list",ui.Box{h:.Fill}) { mut v =>
+        if p.rows.is_empty() {
+            v.col("empty",ui.Box{h:.Fill,align:.Center,justify:.Center,gap:10.0}) { mut v =>
+                icon(mut v,"symbol",if p.filter!=""{"filter"}else{"folder"},k.quiet,29.0)
+                let hint=if p.pending.id!=0 { "Reading folder…" } else if p.fault!="" { "Could not open folder" } else if p.filter!="" || p.search!="" { "No matches" } else { "This folder is empty" }
+                txt(mut v,"message",hint,k.muted,14.0)
+            }
+        } else if p.matrix() {
+            for line in 0..m.lines {
+                if p.top+line*m.cols>=p.rows.len() { break }
+                if p.grid() {tiles(s,p,side,line,mut v,k,m)}
+                else {name_row(s,p,side,line,mut v,k,m)}
+            }
+        } else {
+            let end=std.num.min(p.rows.len(),p.top+m.lines)
+            for i in p.top..end { detail(s,p,side,i,mut v,k,m,plan) }
+        }
+    }
 }
 
 fn pane_view(s:State,side:u64,mut v:ui.View<Msg>,k:Ink) {
@@ -489,24 +516,12 @@ fn pane_view(s:State,side:u64,mut v:ui.View<Msg>,k:Ink) {
         columns(s,p,side,mut v,k,m,plan)
         v.row("body",ui.Box{h:.Fill,pad:ui.Insets.xy(0.0,1.0)}) { mut v =>
             v.spacer("inset",.Fixed(7.0),.Fill)
-            v.col("list",ui.Box{h:.Fill}) { mut v =>
-                if p.rows.is_empty() {
-                    v.col("empty",ui.Box{h:.Fill,align:.Center,justify:.Center,gap:10.0}) { mut v =>
-                        icon(mut v,"symbol",if p.filter!=""{"filter"}else{"folder"},k.quiet,29.0)
-                        let hint=if p.pending.id!=0 { "Reading folder…" } else if p.fault!="" { "Could not open folder" } else if p.filter!="" || p.search!="" { "No matches" } else { "This folder is empty" }
-                        txt(mut v,"message",hint,k.muted,14.0)
-                    }
-                } else if p.matrix() {
-                    for line in 0..m.lines {
-                        if p.top+line*m.cols>=p.rows.len() { break }
-                        if p.grid() {tiles(s,p,side,line,mut v,k,m)}
-                        else {name_row(s,p,side,line,mut v,k,m)}
-                    }
-                } else {
-                    let end=std.num.min(p.rows.len(),p.top+m.lines)
-                    for i in p.top..end { detail(s,p,side,i,mut v,k,m,plan) }
+            if !p.grid() && s.gallery.vertical_icons(side) && s.gallery.rows[side].len()==m.cols {
+                v.stack("art",ui.Box{h:.Fill}) {mut v=>
+                    file_list(s,p,side,m,plan,mut v,k)
+                    icon_overlay(s,side,m,plan,mut v)
                 }
-            }
+            } else {file_list(s,p,side,m,plan,mut v,k)}
             scrollbar(p,side,mut v,k,m)
         }
     }

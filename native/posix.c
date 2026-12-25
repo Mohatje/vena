@@ -364,3 +364,7 @@ uint32_t vena_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
     (void)data;(void)len;(void)sw;(void)sh;(void)w;(void)h;(void)out;(void)cap;
     return 0;
 }
+
+uint32_t vena_file_icon(const uint8_t *s,size_t n,uint32_t edge,uint8_t *out,size_t cap) {
+    (void)s;(void)n;(void)edge;(void)out;(void)cap;return 0;
+}

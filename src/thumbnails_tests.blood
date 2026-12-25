@@ -162,7 +162,7 @@ test "only sequential page turns prefetch a bounded set behind visible requests"
 
 test "batched file glyphs fit the native canvas limits" {
     let c=ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,3500.0,80.0),0)
-    for name in ["folder","picture","music","video","zip","code","document","file","check"] {
+    for name in ["folder","picture","music","video","zip","code","document","file","check","app","terminal","shortcut","package","data","binary","config","font","disk"] {
         c.begin()
         file_glyph(mut c,name,rgb(0xff0000),1.0,0.0,0.0)
         let strokes=c.len()

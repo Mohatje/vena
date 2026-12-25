@@ -3,6 +3,13 @@ namespace vena
 fn description(e:Entry) -> str {
     if e.folder() { return if e.link() {"Folder link"} else {"Folder"} }
     let ext=suffix(e.key)
+    if ext=="exe" {return "Application"}
+    if ext=="lnk" {return "Shortcut"}
+    if ext=="url" {return "Web shortcut"}
+    if ext=="msi" || ext=="msix" {return "Installer"}
+    if ext=="dll" {return "Library"}
+    if ext=="dat" {return "Data file"}
+    if ext=="ico" {return "Icon"}
     if ext.is_empty() || ext.len()>15 { return "File" }
     "${std.text.upper(ext)} file"
 }
@@ -56,7 +63,9 @@ fn preview(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
         v.row("title",ui.Box{h:.Fixed(PATH_H-1.0),gap:7.0,align:.Center,pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
             if p.cursor<p.rows.len() {
                 let e=p.row(p.cursor)
-                entry_icon(mut v,e,k)
+                if std.os.windows() && has_icon_file(e) && !s.inspect.texture.is_none() {
+                    v.image("app",ui.Size {w:16.0,h:16.0},s.inspect.texture)
+                } else {entry_icon(mut v,e,k)}
                 line_text(mut v,"title",leaf(e.name),.Fill,k.text,12.5,ui.FACE_SEMIBOLD)
             } else { txt(mut v,"label","Preview",k.muted,12.0); v.space() }
             tool(mut v,"close","close",.Do(.Preview),k,.Plain,20.0)

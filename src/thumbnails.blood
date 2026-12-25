@@ -16,6 +16,7 @@ struct Thumbnail {
     epoch:u64
     scale:u64 = 2
     factor:u64 = 1
+    icon_edge:u64 = 0
     costly:bool = false
 }
 struct Produced {
@@ -32,6 +33,7 @@ struct TileSlot {
     frame:Raster
 }
 struct Strip {
+    vertical:bool = false
     keys:Vec<str> = []
     texture:ui.ImageId = ui.ImageId.none()
     width:u64 = 0
@@ -41,6 +43,7 @@ struct Strip {
     painted:Vec<bool> = []
 }
 struct Gallery {
+    app_icons:bool = false
     caption_room:f32 = 0.0
     large_room:f32 = 0.0
     expanded:bool = false
@@ -103,6 +106,7 @@ fn leave_heavy(heavy:std.sync.Channel<u64>) {
 }
 
 fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Raster needs {Native} {
+    if task.icon_edge!=0 {return file_art(task.path,task.icon_edge)}
     let bounds_w=(TILE_W_PX/2)*task.scale
     let bounds_h=(TILE_H_PX/2)*task.scale
     if std.os.windows() && task.kind is .Video {
@@ -214,7 +218,11 @@ fn Gallery.enqueue(mut g:Gallery,p:Pane,i:u64,visible:bool) -> str {
 fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool,factor:u64=1) -> str {
     if e.folder() || e.offline() || e.link() || e.bytes==0 {return ""}
     let kind=media_type_key(e.key)
-    if kind is .Other || (kind is .Picture && e.bytes>IMAGE_BYTES) {return ""}
+    if kind is .Other {
+        if visible && g.app_icons {return g.enqueue_icon(dir,e,32*g.scale*factor)}
+        return ""
+    }
+    if kind is .Picture && e.bytes>IMAGE_BYTES {return ""}
     let path=join(dir,e.name)
     let key="$path\0${e.bytes}\0${e.stamp}\0${g.refresh}"
     if factor==2 {key.push("\0large")}
@@ -313,6 +321,7 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     let recent=elapsed<350000000 && g.ready()
     g.previous_plan=now
     g.signature=move signature
+    g.app_icons=s.app_icons && std.os.windows()
     g.epoch+=1
     g.wanted.clear()
     g.order.clear()
@@ -373,6 +382,8 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
                 }
                 g.rows[side].push(move band)
             }
+        } else if (side==0 || s.split()) && g.app_icons && g.signature!="" && s.icon_window[side].present && !p.rows.is_empty() {
+            g.icon_columns(side,p,pane_layout(s,p))
         }
         for band in previous {
             if !band.texture.is_none() {g.spare.push(band.texture)}
@@ -459,6 +470,7 @@ fn grid_signature(s:State) -> str {
 }
 
 fn strip_pixels(g:Gallery,band:Strip) -> Vec<u8> {
+    if band.vertical {return icon_pixels(g,band)}
     let width=band.width
     let pixels=Vec.filled<u8>(width*band.height*4,0)
     for col in 0..band.keys.len() {
@@ -552,7 +564,7 @@ fn backing_scale(px:ui.PixelSize,w:f32,h:f32) -> u64 {
     if px.w>0 && px.h>0 && px.w.to_f32()<=w+1.0 && px.h.to_f32()<=h+1.0 {1u64} else {2u64}
 }
 fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.WindowHost} {
-    let signature=grid_signature(s)
+    let signature=artwork_signature(mut s)
     let changed=false
     let scale=if signature=="" {s.gallery.scale} else {backing_scale(sh.pixel_size(),s.width,s.height)}
     if signature!=s.gallery.signature || scale!=s.gallery.scale {

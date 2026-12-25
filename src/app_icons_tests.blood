@@ -1,0 +1,95 @@
+namespace vena
+
+test "per-file icons use visible rows only and skip remote or unavailable resources" {
+    let list=Listing {}
+    for i in 0..4000u64 {
+        let name="App-$i.exe"
+        list.files.push(Entry {name,key:"app-$i.exe",bytes:1000,stamp:i})
+    }
+    let s=State {}
+    s.visit("fixture")
+    assert accept(mut s,Reply {id:1,listing:move list})
+    assert !has_icon_file(Entry {name:"x.lnk",key:"x.lnk",bytes:1048577})
+    for flag in [1u32,4u32,8u32,9u32] {
+        assert !has_icon_file(Entry {name:"x.exe",key:"x.exe",bytes:1,flags:flag})
+    }
+    assert kind(Entry {name:"X.EXE",key:"x.exe"})=="app"
+    assert kind(Entry {name:"X.LNK",key:"x.lnk"})=="shortcut"
+    assert kind(Entry {name:"X.dat",key:"x.dat"})=="binary"
+    assert (artwork_signature(mut s)!="")==std.os.windows()
+    if !std.os.windows() {return}
+    let id=artwork_signature(mut s)
+    let g=Gallery {scale:1}
+    g.prepare(s,id.clone())
+    assert g.visible==s.visible_rows() && g.order.len()==32 && g.order[0].icon_edge==16
+    let edge=g.order[0].key.clone()
+    scroll_pane(mut s,0,500)
+    let next=artwork_signature(mut s)
+    assert next!=id
+    g.prepare(s,next.clone())
+    assert !g.wanted.contains(edge) && g.wanted.len()==32
+    let later=artwork_signature(mut s)
+    assert later==next
+    act(mut s,.List)
+    let multi=artwork_signature(mut s)
+    g.prepare(s,move multi)
+    assert g.visible==s.visible_rows() && g.rows[0].len()==3
+    act(mut s,.Tiles)
+    let tiles=artwork_signature(mut s)
+    g.prepare(s,move tiles)
+    assert g.visible==s.visible_rows() && g.order.len()==g.visible && g.order[0].icon_edge==32
+    act(mut s,.AppIcons)
+    let blank=artwork_signature(mut s)
+    g.prepare(s,move blank)
+    assert g.visible==0
+    act(mut s,.Details)
+    assert artwork_signature(mut s)==""
+    act(mut s,.AppIcons)
+    s.tabs[0].panes[0].path="\\\\remote\\share"
+    assert artwork_signature(mut s)==""
+}
+
+test "packed icon strips leave gaps clear and do not steal clicks" {
+    if !std.os.windows() {return}
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000}
+        let list=Listing {}
+        for i in 0..24u64 {
+            let name="Game$i.exe"
+            list.files.push(Entry {name,key:"game$i.exe",bytes:1000})
+        }
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:1,listing:move list})
+        let sh=ui.Window.open(s.width,s.height,"Vena icons",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for action in [Action.Details,Action.List] {
+            act(mut s,action)
+            let signature=artwork_signature(mut s)
+            let g=Gallery {scale:1}
+            g.prepare(s,move signature)
+            for i in 0..g.order.len() {
+                let key=g.order[i].key.clone()
+                g.receive(Produced {key,frame:Raster {w:16,h:16,pixels:Vec.filled<u8>(1024,245)}})
+            }
+            assert compose(mut g,mut sh) && g.ready() && g.uploads==g.rows[0].len()
+            let slab=strip_pixels(g,g.rows[0][0])
+            assert slab[0]==0 && slab[128]==245 && slab[18*16*4]==0
+            s.gallery=move g
+            scene.invalidate()
+            paint(mut s,mut sh,mut scene)
+            s.last_click=0
+            if action is .Details {
+                click(mut s,sh,mut scene,208,114)
+                assert s.active().cursor==1
+            } else {
+                click(mut s,sh,mut scene,420,134)
+                assert s.active().cursor==7
+            }
+            free_strips(s.gallery,mut sh)
+            s.gallery=Gallery {}
+        }
+    }
+}

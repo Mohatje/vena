@@ -92,6 +92,11 @@ jobs:
         run: |
           python tests/density.py ${{ matrix.app }}
           python tests/media_render.py ${{ matrix.app }} --full ${{ runner.os != 'Windows' && '--videos' || '' }}
+      - name: Check executable and shortcut artwork on Windows
+        if: runner.os == 'Windows'
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        run: python tests/icon_render.py ${{ matrix.app }}
       - name: Capture the native layouts in a disposable project tree
         env:
           BLOOD_UI_FORCE_WARP: 1

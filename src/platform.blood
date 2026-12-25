@@ -20,6 +20,7 @@ shareable extern service Native {
     fn dir_close(handle: u64) = "vena_dir_close"
     fn read(path:[u8], mut out:[u8], mut m:Meta) -> u64 = "vena_read"
     fn close_media() = "vena_close_media"
+    fn file_icon(path:[u8],edge:u32,mut out:[u8]) -> u32 = "vena_file_icon"
     fn reduce_image(data:[u8],sw:u32,sh:u32,w:u32,h:u32,mut out:[u8]) -> u32 = "vena_reduce"
     fn poster(path:[u8],edge:u32,still:u32,mut out:[u8],mut m:Meta) -> u32 = "vena_poster"
     fn launch(path:[u8]) -> u32 = "vena_launch"

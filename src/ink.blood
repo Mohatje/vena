@@ -87,6 +87,48 @@ fn file_glyph(mut c:ui.canvas.Ctx,name:str,a:ui.Color,k:f32,dx:f32,dy:f32) {
         path_stroke(mut c,[7,7,2,12,7,17],a,k,2.0,dx,dy)
         path_stroke(mut c,[17,7,22,12,17,17],a,k,2.0,dx,dy)
         path_stroke(mut c,[14,4,10,20],a,k,1.65,dx,dy)
+    } else if name=="app" || name=="terminal" {
+        path_stroke(mut c,[3,4,21,4,21,20,3,20,3,4],a,k,1.8,dx,dy)
+        if name=="app" {
+            path_stroke(mut c,[3,9,21,9],a,k,1.6,dx,dy)
+            tri(mut c,[10,11,16,14,10,18],a,k,dx,dy)
+        } else {
+            path_stroke(mut c,[7,9,10,12,7,15],a,k,1.9,dx,dy)
+            path_stroke(mut c,[13,15,17,15],a,k,1.9,dx,dy)
+        }
+    } else if name=="shortcut" {
+        path_stroke(mut c,[10,4,4,4,4,20,20,20,20,14],a,k,1.75,dx,dy)
+        path_stroke(mut c,[9,15,20,4,13,4],a,k,2.1,dx,dy)
+        path_stroke(mut c,[20,4,20,11],a,k,2.1,dx,dy)
+    } else if name=="package" {
+        path_stroke(mut c,[3,7,12,2,21,7,21,17,12,22,3,17,3,7,12,12,21,7],a,k,1.7,dx,dy)
+        path_stroke(mut c,[12,12,12,22],a,k,1.7,dx,dy)
+    } else if name=="data" {
+        path_stroke(mut c,[4,4,20,4,20,20,4,20,4,4],a,k,1.65,dx,dy)
+        path_stroke(mut c,[4,9,20,9],a,k,1.65,dx,dy)
+        path_stroke(mut c,[4,14,20,14],a,k,1.65,dx,dy)
+        path_stroke(mut c,[10,9,10,20],a,k,1.65,dx,dy)
+    } else if name=="binary" {
+        path_stroke(mut c,[4,5,9,5,9,12,4,12,4,5],a,k,1.7,dx,dy)
+        path_stroke(mut c,[14,7,17,5,17,12],a,k,2.0,dx,dy)
+        path_stroke(mut c,[4,18,8,18],a,k,2.2,dx,dy)
+        path_stroke(mut c,[12,18,20,18],a,k,2.2,dx,dy)
+    } else if name=="config" {
+        path_stroke(mut c,[3,6,21,6],a,k,1.65,dx,dy)
+        path_stroke(mut c,[3,12,21,12],a,k,1.65,dx,dy)
+        path_stroke(mut c,[3,18,21,18],a,k,1.65,dx,dy)
+        path_stroke(mut c,[8,4,8,8],a,k,3.0,dx,dy)
+        path_stroke(mut c,[16,10,16,14],a,k,3.0,dx,dy)
+        path_stroke(mut c,[11,16,11,20],a,k,3.0,dx,dy)
+    } else if name=="font" {
+        path_stroke(mut c,[3,20,11,4,13,4,21,20],a,k,2.0,dx,dy)
+        path_stroke(mut c,[7,14,17,14],a,k,2.0,dx,dy)
+        path_stroke(mut c,[2,20,7,20],a,k,1.6,dx,dy)
+        path_stroke(mut c,[17,20,22,20],a,k,1.6,dx,dy)
+    } else if name=="disk" {
+        circle(mut c,12.0,12.0,9.0,a,k,dx,dy)
+        circle(mut c,12.0,12.0,2.3,a,k,dx,dy)
+        path_stroke(mut c,[6,11,8,8,11,6],a,k,1.8,dx,dy)
     } else if name=="zip" {
         path_stroke(mut c,[3,4,21,4,21,9,3,9,3,4],a,k,1.65,dx,dy)
         path_stroke(mut c,[5,10,5,20,19,20,19,10],a,k,1.65,dx,dy)
@@ -226,19 +268,35 @@ fn kind(e:Entry) -> str {
     if e.folder() { return "folder" }
     let ext = suffix(e.key)
     let media=media_extension(ext)
-    if media is .Picture | .SystemImage || ext=="svg" {return "picture"}
+    if media is .Picture | .SystemImage || ext=="svg" || ext=="ico" {return "picture"}
     if media is .Video {return "video"}
-    if ext.is_empty() || ext.len()>5 { return "file" }
-    if among(ext,["wav","mp3","flac","m4a","ogg","aiff"]) { return "music" }
-    if among(ext,["blood","js","ts","tsx","jsx","json","py","c","cpp","h","rs","go","sh","ps1","css","html","java","rb","toml","yml","yaml","lua","sql"]) { return "code" }
-    if among(ext,["zip","tar","rar","7z","gz","xz","bz2","zst"]) { return "zip" }
-    if among(ext,["md","txt","doc","docx","pdf","csv","xls","xlsx","rtf","log","ini"]) { return "document" }
+    if ext.is_empty() || ext.len()>10 { return if e.link() {"shortcut"} else {"file"} }
+    if ext=="txt" || ext=="md" || ext=="pdf" {return "document"}
+    if ext=="blood" {return "code"}
+    if among(ext,["exe","scr","cpl","appimage","com","app"]) {return "app"}
+    if among(ext,["lnk","url","website","desktop","webloc"]) {return "shortcut"}
+    if among(ext,["msi","msix","msixbundle","pkg","deb","rpm","apk","appx","cab"]) {return "package"}
+    if among(ext,["dat","bin","dll","so","sys","pdb","pak","lib","obj","dylib","wasm"]) {return "binary"}
+    if among(ext,["csv","tsv","xls","xlsx","xlsm","ods","db","db3","sqlite","sqlite3","parquet"]) {return "data"}
+    if among(ext,["wav","mp3","flac","m4a","ogg","aiff","opus","aac","wma","aif","mid","midi"]) {return "music"}
+    if among(ext,["js","ts","tsx","jsx","json","py","c","cpp","h","rs","go","css","html","java","rb","lua","sql","cs","zig","swift","kt","vue","xml","hpp","svelte","php","mjs","dart"]) {return "code"}
+    if among(ext,["sh","ps1","cmd","bat","zsh","bash","fish","vbs"]) {return "terminal"}
+    if among(ext,["ini","toml","yml","yaml","conf","cfg","reg","properties"]) {return "config"}
+    if among(ext,["zip","tar","rar","7z","gz","xz","bz2","zst","tgz","lz4","jar","whl"]) {return "zip"}
+    if among(ext,["doc","docx","rtf","log","epub","odt","ppt","pptx","tex","rst","mdx"]) {return "document"}
+    if among(ext,["ttf","ttc","otf","woff","woff2","fon"]) {return "font"}
+    if among(ext,["iso","img","vhd","vhdx","dmg","vdi","nrg","vmdk"]) {return "disk"}
+    if among(ext,["mpeg","mpg","flv","3gp","m2ts","mts","mxf"]) {return "video"}
+    if among(ext,["psd","icns","exr","jxl","xcf","dds","tga"]) {return "picture"}
     "file"
 }
 fn entry_color(e:Entry,k:Ink,type:str) -> ui.Color {
     if e.hidden() { k.quiet } else if type=="folder" { k.gold } else if type=="code" { k.green }
         else if type=="picture" || type=="music" { k.violet } else if type=="video" || e.key.ends_with(".pdf") { k.accent }
-        else if type=="document" { k.blue } else { k.muted }
+        else if type=="document" || type=="app" || type=="shortcut" { k.blue }
+        else if type=="data" || type=="terminal" {k.green}
+        else if type=="binary" || type=="disk" {k.violet}
+        else if type=="package" || type=="zip" {k.gold} else { k.muted }
 }
 fn entry_icon(mut v:ui.View<Msg>,e:Entry,k:Ink,size:f32=15.0) {
     let type = kind(e)

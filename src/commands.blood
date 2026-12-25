@@ -5,7 +5,7 @@ enum Action {
     Up, Back, Forward, Reload, Open, Path, Find, FindNext, FindPrevious, Filter, Search, Commands, Hide, OtherLocation
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
-    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme
+    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons
     NewTab, CloseTab, NextTab, PreviousTab, OtherSide, NewTabHere
     SortName, SortType, SortDate, SortSize, SelectAll, Clear, Mark, Pin, CopyPath
     Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, CopyOther, MoveOther, Reveal
@@ -302,6 +302,7 @@ fn act(mut s:State,a:Action) {
         .Views => options_menu(mut s,.Views)
         .Columns => options_menu(mut s,.Columns)
         .Appearance => options_menu(mut s,.Appearance)
+        .AppIcons => {s.app_icons=!s.app_icons;schedule_save(mut s)}
         .DarkTheme | .LightTheme => {
             s.dark=a is .DarkTheme
             s.theme=if s.dark {"dark"}else{"light"}

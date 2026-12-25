@@ -149,3 +149,91 @@ uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint
     if (item) IShellItem_Release(item);
     return ok;
 }
+
+// Small system icons use the same COM lifetime and worker pool as pictures.
+// Inspect only local resources. Never ask the shell to start or resolve a
+// shortcut, or to choose a third-party handler for an arbitrary extension.
+static int icon_resource(const wchar_t *path) {
+    const wchar_t *ext=wcsrchr(path,L'.');
+    return ext && (!_wcsicmp(ext,L".exe") || !_wcsicmp(ext,L".ico") ||
+        !_wcsicmp(ext,L".dll") || !_wcsicmp(ext,L".scr") || !_wcsicmp(ext,L".cpl") ||
+        !_wcsicmp(ext,L".icl") || !_wcsicmp(ext,L".mun"));
+}
+
+static int local_icon_file(const wchar_t *path) {
+    if (!path || !path[0] || path[1]!=L':' || path[2]!=L'\\' ||
+        !((path[0]>=L'a' && path[0]<=L'z') || (path[0]>=L'A' && path[0]<=L'Z')) ||
+        wcschr(path+2,L':')) return 0;
+    wchar_t root[]={path[0],L':',L'\\',0};
+    UINT type=GetDriveTypeW(root);
+    if (type!=DRIVE_FIXED && type!=DRIVE_REMOVABLE) return 0;
+    DWORD attrs=GetFileAttributesW(path);
+    return attrs!=INVALID_FILE_ATTRIBUTES && !(attrs&(FILE_ATTRIBUTE_REPARSE_POINT|
+        FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_OPEN|
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+}
+
+static HICON resource_icon(const wchar_t *path,int index,UINT edge) {
+    HICON icon=NULL;
+    if (icon_resource(path) && local_icon_file(path))
+        (void)SHDefExtractIconW(path,index,0,&icon,NULL,MAKELONG(edge,0));
+    return icon;
+}
+
+static HICON shortcut_resource(const wchar_t *path,UINT edge) {
+    if (!local_icon_file(path)) return NULL;
+    IShellLinkW *link=NULL;
+    IPersistFile *file=NULL;
+    HICON icon=NULL;
+    HRESULT hr=CoCreateInstance(&CLSID_ShellLink,NULL,CLSCTX_INPROC_SERVER,&IID_IShellLinkW,(void**)&link);
+    if (SUCCEEDED(hr)) hr=IShellLinkW_QueryInterface(link,&IID_IPersistFile,(void**)&file);
+    if (SUCCEEDED(hr)) hr=IPersistFile_Load(file,path,STGM_READ);
+    if (SUCCEEDED(hr)) {
+        const DWORD cap=32768;
+        wchar_t *buf=calloc(cap*2,sizeof(*buf));
+        if (buf) {
+            for (int pass=0;pass<2 && !icon;pass++) {
+                int index=0;
+                buf[0]=0;
+                hr=pass==0?IShellLinkW_GetIconLocation(link,buf,cap-1,&index)
+                    :IShellLinkW_GetPath(link,buf,cap-1,NULL,SLGP_RAWPATH);
+                if (hr!=S_OK || !buf[0]) continue;
+                DWORD n=ExpandEnvironmentStringsW(buf,buf+cap,cap);
+                if (n>0 && n<=cap) icon=resource_icon(buf+cap,index,edge);
+            }
+            free(buf);
+        }
+    }
+    if (file) IPersistFile_Release(file);
+    if (link) IShellLinkW_Release(link);
+    return icon;
+}
+
+uint32_t vena_file_icon(const uint8_t *s,size_t n,uint32_t edge,uint8_t *out,size_t cap) {
+    if (!s || !n || !out || edge<16 || edge>128 || cap<edge*edge*4 || memchr(s,0,n)) return 0;
+    wchar_t *path=absolute_path(s,n);
+    if (!path) return 0;
+    IWICImagingFactory *factory=get_wic_factory();
+    if (!factory) {free(path);return 0;}
+    const wchar_t *ext=wcsrchr(path,L'.');
+    HICON icon=ext && !_wcsicmp(ext,L".lnk")?shortcut_resource(path,edge):resource_icon(path,0,edge);
+    free(path);
+    IWICBitmap *bitmap=NULL;
+    IWICFormatConverter *convert=NULL;
+    UINT w=0,h=0;
+    HRESULT hr=icon?IWICImagingFactory_CreateBitmapFromHICON(factory,icon,&bitmap):E_FAIL;
+    if (icon) DestroyIcon(icon);
+    if (SUCCEEDED(hr)) hr=IWICBitmap_GetSize(bitmap,&w,&h);
+    if (w!=edge || h!=edge) hr=E_FAIL;
+    if (SUCCEEDED(hr)) hr=IWICImagingFactory_CreateFormatConverter(factory,&convert);
+    if (SUCCEEDED(hr)) hr=IWICFormatConverter_Initialize(convert,(IWICBitmapSource*)bitmap,
+        &GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,NULL,0.0,WICBitmapPaletteTypeCustom);
+    if (SUCCEEDED(hr)) hr=IWICFormatConverter_CopyPixels(convert,NULL,4*w,4*w*h,out);
+    if (convert) IWICFormatConverter_Release(convert);
+    if (bitmap) IWICBitmap_Release(bitmap);
+    IWICImagingFactory_Release(factory);
+    if (SUCCEEDED(hr)) {
+        for (size_t i=3;i<edge*edge*4;i+=4) if (out[i]) return 1;
+    }
+    return 0;
+}

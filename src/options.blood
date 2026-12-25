@@ -39,7 +39,7 @@ fn view_choices(s:State) -> Vec<Choice> {
 }
 
 fn appearance_choices(s:State) -> Vec<Choice> {
-    [
+    let choices:Vec<Choice>=[
         Choice {label:"Zoom in",keys:"Ctrl +",act:.ZoomIn,icon:"add"},
         Choice {label:"Zoom out",keys:"Ctrl −",act:.ZoomOut,icon:"minimize"},
         Choice {label:"Reset zoom  ·  ${s.zoom}%",keys:"Ctrl 0",act:.ZoomReset,icon:"maximize"},
@@ -51,6 +51,8 @@ fn appearance_choices(s:State) -> Vec<Choice> {
         Choice {label:"Preview pane",keys:"F3",act:.Preview,icon:"",checked:s.peek && !s.split()},
         Choice {label:"Vim keys",keys:"F8",act:.Typing,icon:"",checked:!s.type_select,divider:true}
     ]
+    if std.os.windows() {choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})}
+    choices
 }
 
 fn field_choices(s:State) -> Vec<Choice> {

@@ -6,6 +6,7 @@ const THUMBNAIL_EDGE: u64 = 768
 const CHILD_LIMIT: u64 = 96
 
 struct Inspector {
+    app_icons:bool = true
     path: str = ""
     revision: u64 = 0
     id: u64 = 0
@@ -23,7 +24,7 @@ struct Preview {
     width: u64 = 0
     height: u64 = 0
 }
-struct Look { id:u64, path:str, file:Entry, hidden:bool }
+struct Look { id:u64, path:str, file:Entry, hidden:bool, app_icons:bool = true }
 struct Looked { id:u64, body:Preview = Preview {}, pixels: Vec<u8> = [] }
 
 fn show_frame(mut result:Looked,move frame:Raster) {
@@ -77,6 +78,13 @@ fn read_preview(job:Look) -> Looked needs {Native} {
         else { result.body.note=if n==1 {"1 item"} else {"$n items"} }
         return result
     }
+    if std.os.windows() && job.app_icons && has_icon_file(job.file) && !job.path.starts_with("\\\\") {
+        let frame=file_art(job.path,128)
+        if !frame.pixels.is_empty() {
+            show_frame(mut result,move frame)
+            return result
+        }
+    }
     let kind=media_type(job.file.name)
     if kind is .Video | .SystemImage {
         let frame=poster(job.path,512,512,kind is .SystemImage)
@@ -118,17 +126,17 @@ fn look_worker(input:std.sync.Channel<Look>,output:std.sync.Channel<Looked>,host
 fn inspect(mut s:State,mut sh:ui.Window,send:std.sync.Channel<Look>,results:std.sync.Channel<Looked>,shot:bool) -> bool needs {ui.WindowHost} {
     let path=if layout(s,false).peek>0.0 {s.active().target()}else{""}
     let changed=false
-    if path!=s.inspect.path || s.active().revision!=s.inspect.revision {
+    if path!=s.inspect.path || s.active().revision!=s.inspect.revision || s.app_icons!=s.inspect.app_icons {
         if !s.inspect.texture.is_none() {sh.release_image(s.inspect.texture)}
         let id=s.next_id()
         let done=path==""
         let revision=s.active().revision
-        s.inspect=Inspector {path,id,revision,due:s.now_ms+(if shot {0u64}else{65u64}),done}
+        s.inspect=Inspector {path,id,revision,app_icons:s.app_icons,due:s.now_ms+(if shot {0u64}else{65u64}),done}
         changed=true
     }
     if !s.inspect.done && !s.inspect.sent && s.now_ms>=s.inspect.due {
         let file=s.active().row(s.active().cursor).to_owned()
-        let job=Look {id:s.inspect.id,path:s.inspect.path.clone(),file,hidden:s.hidden}
+        let job=Look {id:s.inspect.id,path:s.inspect.path.clone(),file,hidden:s.hidden,app_icons:s.app_icons}
         if send.try_send(move job) is .Ok(_) { s.inspect.sent=true }
     }
     if results.try_recv() is .Ok(reply) {

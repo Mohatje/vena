@@ -70,6 +70,10 @@ fn session_frame(mut t:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) 
             let active=(t.media.first-t.steady)/1000
             let g=s.gallery
             std.sys.Stdio.eprintln("session,${t.media.batches},$entries,${t.media.ready},$active,${g.memory},${g.slots.len()},${g.uploads},${g.decoded},${t.readbacks}")
+            // Each measured cycle starts in Details, including when a
+            // previous cycle left the same library in Tiles. Reset only
+            // this in-memory preference outside the timed interval.
+            s.views.clear()
             t.media.phase=35
             return 0
         }

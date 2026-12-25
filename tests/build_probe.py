@@ -63,6 +63,7 @@ def build(source, probe, output, interval_ms=16, rounds=128):
             code = entry.read_text(encoding="utf-8")
             if not (folder/"src/display.blood").is_file():
                 code = code.replace("s.active().grid()", "s.active().grid")  # 0.1.1 field
+                code = code.replace("s.views.clear()", "")  # no per-folder preferences in 0.1.1
             marker = "const SESSION_ROUNDS:u64 = 128"
             assert code.count(marker) == 1
             entry.write_text(code.replace(marker, f"const SESSION_ROUNDS:u64 = {rounds}"), encoding="utf-8")
