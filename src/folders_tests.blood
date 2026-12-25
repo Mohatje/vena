@@ -1,0 +1,92 @@
+namespace vena
+
+test "switch folder ranks fuzzy leaves, locations, places, pins and recent visits" {
+    let s=State {}
+    for path in ["Photos","Projects","Music"] {
+        s.visit(path.clone())
+        assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+    }
+    s.visit("Unreachable")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:Listing {error:"Offline"}})
+    let other=join("Old","Photos")
+    s.places.push(Place {name:"Photos",path:other.clone(),pinned:true})
+    s.places.push(Place {name:"Bookmarks",path:"Projects",pinned:true})
+    s.places.push(Place {name:"Desktop",path:"Arbeitsfläche"})
+    s.places.push(Place {name:"Projects",path:"Projects"})
+    assert action_key(mut s,101,ui.Mods {cmd:true}) && s.mode is .Folders
+    assert s.folders.items.len()==5 && s.folders.order.len()==5
+    let best=s.folders.order[0]
+    assert s.folders.items[best].path=="Projects" && s.folders.items[best].pinned
+    s.edit.set("Bookmarks")
+    field_change(mut s)
+    assert s.folders.order.len()==1 && s.folders.order[0]==best
+    s.edit.set("pjt")
+    field_change(mut s)
+    assert s.folders.order.len()==1 && s.folders.items[s.folders.order[0]].path=="Projects"
+    s.edit.set("Desktop")
+    field_change(mut s)
+    assert s.folders.order.len()==1 && s.folders.items[s.folders.order[0]].path=="Arbeitsfläche"
+    s.edit.set("unreachable")
+    field_change(mut s)
+    submit_mode(mut s)
+    assert s.folders.order.is_empty() && s.mode is .Folders
+    s.edit.set("old phts")
+    field_change(mut s)
+    assert s.folders.order.len()==1
+    submit_mode(mut s)
+    assert s.active().pending.to.path==other && s.folders.items.is_empty()
+    assert folder_score("résumé","rsé")>0 && folder_score("résumé","rü")==0
+    assert folder_score("相片库","相库")>0
+    let deep=join(join(join("family","records"),"may"),"notes")
+    assert ancestor_score(deep,"frm")==0 && ancestor_score(deep,"rcds")>0
+    assert ancestor_score(deep,join("fm","rcds"))>0
+}
+
+test "switch folder reuses an open pane, can open here instead and validates its target" {
+    let s=State {}
+    s.visit("Folders")
+    assert accept(mut s,Reply {id:1,listing:sample()})
+    s.split_pane(false)
+    s.visit("Documents")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+    s.add_tab("Notes")
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+    act(mut s,.Folders)
+    s.edit.set("Fld")
+    field_change(mut s)
+    submit_mode(mut s)
+    assert s.tab==0 && s.side()==0 && s.active().path=="Folders" && s.active().pending.id==0
+    act(mut s,.Folders)
+    s.edit.set("Notes")
+    field_change(mut s)
+    switch_folder(mut s,false,true)
+    assert s.tab==0 && s.side()==0 && s.active().pending.to.path=="Notes"
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+    act(mut s,.Folders)
+    s.edit.set("documents")
+    field_change(mut s)
+    switch_folder(mut s,true,false)
+    assert s.tabs.len()==3 && s.active().pending.to.path=="Documents"
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+    act(mut s,.Folders)
+    s.edit.set("notes")
+    field_change(mut s)
+    let _=s.tabs.remove(0)?
+    s.tab=1
+    s.tabs[0].panes[0].path="Changed"
+    submit_mode(mut s)
+    assert s.tab==1 && s.active().pending.to.path=="Notes"
+}
+
+test "switch folder history is bounded, deduplicated and leaves no pending visits" {
+    let s=State {}
+    for j in 0..180u64 {s.tabs[0].panes[0].path="work-$j";note_visit(mut s)}
+    s.tabs[0].panes[0].path="work-76"
+    note_visit(mut s)
+    assert s.visits.len()==FOLDER_HISTORY && s.visits[0].path=="work-52"
+    assert s.visits[FOLDER_HISTORY-1].path=="work-76"
+    act(mut s,.Folders)
+    assert s.folders.items.len()==FOLDER_HISTORY
+    cancel_mode(mut s)
+    assert s.folders.items.is_empty() && !any_pending(s)
+}

@@ -184,6 +184,16 @@ fn glyph(mut c: ui.canvas.Ctx, name: str, a: ui.Color, k:f32) {
         path_stroke(mut c,[3,4,21,4,21,20,3,20,3,4],a,k)
         let x:u8 = if name=="peek" { 15 } else if name=="split" { 12 } else { 9 }
         path_stroke(mut c,[x,4,x,20],a,k)
+    } else if name=="selection" {
+        path_stroke(mut c,[4,4,20,4,20,20,4,20,4,4],a,k)
+        path_stroke(mut c,[8,12,11,15,16,9],a,k,2.0)
+    } else if name=="invert" {
+        path_stroke(mut c,[4,8,20,8,16,4],a,k)
+        path_stroke(mut c,[20,16,4,16,8,20],a,k)
+    } else if name=="save" {
+        path_stroke(mut c,[4,4,16,4,20,8,20,20,4,20,4,4],a,k)
+        path_stroke(mut c,[8,4,8,9,15,9,15,4],a,k)
+        path_stroke(mut c,[8,20,8,13,16,13,16,20],a,k)
     } else if name=="list" {
         path_stroke(mut c,[4,6,20,6],a,k)
         path_stroke(mut c,[4,12,20,12],a,k)

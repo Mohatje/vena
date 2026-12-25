@@ -7,8 +7,9 @@ enum Action {
     FocusPane(u64), SendTo(u64,bool)
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
-    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE
-    NewTab, CloseTab, TabList, Reopen, NextTab, PreviousTab, OtherSide, NewTabHere
+    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE, ResumeWorkspace
+    NewTab, CloseTab, TabList, Folders, Reopen, NextTab, PreviousTab, OtherSide, NewTabHere
+    SelectionTools, SelectMatches, Invert, SelectKind, SaveSelection, RestoreSelection, ForgetSelection
     SortName, SortType, SortDate, SortSize, ResetSort, SelectAll, Clear, ClearFilter, ClearFind, CancelTransfer, Mark, Pin, CopyPath
     Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, Terminal, CopyOther, MoveOther, Reveal
 }
@@ -17,6 +18,7 @@ struct Choice { label: str, keys: str, act: Action, icon: str = "chev", checked:
 fn commands() -> Vec<Choice> {
     [
         Choice { label:"Go to path", keys:"Ctrl L", act:.Path, icon:"folder" },
+        Choice { label:"Switch folder · recent, pinned and open", keys:"Ctrl E", act:.Folders, icon:"folder" },
         Choice { label:"Find names in this folder", keys:"/", act:.Find, icon:"search" },
         Choice { label:"Filter this folder", keys:"Ctrl Shift F", act:.Filter, icon:"filter" },
         Choice { label:"Search subfolders", keys:"Ctrl F", act:.Search, icon:"search" },
@@ -37,6 +39,7 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Folder view and defaults", keys:"", act:.Views, icon:"grid" },
         Choice { label:"Choose Details columns", keys:"Ctrl Shift ,", act:.Columns, icon:"columns" },
         Choice { label:"Appearance and zoom", keys:"Ctrl ,", act:.Appearance, icon:"settings" },
+        Choice { label:"Toggle workspace restore · tabs and panes",keys:"",act:.ResumeWorkspace,icon:"split" },
         Choice { label:"Details", keys:"Ctrl 1", act:.Details, icon:"list" },
         Choice { label:"Tiles · thumbnail grid", keys:"Ctrl 2", act:.Tiles, icon:"grid" },
         Choice { label:"Multi-column list", keys:"Ctrl 3", act:.List, icon:"list" },
@@ -72,6 +75,13 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Copy to other pane", keys:"Shift F5", act:.CopyOther },
         Choice { label:"Move to other pane", keys:"Shift F6", act:.MoveOther },
         Choice { label:"Select all", keys:"Ctrl A", act:.SelectAll },
+        Choice { label:"Selection tools", keys:"", act:.SelectionTools,icon:"selection" },
+        Choice { label:"Add all find matches to selection", keys:"Ctrl Shift M", act:.SelectMatches,icon:"find" },
+        Choice { label:"Invert selection", keys:"Ctrl I", act:.Invert,icon:"invert" },
+        Choice { label:"Select same extension or folders", keys:"Ctrl Shift I", act:.SelectKind,icon:"filter" },
+        Choice { label:"Save selection for this folder", keys:"Ctrl S", act:.SaveSelection,icon:"save" },
+        Choice { label:"Restore saved selection", keys:"Ctrl Shift S", act:.RestoreSelection },
+        Choice { label:"Forget saved selection", keys:"", act:.ForgetSelection },
         Choice { label:"Transfer history and file operations", keys:"Ctrl J", act:.History,icon:"list" },
         Choice { label:"Context menu", keys:"Shift F10", act:.Context },
         Choice { label:"Next tab", keys:"Ctrl Tab", act:.NextTab },
@@ -138,6 +148,8 @@ fn PromptSource.current(src:PromptSource,s:State) -> bool {
 }
 
 fn set_mode(mut s:State, mode:Mode, value:str="") {
+    if s.mode is .Path {abandon_location(mut s)}
+    if s.mode is .Folders {s.folders=FolderList {}}
     if mode is .Menu | .Palette {
         let p=s.active()
         s.popup.source=PromptSource {tab:s.tab,side:s.side(),snapshot:p.snapshot,revision:p.revision,
@@ -154,6 +166,7 @@ fn set_mode(mut s:State, mode:Mode, value:str="") {
     s.hover_note=""
     s.jump=NameJump {}
     if s.mode is .Find && !(mode is .Find) {s.find_start=FindOrigin {}}
+    s.selecting_text=.None
     s.mode = mode
     s.choice = 0
     s.edit.set(value)
@@ -186,6 +199,7 @@ fn submit_mode(mut s:State) {
     let value = s.edit.value.clone()
     if mode is .Conflict {decide_conflict(mut s,s.choice==1)}
     else if mode is .History {return}
+    else if mode is .Folders {switch_folder(mut s,false,false)}
     else if mode is .Tabs {
         let ids=tab_results(s)
         if s.choice<ids.len() {
@@ -194,7 +208,7 @@ fn submit_mode(mut s:State) {
             switch_tab(mut s,t)
         }
     } else if mode is .Palette | .Menu {
-        if mode is .Menu && (s.popup.kind is .Item | .Folder | .CopyTo | .MoveTo) && !s.popup.source.current(s) {
+        if mode is .Menu && (s.popup.kind is .Item | .Folder | .Selection | .CopyTo | .MoveTo) && !s.popup.source.current(s) {
             set_mode(mut s,.Browse)
             s.say("Folder or selection changed · open the menu again",true)
             return
@@ -215,9 +229,10 @@ fn submit_mode(mut s:State) {
     } else if mode is .Find {
         commit_find(mut s)
     } else if mode is .Path {
-        if value.trim()=="" { return }
-        s.location = value.trim()
-        set_mode(mut s,.Browse)
+        if value.trim()=="" || s.path_request!=0 {return}
+        s.completion=Completion {}
+        s.prompt_error=""
+        s.location=value.trim()
     } else if mode is .Filter {
         set_mode(mut s,.Browse)
         s.open_selected()
@@ -236,6 +251,7 @@ fn switch_tab(mut s:State,t:u64) {
     if t >= s.tabs.len() { return }
     s.pointer.divider=Divider {}
     s.tab=t
+    note_visit(mut s)
     s.fit_views()
     s.on_focus=true
     s.last_click=0
@@ -441,6 +457,11 @@ fn act(mut s:State,a:Action) {
         }
         .CloseTab => s.close_tab(t)
         .TabList => {set_mode(mut s,.Tabs);s.choice=s.tab}
+        .Folders => {
+            set_mode(mut s,.Folders)
+            s.folders=folder_list(s)
+            rank_folders(mut s)
+        }
         .Reopen => reopen_closed(mut s)
         .NextTab => switch_tab(mut s,(t+1)%n)
         .PreviousTab => switch_tab(mut s,(t+n-1)%n)
@@ -453,7 +474,9 @@ fn act(mut s:State,a:Action) {
         .SortType => do_sort(mut s,.Kind)
         .SortSize => do_sort(mut s,.Size)
         .SortDate => do_sort(mut s,.Modified)
-        .SelectAll => s.tabs[t].panes[i].select_all()
+        .ResumeWorkspace => {s.resume.toggle=true}
+        .SelectionTools => options_menu(mut s,.Selection)
+        .SelectAll | .SelectMatches | .Invert | .SelectKind | .SaveSelection | .RestoreSelection | .ForgetSelection => selection_action(mut s,a)
         .Clear => clear_selection(mut s)
         .ClearFilter => clear_filter(mut s)
         .ClearFind => s.tabs[t].panes[i].find=NameFind {}
@@ -544,7 +567,12 @@ impl ui.App<Msg> for State {
             }
             .SelectTab(t) => switch_tab(mut s,t)
             .RemoveTab(t) => s.close_tab(t)
-            .Crumb(side,path) => { if side<s.pane_count() {s.focus_side(side);s.visit(path.clone())} }
+            .Crumb(side,path) => {
+                if side<s.pane_count() {
+                    if s.mods.cmd {s.add_tab(path.clone())}
+                    else {s.focus_side(side);s.visit(path.clone())}
+                }
+            }
             .Child(id,i) => {
                 if id==s.inspect.id && i<s.inspect.view.children.len() {
                     let child=s.inspect.view.children[i]
@@ -554,7 +582,11 @@ impl ui.App<Msg> for State {
             }
             .Pick(side,i) => pick(mut s,side,i)
             .Edited(c) => { if s.edit.apply_change(c) is .Changed { field_change(mut s) } }
-            .Choose(i) => { s.choice=i; if !(s.mode is .History) {submit_mode(mut s)} }
+            .Choose(i) => {
+                s.choice=i
+                if s.mode is .Folders {switch_folder(mut s,s.mods.cmd,s.mods.shift)}
+                else if !(s.mode is .History) {submit_mode(mut s)}
+            }
             .Confirm => submit_mode(mut s)
             .Cancel => cancel_mode(mut s)
             .Scroll(side,steps) => {if side<s.pane_count() {scroll_pane(mut s,side,steps)}}

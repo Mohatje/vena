@@ -1,8 +1,23 @@
 namespace vena
 
-fn field(mut v:ui.View<Msg>,s:State,hint:str,k:Ink,size:f32) {
+fn field_size(mode:Mode) -> f32 {if mode is .Find | .Filter {12.5} else {13.5}}
+
+// The declarative field uses these same grapheme stops for selection,
+// caret placement and pointer hit testing. It owns horizontal scrolling.
+fn shape_field(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) needs {ui.WindowHost} {
+    if !s.need_focus && s.edit.value=="" && s.edit.marked_line=="" {return}
+    let font=ui.FieldFont {size:field_size(s.mode),face:ui.FACE_REGULAR}
+    let changed=s.edit.marked_line=="" && s.edit.byte_x(0) is .None
+    s.edit.layout(sh.host_handle(),font,s.width)
+    // A field edit can redeclare the view within its event batch, before
+    // we have the new glyph positions. Publish them before hit testing.
+    if changed {scene.invalidate()}
+}
+
+fn field(mut v:ui.View<Msg>,s:State,hint:str,k:Ink) {
+    let size=field_size(s.mode)
     let style=v.style(ui.Style{color:.Some(if s.edit.value=="" {k.quiet}else{k.text}),bg:.Some(k.tool),
-        radius:3.0,caret_ink:.Some(k.accent),pad:ui.Insets.xy(9.0,0.0)})
+        radius:3.0,caret_ink:.Some(k.accent),pad:ui.Insets.xy(9.0,if size>13.0 {4.0}else{3.0})})
     v.text_field("edit",hint,s.edit,ui.FieldSpec {w:.Fill,h:.Fixed(if s.mode is .Filter | .Find { 23.0 } else { size+13.0 }),style,font:.Some(ui.Font.sized(size,ui.FACE_REGULAR))}) { move change => Msg.Edited(move change) }
 }
 fn max_choices(s:State) -> u64 { std.num.clamp(((s.height-165.0)/26.0).to_u64(),4u64,15u64) }
@@ -10,6 +25,7 @@ fn prompt(s:State,mut v:ui.View<Msg>,k:Ink) {
     let title=match s.mode {
         .Palette => "Commands"
         .Tabs => "Switch to tab"
+        .Folders => "Switch folder"
         .Path => "Go to path"
         .Search => "Search this folder and subfolders"
         .Rename => "Rename"
@@ -21,6 +37,7 @@ fn prompt(s:State,mut v:ui.View<Msg>,k:Ink) {
     let hint=match s.mode {
         .Palette => "Find a command"
         .Tabs => "Filter by folder, path or tab number"
+        .Folders => "Search recent folders, pins and open panes"
         .Path => "Path or folder name"
         .Search => "Part of a file name"
         _ => "Name"
@@ -42,12 +59,13 @@ fn prompt(s:State,mut v:ui.View<Msg>,k:Ink) {
                 if paths.len()==1 { line_text(mut v,"item",leaf(paths[0]),.Fill,k.normal,14.0) }
                 else { txt(mut v,"items","${paths.len()} selected items",k.normal,14.0) }
             } else {
-                field(mut v,s,hint,k,13.5)
+                field(mut v,s,hint,k)
             }
             if s.prompt_error!="" { line_text(mut v,"error",s.prompt_error,.Fill,k.accent,12.5) }
             else if s.mode is .Path {txt(mut v,"completion",completion_hint(s),k.muted,11.5)}
             else if s.mode is .Search {txt(mut v,"hint","Match words and extensions, e.g. report *.pdf",k.muted,11.5)}
             if s.mode is .Tabs {tab_list(s,mut v,k)}
+            else if s.mode is .Folders {folder_picker(s,mut v,k)}
             else if s.mode is .Palette {
                 let actions=filtered_commands(s.edit.value)
                 let n=max_choices(s)
@@ -79,4 +97,34 @@ fn prompt(s:State,mut v:ui.View<Msg>,k:Ink) {
             }
         }
     }
+}
+
+// Blood places a single-line caret on press. Extend that selection when
+// dragging or Shift-clicking, using the displayed slide and glyph map.
+fn field_anchor(scene:ui.Scene<Msg>) -> Option<u32> {
+    if scene.eph.selection is .Some(sel) {return .Some(sel.anchor)}
+    if scene.eph.caret is .Some(caret) {return .Some(caret.at)}
+    .None
+}
+
+fn field_pointer(mut s:State,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent,extend:Option<u32>) {
+    if e.kind==ui.engine.EV_BLUR || e.kind==ui.engine.EV_KEY || e.kind==ui.engine.EV_TEXT ||
+        e.kind==ui.engine.EV_UP || e.kind==ui.engine.EV_RESIZE || e.kind==ui.engine.EV_DOWN {s.selecting_text=.None}
+    if e.kind!=ui.engine.EV_DOWN && (e.kind!=ui.engine.EV_MOVE || s.selecting_text is .None) {return}
+    if scene.slab.v.fields.is_empty() || scene.eph.preedit is .Some(_) {return}
+    let f=scene.slab.v.fields[0]
+    if f.text_rev!=s.edit.rev || f.stop_count==0 || scene.eph.focus!=f.id {return}
+    let .Some(box)=scene.rect_of(f.id) else {return}
+    let x=e.a.to_f32()/16.0
+    if e.kind==ui.engine.EV_DOWN {
+        if !box.contains(x,e.b.to_f32()/16.0) {return}
+        s.selecting_text=if extend is .Some(_) {extend} else {field_anchor(scene)}
+        if extend is .None {return}
+    }
+    let .Some(start)=s.selecting_text else {return}
+    let dx=0.0f32
+    for slide in scene.slab.shown.field_slides {if slide.node==f.node {dx=slide.dx;break}}
+    let head=s.edit.hit(x-box.x-9.0-dx+(s.edit.byte_x(0) ?? 0.0)).to_u32()
+    let moved=if start==head {scene.eph.caret_to(f.id,head)} else {scene.eph.select(f.id,start,head)}
+    if moved {scene.invalidate()}
 }

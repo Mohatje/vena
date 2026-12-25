@@ -1,0 +1,101 @@
+namespace vena
+
+fn selection_sample() -> Listing {
+    Listing {files:[
+        Entry {name:"Folder.jpg",key:"folder.jpg",flags:1},
+        Entry {name:".env",key:".env",bytes:1},
+        Entry {name:"A.JPG",key:"a.jpg",bytes:10,stamp:8},
+        Entry {name:"B.jpg",key:"b.jpg",bytes:20,stamp:11},
+        Entry {name:"LICENSE",key:"license",bytes:2},
+        Entry {name:"Notes.txt",key:"notes.txt",bytes:4},
+        Entry {name:"X.jpg",key:"x.jpg",bytes:80,flags:2}
+    ]}
+}
+test "selection tools select a visible extension, folders or extensionless files and invert" {
+    let s=State {}
+    s.visit("photos")
+    assert accept(mut s,Reply {id:1,listing:selection_sample()})
+    assert action_key(mut s,105,ui.Mods {cmd:true,shift:true})
+    assert s.active().marked.len()==1 && s.active().marked_files==0
+    move_cursor(mut s,2)
+    act(mut s,.SelectKind)
+    assert s.active().marked.len()==2 && s.active().marked_bytes==30
+    assert action_key(mut s,105,ui.Mods {cmd:true})
+    assert s.active().marked.len()==4 && s.active().marked_bytes==7 && s.active().marked_files==3
+    act(mut s,.Invert)
+    assert s.active().marked.len()==2 && s.active().marked_bytes==30
+    move_cursor(mut s,-1)
+    act(mut s,.SelectKind)
+    assert s.active().marked.len()==2 && s.active().marked_bytes==3
+    update_filter(mut s,"jpg")
+    move_cursor(mut s,1)
+    act(mut s,.Invert)
+    assert s.active().marked.len()==2 && s.active().marked_bytes==20
+    act(mut s,.SelectAll)
+    act(mut s,.Invert)
+    assert s.active().marked.len()==0 && s.active().marked_bytes==0
+    act(mut s,.Invert)
+    assert s.active().marked.len()==3 && s.active().marked_bytes==30
+}
+
+test "selection tools add slash hits without losing existing marks or selecting hidden names" {
+    let s=State {}
+    s.visit("photos")
+    assert accept(mut s,Reply {id:1,listing:selection_sample()})
+    s.tabs[0].panes[0].mark(4)
+    act(mut s,.Find)
+    s.edit.set(".jp")
+    field_change(mut s)
+    assert s.active().find.hits.len()==3
+    assert modal_key(mut s,ui.engine.HostEvent {kind:ui.engine.EV_KEY,mods:1,a:ui.engine.HOST_KEY_ENTER,b:0,t_ns:0})
+    assert s.mode is .Browse && s.active().marked.len()==4 && s.active().marked_bytes==32
+    assert s.active().marked_files==3 && !s.active().marked.contains(6)
+    act(mut s,.SelectMatches)
+    assert s.active().marked.len()==4 && s.active().marked_bytes==32
+    act(mut s,.ClearFind)
+    act(mut s,.SelectMatches)
+    assert s.active().marked.len()==4
+}
+
+test "selection tools restore explicitly by folder and skip hidden, modified or replaced items" {
+    let s=State {}
+    s.visit("photos")
+    assert accept(mut s,Reply {id:1,listing:selection_sample()})
+    act(mut s,.SelectAll)
+    assert action_key(mut s,115,ui.Mods {cmd:true})
+    assert s.saved.len()==1 && s.saved[0].items.len()==6
+    s.visit("books")
+    assert accept(mut s,Reply {id:2,listing:selection_sample()})
+    act(mut s,.RestoreSelection)
+    assert s.active().marked.len()==0
+    move_cursor(mut s,3)
+    act(mut s,.SaveSelection)
+    s.history(true)
+    let changed=selection_sample()
+    changed.files[0].flags=0
+    changed.files[1].flags=2
+    changed.files[2].stamp+=1
+    changed.files[3].bytes+=1
+    assert accept(mut s,Reply {id:3,listing:move changed})
+    assert s.active().marked.len()==0
+    assert action_key(mut s,115,ui.Mods {cmd:true,shift:true})
+    assert s.active().marked.len()==2 && s.active().marked_bytes==6 && s.active().name()=="LICENSE"
+    assert s.notice.contains("2 of 6")
+    update_filter(mut s,"jpg")
+    act(mut s,.SelectAll)
+    act(mut s,.RestoreSelection)
+    assert s.active().marked.len()==3 && s.problem
+    act(mut s,.ForgetSelection)
+    assert s.saved.len()==1 && saved_slot(s) is .None
+    s.visit("books")
+    assert accept(mut s,Reply {id:4,listing:selection_sample()})
+    act(mut s,.RestoreSelection)
+    assert s.active().marked.len()==1 && s.active().name()=="B.jpg"
+    s.tabs[0].panes[0].path=join("books","")
+    assert saved_slot(s) is .Some(_)
+    s.tabs[0].panes[0].path="BOOKS"
+    assert (saved_slot(s) is .Some(_))==std.os.windows()
+    s.tabs[0].panes[0].path="books"
+    s.tabs[0].panes[0].search="B"
+    assert saved_slot(s) is .None
+}

@@ -46,7 +46,7 @@ def verify(folder):
                 assert abs(w/min(width,limit)-factor)<.004,(index,scale,width,w,h,factor)
                 assert abs(h/(820 if i<2 else 365+i*17)-factor)<.004
                 assert len(im.getcolors(1<<24))>50
-    print("Verified 100 real resizes, 30 caption transitions and four zoom levels in one hidden window.")
+    print("Verified native Alt+D, Ctrl+L/E, selection shortcuts, 100 resizes, 30 caption transitions and four zoom levels.")
 
 
 if __name__=="__main__":

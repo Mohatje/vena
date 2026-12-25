@@ -191,14 +191,12 @@ test "grid labels fit Unicode names and marks with bounded storage across resize
         let g=Gallery {signature:"grid"}
         g.prepare_labels(s,sh)
         assert g.captions.len()==48
-        assert g.caption("a.jpg",false)=="a.jpg"
+        assert g.caption("a.jpg")=="a.jpg"
         let room=g.caption_room
-        for check in [false,true] {
-            let name=g.caption(long_name,check)
-            assert name.starts_with("P") && name.contains("…") && name.ends_with(".jpeg")
-            let width=sh.measure_bytes(name,12.0,ui.FACE_REGULAR,[])
-            assert width>0.0 && width<=room-(if check {16.0}else{0.0})
-        }
+        let name=g.caption(long_name)
+        assert name.starts_with("P") && name.contains("…") && name.ends_with(".jpeg")
+        let width=sh.measure_bytes(name,12.0,ui.FACE_REGULAR,[])
+        assert width>0.0 && width<=room
         s.tabs[0].panes[0].top=6
         g.prepare_labels(s,sh)
         assert g.captions.len()==54
@@ -206,7 +204,7 @@ test "grid labels fit Unicode names and marks with bounded storage across resize
         g.prepare_labels(s,sh)
         assert g.caption_room!=room && !g.captions.contains(long_name)
         assert g.captions.len()==layout(s,true).cols*layout(s,true).lines
-        for i in 0..4100u64 {let _=g.captions.insert("old-$i",Caption {normal:"",checked:""})}
+        for i in 0..4100u64 {let _=g.captions.insert("old-$i","")}
         g.prepare_labels(s,sh)
         assert g.captions.len()==layout(s,true).cols*layout(s,true).lines
     }
@@ -226,7 +224,14 @@ test "repeated photo scrolling prepares a bounded margin without delaying visibl
         assert g.scroll_deadline==0 && g.foreground==48
         for i in 0..48u64 {assert g.order[i].stamp==step*6+i+1}
     }
-    assert g.last_scroll==1 && g.order.len()==72 && g.order[48].stamp==71
+    let margin=if std.os.windows() {24u64}else{18u64}
+    assert g.last_scroll==1 && g.order.len()==48+6+margin && g.order[48].stamp==71
+    assert g.pack==std.os.windows() && g.extra.len()==(if std.os.windows() {4u64}else{0u64})
+    if std.os.windows() {
+        // Sorting the pending decode queue by cost cannot change the
+        // order of a speculative strip's keys. Item 71 starts first.
+        assert g.extra[0].id.first==60 && g.extra[1].keys[4]==g.order[48].key
+    }
     s.tabs[0].panes[0].top=6
     g.prepare_at(s,grid_signature(s),1060000000)
     assert g.last_scroll== -1 && g.order.len()==60
@@ -239,7 +244,18 @@ test "repeated photo scrolling prepares a bounded margin without delaying visibl
         s.tabs[0].panes[0].top=step*m.cols
         g.prepare_at(s,grid_signature(s),1400000000+step*16000000)
     }
-    assert g.foreground==750 && g.order.len()==870
+    // At 30 columns, one row behind and three ahead. The D3D12 path
+    // can fill a fourth row in advance for a single grouped upload.
+    let ahead=if std.os.windows() {120u64} else {90u64}
+    assert g.foreground==750 && g.order.len()==750+30+ahead
+    assert g.extra.len()==(if std.os.windows() {4u64} else {0u64})
+    for j in 0..g.extra.len() {
+        let start=2*m.cols+750+j*m.cols
+        assert g.extra[j].id.first==start && g.extra[j].keys.len()==30
+        for k in 0..30u64 {
+            assert g.extra[j].keys[k]==g.order[750+j*m.cols+k].key
+        }
+    }
     assert g.dispatch_limit(14,1500000000)<=TILE_BOOT
     assert g.dispatch_limit(4,1500000000)==TILE_QUEUE
     s.watches[0].handle=0

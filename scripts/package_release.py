@@ -257,9 +257,11 @@ def exercise_msi(temp, exe, msi):
     installed = Path(os.environ["LOCALAPPDATA"])/"Vena/Vena.exe"
     link = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Vena.lnk"
     settings = installed.with_name("settings.json")
+    workspace = installed.with_name("workspace.json")
     marker = installed.with_name("obsolete-test-file.txt")
     sentinel = b'{"version":1,"trial":"keep through upgrade and uninstall"}'
-    if any(p.exists() for p in (installed, link, settings, marker)):
+    layout = br'{"version":1,"active":0,"tabs":[{"folders":["C:\\Users"],"cuts":[],"side":0,"previous":0,"zoomed":false,"preview":false}]}'
+    if any(p.exists() for p in (installed, link, settings, workspace, marker)):
         raise SystemExit("Unexpected pre-existing install on the runner")
 
     previous = temp/"previous.msi"
@@ -283,10 +285,14 @@ def exercise_msi(temp, exe, msi):
         else:
             with settings.open("xb") as user_data:
                 user_data.write(sentinel)
+        with workspace.open("xb") as user_data:
+            user_data.write(layout)
         run("msiexec.exe", "/i", msi, "/qn", "/norestart")
         try:
             if state(code)!=-1 or marker.exists() or settings.read_bytes()!=sentinel:
                 raise RuntimeError("Upgrade did not replace the old product cleanly")
+            if workspace.read_bytes()!=layout:
+                raise RuntimeError("The upgrade changed the saved workspace")
             if installed.read_bytes()!=exe.read_bytes() or not link.is_file():
                 raise RuntimeError("Installer output differs from build")
             run("powershell.exe", "-NonInteractive", "-NoProfile", "-Command",
@@ -309,7 +315,9 @@ def exercise_msi(temp, exe, msi):
         raise RuntimeError("Uninstall failed to remove app or shortcut")
     if settings.read_bytes()!=sentinel:
         raise RuntimeError("The uninstall changed preferences")
-    print("Installed an earlier-version fixture, upgraded, launched and removed the MSI, keeping preferences")
+    if workspace.read_bytes()!=layout:
+        raise RuntimeError("The uninstall changed the saved workspace")
+    print("Installed, upgraded, launched and removed the MSI, keeping preferences and workspace")
 
 
 def package_windows(temp):

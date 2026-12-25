@@ -12,6 +12,8 @@ struct Meta {
 shareable extern service Native {
     fn path(which: u32, input: [u8], mut out: [u8]) -> u64 = "vena_path"
     fn error(code: u32, mut out: [u8]) -> u64 = "vena_error"
+    fn workspace_lock(path:[u8]) -> u64 = "vena_workspace_lock"
+    fn workspace_unlock(handle:u64) = "vena_workspace_unlock"
     fn drives() -> u32 = "vena_drives"
     fn dark() -> u32 = "vena_dark"
     fn local(stamp: u64) -> u64 = "vena_local"
@@ -115,12 +117,23 @@ fn read_folder(path: str, order: Sort, limit: u64 = 0, include_hidden: bool = tr
 }
 
 fn resolve_location(base:str, home:str, value:str) -> str needs { Native } {
-    let path=value.trim()
-    if path.len()>=2 && path.starts_with("\"") && path.ends_with("\"") { path=path[1..path.len()-1].clone() }
+    let path=unquote_location(value)
+    if path=="" {return ""}
+    if std.os.windows() {path=path.replace("/","\\")}
+    let end=std.text.find(path,sep()) ?? path.len()
+    let variable=variable_name(path[0..end])
+    if variable!="" {
+        let root=sys_path(11,variable)
+        if std.os.windows() {
+            root=root.replace("/","\\")
+            if root.len()==2 && root.byte(1)==':' {root.push("\\")}
+        }
+        if root_len(root)==0 {return ""}
+        path=if end==path.len() {root.clone()} else {join(root,path[end+1..path.len()].clone())}
+    }
     if path=="~" { return home.clone() }
     if path.starts_with("~/") || path.starts_with("~\\") { let rest=path[2..path.len()].clone(); path=join(home,rest) }
     if std.os.windows() {
-        path=path.replace("/","\\")
         if path.len()==2 && path.byte(1)==':' { path.push("\\") }
         if path.starts_with("\\") && !path.starts_with("\\\\") && base.len()>1 && base.byte(1)==':' {
             path="${base[0..2]}$path"
@@ -137,13 +150,7 @@ fn interact(mut s:State,mut sh:ui.Window) -> bool needs { Native,ui.WindowHost }
         s.refresh_theme=false
         changed=true
     }
-    if s.location!="" {
-        let target=resolve_location(s.active().path,s.home,s.location)
-        s.location=""
-        if target=="" { s.say("Could not resolve that path",true) }
-        else { s.visit(move target) }
-        changed=true
-    }
+    if s.location!="" {open_location(mut s);changed=true}
     if s.terminal_path!="" {
         let path=std.mem.replace(mut s.terminal_path,"")
         let code=Native.terminal(path)

@@ -1,0 +1,275 @@
+namespace vena
+
+// Only absolute folder paths and split geometry belong on disk. A search
+// restores its containing folder. Never persist marks, typed text, file
+// operations, the undo stack or the session's list of recent visits.
+const WORKSPACE_MAX:u64=1048576
+const WORKSPACE_TABS:u64=128
+
+@derive(std.Json)
+struct SavedCut {
+    first:u64 = 0
+    second:u64 = 0
+    down:bool = false
+    millionths:u64 = 500000
+}
+
+@derive(std.Json)
+struct WorkspaceTab {
+    folders:Vec<str> = []
+    cuts:Vec<SavedCut> = []
+    side:u64 = 0
+    previous:u64 = 0
+    zoomed:bool = false
+    preview:bool = false
+}
+
+@derive(std.Json)
+struct Workspace {
+    version:u64 = 0
+    active:u64 = 0
+    tabs:Vec<WorkspaceTab> = []
+}
+
+struct Resume {
+    file:str = ""
+    lock:u64 = 0
+    toggle:bool = false
+    next:u64 = 0
+    last:Workspace = Workspace {}
+}
+
+fn resumable(path:str) -> bool {
+    if path=="" || path.len()>131068 || root_len(path)==0 || path.contains("\0") {return false}
+    if std.os.windows() {
+        if path.starts_with("\\\\") {
+            if path.starts_with("\\\\?\\") || path.starts_with("\\\\.\\") {return false}
+            let host=path.find_from("\\",2) ?? return false
+            return host>2 && root_len(path)>host+1
+        }
+        let c=path.byte(0)
+        return (c>='a' && c<='z') || (c>='A' && c<='Z')
+    }
+    true
+}
+
+// Split branches are addressed as PANE_LIMIT + index. A forward-only
+// tree with exactly one incoming edge per non-root node is safe to lay out.
+fn WorkspaceTab.valid(tab:WorkspaceTab) -> bool {
+    let n=tab.folders.len()
+    if n==0 || n>PANE_LIMIT || tab.cuts.len()+1!=n || tab.side>=n || tab.previous>=n {return false}
+    for path in tab.folders {if !resumable(path) {return false}}
+    let seen=0u64
+    for i in 0..tab.cuts.len() {
+        let c=tab.cuts[i]
+        if c.millionths>1000000 {return false}
+        for node in [c.first,c.second] {
+            if node>=n && (node<=PANE_LIMIT+i || node>=PANE_LIMIT+tab.cuts.len()) {return false}
+            let bit=1u64<<node
+            if (seen&bit)!=0 {return false}
+            seen=seen|bit
+        }
+    }
+    true
+}
+
+fn Workspace.valid(doc:Workspace) -> bool {
+    if doc.version!=1 || doc.tabs.len()>WORKSPACE_TABS {return false}
+    if doc.tabs.is_empty() {return doc.active==0}
+    if doc.active>=doc.tabs.len() {return false}
+    for tab in doc.tabs {if !tab.valid() {return false}}
+    true
+}
+
+fn ratio_parts(cut:SplitCut) -> u64 {
+    (std.num.clamp(cut.ratio,0.0f32,1.0f32)*1000000.0+0.5).to_u64()
+}
+
+fn workspace_folder(p:Pane) -> view str from {p} {
+    if p.path!="" {p.path} else {p.pending.to.path}
+}
+
+// If a drive is disconnected, Home is only a temporary fallback.
+fn saved_folder(p:Pane) -> view str from {p} {
+    if p.unavailable!="" {p.unavailable} else {workspace_folder(p)}
+}
+
+fn capture_workspace(s:State) -> Workspace {
+    if s.tabs.len()>WORKSPACE_TABS {return Workspace {}}
+    let doc=Workspace {version:1,active:s.tab}
+    let bytes=0u64
+    for tab in s.tabs {
+        let saved=WorkspaceTab {side:tab.side,previous:tab.previous,zoomed:tab.zoomed,preview:tab.preview}
+        for p in tab.panes {
+            let path=saved_folder(p)
+            bytes+=path.len()
+            if bytes>WORKSPACE_MAX || !resumable(path) {return Workspace {}}
+            saved.folders.push(path.to_owned())
+        }
+        for c in tab.cuts {
+            saved.cuts.push(SavedCut {first:c.first,second:c.second,down:c.down,millionths:ratio_parts(c)})
+        }
+        doc.tabs.push(move saved)
+    }
+    doc
+}
+
+// A cheap equality check keeps scrolling, hovering and idle ticks from
+// encoding JSON or writing files. Debounce while dragging a divider.
+fn Workspace.current(doc:Workspace,s:State) -> bool {
+    if doc.active!=s.tab || doc.tabs.len()!=s.tabs.len() {return false}
+    for t in 0..s.tabs.len() {
+        let a=doc.tabs[t]
+        let b=s.tabs[t]
+        if a.side!=b.side || a.previous!=b.previous || a.zoomed!=b.zoomed || a.preview!=b.preview ||
+            a.folders.len()!=b.panes.len() || a.cuts.len()!=b.cuts.len() {return false}
+        for i in 0..a.folders.len() {
+            if a.folders[i]!=saved_folder(b.panes[i]) {return false}
+        }
+        for j in 0..a.cuts.len() {
+            let cut=a.cuts[j]
+            let now=b.cuts[j]
+            if cut.first!=now.first || cut.second!=now.second || cut.down!=now.down ||
+                cut.millionths!=ratio_parts(now) {return false}
+        }
+    }
+    true
+}
+
+fn restore_workspace(mut s:State,doc:Workspace) -> bool {
+    if !doc.valid() || doc.tabs.is_empty() {return false}
+    let tabs:Vec<Tab>=[]
+    for item in doc.tabs {
+        let tab=Tab {panes:[],side:item.side,previous:item.previous,zoomed:item.zoomed,preview:item.preview}
+        for path in item.folders {
+            let order=s.sort_for(path)
+            let p=Pane {display:s.view_for(path),order}
+            p.begin(s.next_id(),Spot {path:path.clone(),order},.Restore)
+            p.pending.resume=true
+            tab.panes.push(move p)
+        }
+        for c in item.cuts {
+            tab.cuts.push(SplitCut {first:c.first,second:c.second,down:c.down,ratio:c.millionths.to_f32()/1000000.0})
+        }
+        tabs.push(move tab)
+    }
+    s.tabs=move tabs
+    s.tab=doc.active
+    s.launch=s.active().pending.to.path.clone()
+    true
+}
+
+fn read_workspace(path:str) -> Workspace needs {Native} {
+    let info=status_of(path)
+    if missing(info.error) {return Workspace {version:1}}
+    if info.flags!=0 || info.error!=0 || info.bytes==0 || info.bytes>WORKSPACE_MAX {return Workspace {}}
+    let data=std.buf.filled<u8>(info.bytes,0)
+    let meta=Meta {}
+    let n=Native.read(path,mut std.buf.slice_u8_mut(mut data,0,info.bytes),mut meta)
+    if meta.error!=0 || n!=info.bytes {return Workspace {}}
+    std.json.decode_bytes(std.buf.slice_u8(data,0,n)) ?? Workspace {}
+}
+
+fn acquire_workspace(mut r:Resume) -> bool needs {Native} {
+    if r.file=="" || r.lock!=0 {return false}
+    r.lock=Native.workspace_lock(join(parent(r.file),"workspace.lock"))
+    r.lock!=0
+}
+fn release_workspace(mut r:Resume) needs {Native} {
+    if r.lock!=0 {Native.workspace_unlock(r.lock)}
+    r.lock=0
+    r.last=Workspace {}
+}
+
+// A second launch (including Win+E) opens normally instead of cloning
+// or replacing another window's workspace. Explicit paths take priority.
+fn resume_launch(mut s:State,explicit:bool) -> bool needs {Native} {
+    if s.settings_file=="" {return false}
+    s.resume.file=join(parent(s.settings_file),"workspace.json")
+    if explicit {return false}
+    let info=status_of(s.resume.file)
+    if missing(info.error) || !acquire_workspace(mut s.resume) {return false}
+    let doc=read_workspace(s.resume.file)
+    if restore_workspace(mut s,doc) {
+        s.resume.last=move doc
+        return true
+    }
+    release_workspace(mut s.resume)
+    if !doc.valid() {
+        s.now_ms=std.perf.now_ns()/1000000
+        s.say("Could not read the workspace · existing file left untouched",true)
+    }
+    false
+}
+
+fn write_workspace(mut r:Resume,move doc:Workspace) -> bool needs {std.sys.Fs} {
+    if r.lock==0 || !doc.valid() {return false}
+    let json=std.json.encode(doc)
+    if json.len()>WORKSPACE_MAX {return false}
+    try {std.sys.Fs.write_atomic(r.file,json)?} catch {std.sys.IoError {..} => return false}
+    r.last=move doc
+    true
+}
+
+fn workspace_toggle(mut s:State) needs {Native,std.sys.Fs} {
+    if s.resume.file=="" {s.say("Workspace restore requires saved preferences",true);return}
+    if s.resume.lock!=0 {
+        // Do not release the lease if removing the stored paths failed.
+        if !write_workspace(mut s.resume,Workspace {version:1}) {
+            s.say("Could not clear the saved workspace",true)
+            return
+        }
+        release_workspace(mut s.resume)
+        s.say("Workspace restore off · saved folders cleared")
+        return
+    }
+    try {std.sys.Fs.make_dir_all(parent(s.resume.file))?} catch {
+        std.sys.IoError {..} => {s.say("Could not create the preferences folder",true);return}
+    }
+    if !acquire_workspace(mut s.resume) {s.say("Workspace locked · check other Vena windows",true);return}
+    if !read_workspace(s.resume.file).valid() {
+        release_workspace(mut s.resume)
+        s.say("Unreadable workspace.json · existing file left untouched",true)
+        return
+    }
+    let doc=capture_workspace(s)
+    if !write_workspace(mut s.resume,move doc) {
+        release_workspace(mut s.resume)
+        s.say("Could not save this workspace · check folders and permissions",true)
+        return
+    }
+    s.say("Workspace restore on · this window saves tabs and panes")
+}
+
+fn persist_workspace(mut s:State,closing:bool) -> bool needs {Native,std.sys.Fs} {
+    if s.resume.toggle {
+        s.resume.toggle=false
+        workspace_toggle(mut s)
+        return true
+    }
+    if s.resume.lock==0 || (!closing && (s.now_ms<s.resume.next || s.pointer.divider.drag!=PANE_LIMIT)) {return false}
+    s.resume.next=s.now_ms+1500
+    if s.resume.last.current(s) {return false}
+    let doc=capture_workspace(s)
+    if write_workspace(mut s.resume,move doc) {return false}
+    s.resume.next=s.now_ms+60000
+    s.say("Could not update the workspace · previous layout kept",true)
+    true
+}
+
+fn missing_workspace_folder(mut s:State,t:u64,side:u64) -> bool {
+    let p=s.tabs[t].panes[side]
+    if !p.pending.resume || p.path!="" || s.home=="" || p.pending.to.path==s.home {return false}
+    let retry=p.pending.to.clone()
+    let name=leaf(retry.path)
+    let id=s.next_id()
+    let home=s.home.clone()
+    let order=s.sort_for(home)
+    let mode=s.view_for(home)
+    s.tabs[t].panes[side].unavailable=retry.path.clone()
+    remember(mut s.tabs[t].panes[side].back,move retry)
+    s.tabs[t].panes[side].display=mode
+    s.tabs[t].panes[side].begin(id,Spot {path:move home,order},.Restore)
+    s.say("$name unavailable · opening Home · Back to retry",true)
+    true
+}

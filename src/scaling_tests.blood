@@ -385,6 +385,32 @@ test "sorting by significant bytes handles common digits and nested prefix colli
     for item in same {assert item.name=="identical"}
 }
 
+test "radix leaves preserve natural order across byte boundaries and numeric prefixes" {
+    for n in [255u64,256u64,257u64,999u64,4099u64] {
+        let files:Vec<Entry>=[]
+        for i in 0..n {
+            let at=i*181%n
+            let part=match at%5 {
+                0=>"É"
+                1=>"Ê"
+                2=>"🚀"
+                3=>"🚁"
+                _=>"é"
+            }
+            // É/Ê and these emoji share initial UTF-8 bytes. The numeric
+            // prefix can be part of a longer run or followed by a stop.
+            let name=if at%13==0 {"Approved exports 0019"} else {"Approved exports 0019${at%11}-$part${at%103}-$at"}
+            files.push(Entry {name:name.clone(),key:lower(name),flags:if at%7==0 {1u32}else{0u32}})
+        }
+        let expected=files.clone()
+        expected.sort_unstable_by {a,b=>compare_entries(a,b,Sort {})}
+        arrange(mut files,Sort {})
+        for i in 0..n {
+            assert expected[i].name==files[i].name && expected[i].flags==files[i].flags
+        }
+    }
+}
+
 test "fast name matches agree with substring search for repeated bytes and Unicode" {
     let labels=["", "c", "cc", "abc", "aaab", "bcabcabd", "12345678", "xx测试📷文档",
         "études-écumées.txt", "a📷b📷c", "123456789012345", "1234567890123456", "12345678901234567",

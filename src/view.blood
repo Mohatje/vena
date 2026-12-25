@@ -164,43 +164,11 @@ fn is_pinned(s:State) -> bool {
     for p in s.places { if p.path==s.active().path && p.pinned { return true } }
     false
 }
-fn crumbs(p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
-    let busy=p.pending.id!=0 && !p.pending.quiet
-    let dest=if busy { p.pending.to.path.clone() } else { p.path.clone() }
-    let here=leaf(dest)
-    let upper=parent(dest)
-    let grand=parent(upper)
-    let w=m.pane-(if m.pane>520.0 {228.0f32} else {204.0f32})
-    v.row("path",ui.Box{w:.Fill,h:.Fixed(24.0),gap:2.0,align:.Center,style:v.style(ui.Style{radius:2.0,clip_children:true,hover_bg:.Some(k.hover)})}) { mut v =>
-        v.on_click(.InPane(i,.Path))
-        if p.search!="" { icon(mut v,"search","search",k.accent,15.0) }
-        else if dest!=upper && w>190.0 {
-            if w>405.0 && grand!=upper {
-                crumb(mut v,"grand",i,grand,k,104.0)
-                icon(mut v,"next","chev",k.quiet,11.0)
-            }
-            crumb(mut v,"parent",i,upper,k,if w>350.0 {130.0} else {80.0})
-            icon(mut v,"next2","chev",k.quiet,11.0)
-        }
-        let label=if busy && p.pending.to.search!="" { "Searching · ${p.pending.to.search}…" } else if p.search!="" { p.search.clone() } else if busy { "Reading $here…" } else if p.filter!="" { "$here   ·   ${p.filter}" } else { here.clone() }
-        line_text(mut v,"folder",label,.Fill,k.text,13.0,ui.FACE_SEMIBOLD)
-    }
-}
-fn crumb(mut v:ui.View<Msg>,key:str,i:u64,path:str,k:Ink,max:f32) {
-    let label=leaf(path)
-    let width=std.num.min(max,v.measure_text(label,ui.Font.sized(13.0,ui.FACE_REGULAR))+11.0)
-    v.row(key,ui.Box{w:.Fixed(width),h:.Fixed(23.0),align:.Center,pad:ui.Insets.xy(4.0,0.0),
-        style:v.style(ui.Style{radius:2.0,hover_bg:.Some(k.cursor),clip_children:true})}) { mut v =>
-        v.on_click(.Crumb(i,path.clone()))
-        line_text(mut v,"label",label,.Fill,k.muted)
-    }
-}
-
 fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     v.row("address",ui.Box{h:.Fixed(PATH_H-1.0),align:.Center,gap:1.0,pad:ui.Insets.xy(6.0,0.0)}) { mut v =>
         if s.mode is .Find && s.side()==i {
             txt(mut v,"slash"," / ",k.accent,13.5,ui.FACE_MONO)
-            field(mut v,s,"Find a name",k,12.5)
+            field(mut v,s,"Find a name",k)
             if p.find.query!="" {
                 v.spacer("match-inset",.Fixed(6.0),.Fill)
                 txt(mut v,"count",find_count(p),if p.find.hits.is_empty() {k.accent} else {k.muted},11.5)
@@ -212,7 +180,7 @@ fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             tool(mut v,"exit-find","close",.Cancel,k)
         } else if s.mode is .Filter && s.side()==i {
             icon(mut v,"filtering","filter",k.accent,18.0)
-            field(mut v,s,"Filter names",k,12.5)
+            field(mut v,s,"Filter names",k)
             txt(mut v,"count",count_label(p.rows.len()),k.muted,12.5)
             tool(mut v,"exit","close",.Cancel,k)
         } else {
@@ -234,7 +202,7 @@ fn address(s:State,p:Pane,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             }
             tool(mut v,"up","up",.InPane(i,.Up),k)
             v.spacer("g",.Fixed(3.0),.Fixed(1.0))
-            crumbs(p,i,mut v,k,m)
+            crumbs(s.names.trails[i],i,mut v,k)
             if p.filter!="" { tool(mut v,"unfilter","close",.InPane(i,.ClearFilter),k) }
             if m.pane>520.0 {tool(mut v,"find","find",.InPane(i,.Find),k,active_tone(p.find.query!=""))}
             tool(mut v,"filter","filter",.InPane(i,.Filter),k,active_tone(p.filter!=""))
@@ -341,24 +309,13 @@ fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout,plan:D
 }
 
 // The native view retries a draw on measurement misses. Resolve labels
-// once per plan, including the narrower caption under a marked placeholder.
-// Never retain a directory-sized table of measured file names.
-struct Caption {
-    normal:str
-    checked:str
-}
-
-fn Gallery.caption(g:Gallery,name:str,check:bool,factor:u64=1) -> str {
+// once per plan. Draw checks on the artwork so the filename never needs
+// remeasuring or moving as thumbnails arrive.
+fn Gallery.caption(g:Gallery,name:str,factor:u64=1) -> str {
+    if name.len()<7 {return name.clone()}
     if factor==2 {
-        let key="\0$name"
-        if g.captions.lookup(key) is .Some(c) {
-            if check && c.checked!="" {return c.checked.clone()}
-            if c.normal!="" {return c.normal.clone()}
-        }
-    } else if name.len()>=7 && g.captions.lookup(name) is .Some(c) {
-        if check && c.checked!="" {return c.checked.clone()}
-        if c.normal!="" {return c.normal.clone()}
-    }
+        if g.captions.lookup("\0$name") is .Some(label) && label!="" {return label.clone()}
+    } else if g.captions.lookup(name) is .Some(label) && label!="" {return label.clone()}
     name.clone()
 }
 
@@ -369,8 +326,7 @@ fn Gallery.measure_caption(mut g:Gallery,sh:ui.Window,name:str,factor:u64=1) nee
     let room=if factor==2 {g.large_room} else {g.caption_room}
     let width=sh.measure_bytes(name,12.0,ui.FACE_REGULAR,[])
     let normal=if width<=room {""}else{tile_label(sh,name,room)}
-    let checked=if width<=room-16.0 {""}else{tile_label(sh,name,room-16.0)}
-    let _=g.captions.insert(if factor==2 {move key} else {name.clone()},Caption {normal:move normal,checked:move checked})
+    let _=g.captions.insert(if factor==2 {move key} else {name.clone()},move normal)
 }
 
 fn Gallery.prepare_labels(mut g:Gallery,s:State,sh:ui.Window) needs {ui.WindowHost} {
@@ -453,23 +409,21 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                     let name=kind(e)
                     let color=entry_color(e,k,name)
                     badges.push(TileBadge {name:move name,color,size:33.0,x:x+(col_w-33.0)/2.0})
-                } else if marked || media_type_key(e.key) is .Video {
+                }
+                if marked || (loaded && media_type_key(e.key) is .Video) {
                     badges.push(TileBadge {name:if marked {"check"}else{"video"},color:k.accent,size:11.0,x:x+1.0})
                 }
-                let check=marked && !loaded
-                let label=if searching {s.gallery.caption(leaf(e.name),check,p.factor())}else{s.gallery.caption(e.name,check,p.factor())}
+                let label=if searching {s.gallery.caption(leaf(e.name),p.factor())}else{s.gallery.caption(e.name,p.factor())}
                 v.col_ix(col,ui.Box{w:.Fixed(col_w),h:.Fill,align:.Center,
                     pad:ui.Insets{left:4.0,top:picture_h+3.0,right:4.0,bottom:3.0},style:v.style(st)}) { mut v =>
                     v.on_click(.Pick(side,i))
-                    if check {
-                        v.row("caption",ui.Box{h:.Fixed(18.0),gap:3.0,align:.Center,justify:.Center}) {mut v =>
-                            icon(mut v,"check","check",k.accent,13.0)
-                            line_text(mut v,"name",label,.Fill,k.accent,12.0,ui.FACE_REGULAR,.Center)
-                        }
-                    } else {
-                        line_text(mut v,"name",label,.Fill,if marked {k.accent} else if p.highlighted(i) {k.hit_text} else {k.normal},12.0,ui.FACE_REGULAR,.Center)
-                    }
+                    line_text(mut v,"name",label,.Fill,if marked {k.accent} else if p.highlighted(i) {k.hit_text} else {k.normal},12.0,ui.FACE_REGULAR,.Center)
                 }
+            }
+        }
+        if have && !s.gallery.rows[side][line].texture.is_none() {
+            v.col("pictures",ui.Box{h:.Fill,pad:ui.Insets.xy(0.0,3.0)}) {mut v =>
+                v.image("strip",ui.Size {w:width,h:picture_h},s.gallery.rows[side][line].texture)
             }
         }
         // One drawing surface per group. Click targets stay on the cells.
@@ -483,11 +437,6 @@ fn tiles(s:State,p:Pane,side:u64,line:u64,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                 }
             }
             first=last
-        }
-        if have && !s.gallery.rows[side][line].texture.is_none() {
-            v.col("pictures",ui.Box{h:.Fill,pad:ui.Insets.xy(0.0,3.0)}) {mut v =>
-                v.image("strip",ui.Size {w:width,h:picture_h},s.gallery.rows[side][line].texture)
-            }
         }
     }
 }
@@ -659,11 +608,12 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             line_text(mut v,"jump",label,.Fill,if s.jump.found {k.text} else {k.accent},12.5,ui.FACE_MEDIUM)
             txt(mut v,"exit","Esc   Clear",k.quiet,11.5)
         }
-        else if s.mode is .Menu && s.popup.kind is .Views | .Columns | .Appearance | .Panes | .CopyTo | .MoveTo | .SwitchTo {
+        else if s.mode is .Menu && s.popup.kind is .Views | .Columns | .Appearance | .Selection | .Panes | .CopyTo | .MoveTo | .SwitchTo {
             line_text(mut v,"options",option_hint(s.popup.kind,s.width<850.0,p.search!=""),.Fill,k.muted,11.5)
         }
         else if s.mode is .Find {
-            line_text(mut v,"finding",if s.width>=770.0 {"Enter   Keep highlights       ↑ ↓   Previous / next       Esc   Cancel"} else {"Enter   Accept     ↑ ↓   Cycle     Esc   Cancel"},.Fill,k.muted,12.0)
+            line_text(mut v,"finding",if s.width>=770.0 {"Enter   Keep highlights     ↑ ↓   Previous / next     Esc   Cancel"} else {"Enter   Accept     Esc   Cancel"},.Fill,k.muted,12.0)
+            if !p.find.hits.is_empty() {find_button(mut v,"select","${key_label("Ctrl Enter")}   Select matches",.SelectMatches,k)}
         }
         else if s.mode is .Filter {
             line_text(mut v,"filtering",if s.width>=770.0 {"Enter   Open       ↑ ↓   Select       Tab   Keep filter       Esc   Cancel"} else {"Enter   Open     Tab   Keep     Esc   Cancel"},.Fill,k.muted,12.0)
@@ -672,12 +622,13 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             line_text(mut v,"notice",s.notice,.Fill,if s.problem{k.accent}else{k.normal},12.5)
             if !s.ledger.reports.is_empty() {find_button(mut v,"history","History   ${key_label("Ctrl J")}",.History,k)}
         }
-        else if s.prefix!="" { line_text(mut v,"prefix",if s.prefix=="g" {"g    Top      h    Home      d    Downloads      e    Desktop"}else{"n    Name       t    Type       m    Modified       s    Size"},.Fill,k.accent,12.0) }
+        else if s.prefix!="" { line_text(mut v,"prefix",if s.prefix=="g" {"g    Top      h    Home      d    Downloads      e    Desktop      f    Switch folder"}else{"n    Name       t    Type       m    Modified       s    Size"},.Fill,k.accent,12.0) }
         else if p.find.query!="" && s.mode is .Browse {
             line_text(mut v,"found","/${p.find.query}",.Fill,k.normal,12.0,ui.FACE_MEDIUM)
             txt(mut v,"counter",find_count(p),k.muted,11.5)
             find_button(mut v,"prev","N   Prev",.FindPrevious,k)
             find_button(mut v,"next","n   Next",.FindNext,k)
+            if s.width>820.0 && !p.find.hits.is_empty() {find_button(mut v,"select","Select matches",.SelectMatches,k)}
             find_button(mut v,"clear","Esc   Clear",.ClearFind,k)
         }
         else if s.hover_note!="" && s.mode is .Browse {line_text(mut v,"shortcut",s.hover_note,.Fill,k.normal,12.0)}

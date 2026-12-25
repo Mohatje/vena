@@ -23,7 +23,24 @@ static LRESULT CALLBACK trial_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR 
     trial_done=2;
     if (h!=window.hwnd || IsWindowVisible(h) || !GetClientRect(h,&client) || !GetWindowRect(h,&full)) return 0;
     UINT dpi=window_dpi(h);
-    if (wp!=0) {
+    if (!wp && lp>=4) {
+        // Use the keyboard state of this test thread only. No system
+        // input is sent and the hidden HWND never takes focus.
+        static const UINT keys[]={'D',VK_ESCAPE,'E','I','S','I','S',VK_RETURN,'L'};
+        if (lp-4>=(LPARAM)(sizeof(keys)/sizeof(*keys))) return 0;
+        BYTE saved[256],local[256]={0};
+        if (!GetKeyboardState(saved)) return 0;
+        const BOOL alt=lp==4;
+        if (alt) local[VK_MENU]=local[VK_LMENU]=0x80;
+        else if (lp!=5) local[VK_CONTROL]=local[VK_LCONTROL]=0x80;
+        if (lp==7 || lp==10) local[VK_SHIFT]=local[VK_LSHIFT]=0x80;
+        if (!SetKeyboardState(local)) return 0;
+        UINT vk=keys[lp-4];
+        LPARAM code=1|(MapVirtualKeyW(vk,MAPVK_VK_TO_VSC)<<16)|(alt?(1L<<29):0);
+        SendMessageW(h,alt?WM_SYSKEYDOWN:WM_KEYDOWN,vk,code);
+        SendMessageW(h,alt?WM_SYSKEYUP:WM_KEYUP,vk,code|0xc0000000U);
+        if (!SetKeyboardState(saved)) return 0;
+    } else if (wp!=0) {
         int w=screen_pixels(16*LOWORD(wp),dpi)+full.right-full.left-client.right;
         int height=screen_pixels(16*HIWORD(wp),dpi)+full.bottom-full.top-client.bottom;
         if (!SetWindowPos(h,NULL,0,0,w,height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE)) return 0;

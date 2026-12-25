@@ -1,0 +1,81 @@
+namespace vena
+
+test "locations expand one leading directory variable without evaluating text" {
+    provide { Native } {
+        let home=sys_path(0)
+        let token=if std.os.windows() {"%USERPROFILE%"} else {"$$HOME"}
+        let variable=if std.os.windows() {"USERPROFILE"} else {"HOME"}
+        assert variable_name(token)==variable
+        assert variable_name("$${HOME}")=="HOME"
+        assert variable_name("price$$USD")==""
+        assert variable_name("$$(touch)")==""
+        if std.os.windows() {assert variable_name("%ProgramFiles(x86)%")=="ProgramFiles(x86)"}
+        let env=sys_path(11,variable)
+        if env!="" {
+            assert resolve_location("",home,token)==sys_path(9,env)
+            assert resolve_location("",home,"\"$token/Documents\"")==sys_path(9,join(env,"Documents"))
+            assert resolve_location(home,home,join(home,token))==sys_path(9,join(home,token))
+        }
+        assert resolve_location(home,home,"$$VENA_MISSING_569F07E5/test")==""
+        assert resolve_location(home,home,"~/Photos")==sys_path(9,join(home,"Photos"))
+        assert resolve_location(home,home,"\"\"")==""
+        let s=State {home:home.clone()}
+        set_mode(mut s,.Path,token)
+        complete_path(mut s,false)
+        assert s.completion.partial=="" && s.completion.dir==join(token,"")
+    }
+}
+
+test "locations keep a failed path editable, a retry commits once and Esc drops a late reply" {
+    provide { Native } {
+        let s=State {}
+        let cwd=sys_path(8)
+        s.visit(cwd.clone())
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        move_cursor(mut s,1)
+        let first=s.active().name()
+        if !std.os.macos() {assert action_key(mut s,100,ui.Mods {opt:true}) && s.mode is .Path}
+        set_mode(mut s,.Path,"\"wrong/café/\"")
+        submit_mode(mut s)
+        open_location(mut s)
+        assert s.path_request!=0 && s.mode is .Path
+        let err=Reply {id:s.path_request,listing:Listing {error:"Folder missing"}}
+        assert accept(mut s,move err)
+        assert s.mode is .Path && s.edit.value=="\"wrong/café/\"" && s.prompt_error=="Folder missing"
+        assert s.edit.selection.start()==7 && s.edit.selection.end()==12
+        assert s.active().path==cwd && s.active().name()==first && s.active().back.is_empty()
+        s.edit.set("slow")
+        field_change(mut s)
+        submit_mode(mut s)
+        open_location(mut s)
+        let id=s.path_request
+        cancel_mode(mut s)
+        assert !accept(mut s,Reply {id,listing:sample()})
+        assert s.active().path==cwd && s.mode is .Browse
+        set_mode(mut s,.Path,"next")
+        submit_mode(mut s)
+        open_location(mut s)
+        s.edit.set("fixed")
+        field_change(mut s)
+        assert s.active().pending.id==0 && s.path_request==0
+        submit_mode(mut s)
+        open_location(mut s)
+        assert accept(mut s,Reply {id:s.path_request,listing:sample(),early:true})
+        assert s.mode is .Browse && s.active().path==join(cwd,"fixed")
+        assert s.active().back.len()==1 && s.active().pending.streaming
+    }
+}
+
+test "platform Alt text cannot reach Vim delete or interfere with Option and AltGr" {
+    let d=ui.engine.HostEvent {kind:ui.engine.EV_TEXT,mods:4,a:0,b:100,t_ns:314}
+    let key=desktop_chord(d)
+    if std.os.macos() {assert key.kind==ui.engine.EV_TEXT}
+    else {
+        assert key.kind==ui.engine.EV_KEY && key.a==100 && key.b==0 && key.mods==4 && key.t_ns==314
+        let tab=desktop_chord(ui.engine.HostEvent {b:51,..d})
+        assert tab.kind==ui.engine.EV_KEY && tab.a==51
+    }
+    assert desktop_chord(ui.engine.HostEvent {mods:5,..d}).kind==ui.engine.EV_TEXT
+    assert desktop_chord(ui.engine.HostEvent {b:246,..d}).kind==ui.engine.EV_TEXT
+    assert desktop_chord(ui.engine.HostEvent {mods:0,..d}).kind==ui.engine.EV_TEXT
+}

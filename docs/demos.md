@@ -1,8 +1,10 @@
 # Inside the Vena demos
 
-The [split walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/panes.mp4) shows two ways to browse the same folder. The [copy walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/copy.mp4) selects a group of files, resolves two name conflicts and reviews the results. Both videos are silent and have captions.
+The [split walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/panes.mp4) shows two ways to browse the same folder. The [copy walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/copy.mp4) selects a group of files, resolves two name conflicts and reviews the results. The [selection walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/selection.mp4) shows how to mark four photos with **/light** and **Ctrl+Enter**, leave the folder and [restore the selection](guide.md#save-a-selection). All three videos are silent and have captions.
 
 ## Switch between projects
+
+Use **Ctrl+E** for [recent folders, pins and open panes](guide.md#switch-folders). Type `frm` to find Frames, then add a parent name to distinguish copies. **Enter** focuses the open pane, **Shift+Enter** opens here and **Ctrl+Enter** starts a tab.
 
 Press **Ctrl+Shift+A** to search the paths of all open tabs. This also works when the window is too narrow to show every tab.
 
@@ -26,7 +28,7 @@ python tests/showcase.py
 python tests/encode_showcase.py
 ```
 
-The first script builds an instrumented copy of Vena, fetches the photographs, verifies the hashes in [the manifest](https://github.com/Mohatje/vena/blob/main/tests/space_photos.json) and writes frames under `out/showcase`. The second writes four screenshots, two MP4s and two looping GIFs under `out/demo`. The instrumentation and full photographs stay out of the desktop packages.
+The first script builds an instrumented copy of Vena, fetches the photographs, verifies the hashes in [the manifest](https://github.com/Mohatje/vena/blob/main/tests/space_photos.json) and writes frames under `out/showcase`. The second writes five screenshots, three MP4s and three looping GIFs under `out/demo`. The instrumentation and full photographs stay out of the desktop packages.
 
 ## Image credits
 

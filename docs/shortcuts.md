@@ -18,13 +18,16 @@ Press **F8** or click **Vim keys** in the status bar to switch to type-to-select
 | Home, g g / End, G | First / last item |
 | 12j, 5k, 27G | Move 12 rows down, 5 up, or jump to item 27 |
 | Page Up / Page Down | Move by a screen |
-| Ctrl+L, F6 | Edit the path. Tab completes, Shift+Tab cycles backward. |
+| Ctrl+E, g f | Switch folders. Type part of a name or parent, then choose with ↑ / ↓. |
+| Enter in the folder switcher | Focus an open pane for this folder if possible, otherwise open here |
+| Shift+Enter / Ctrl+Enter in the switcher | Open here / in a new tab |
+| Ctrl+L, F6, Alt+D (Windows and Linux) | Edit the path. Tab completes, Shift+Tab cycles backward. |
 | Ctrl+Alt+T or Ctrl+backtick | Open a terminal in the focused folder. On macOS use Command+Option+T. |
 | g h / g d / g e | Home / Downloads / Desktop |
 | Ctrl+Shift+B, g 1 through g 9 | Pin or unpin the current folder, jump to a pin |
 | F5, Ctrl+R | Read the current folder again |
 
-Entering a filename with **Ctrl+L** selects it in its folder. A directly addressed hidden file becomes visible in that pane without changing the general hidden-file preference. You can paste a quoted path from Windows.
+Entering a filename with **Ctrl+L** selects it in its folder. A directly addressed hidden file becomes visible in that pane without changing the general hidden-file preference. Paste a quoted path or start with `%USERPROFILE%` on Windows or `$HOME` on Unix. When opening fails, type over the selected last part and retry. [Paths and the folder switcher](guide.md#switch-folders)
 
 ## Find names
 
@@ -34,6 +37,7 @@ Entering a filename with **Ctrl+L** selects it in its folder. A directly address
 | / then text | Highlight matching names in place as you type. All rows and marks stay visible. |
 | ↑ / ↓ while finding | Visit the previous or next match |
 | Enter while finding | Keep the highlights. A second Enter opens the focused item. An empty query repeats the previous find. |
+| Ctrl+Enter while finding, Ctrl+Shift+M after accepting | Add all matches to the selection |
 | n / N | Next / previous highlighted name. Counts work, including **3n**. You can also use **Ctrl+G** and **Ctrl+Shift+G**. |
 | Esc | Cancel the current find and restore the previous cursor. After accepting, clear the highlights. |
 | f or Ctrl+Shift+F | Filter the list to matching rows. Use ↑ / ↓ to choose, Enter to open, Tab to keep the filter or Esc to undo your edit. |
@@ -47,7 +51,7 @@ For example, type **/report**, press **Enter**, then use **n** and **N** to move
 | Keys | Action |
 | --- | --- |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 | Details / Tiles / Multi-column list / Large gallery |
-| Ctrl+comma | Open Appearance. Choose zoom, theme, row density, sidebar, preview and keyboard behavior. On Windows, manage app icons and the optional Win+E tray control. |
+| Ctrl+comma | Open Appearance. Choose zoom, theme, row density, sidebar, preview, keyboard behavior and [workspace restore](guide.md#restore-a-workspace). On Windows, manage app icons and the optional Win+E tray control. |
 | Ctrl+plus / Ctrl+minus / Ctrl+0 | Zoom in / out / reset. Ctrl+wheel also zooms. |
 | Ctrl+Shift+comma | Edit Details columns. Also available by right-clicking a heading. |
 | , n / , t / , m / , s | Sort by name / type / modified / size. Repeat to reverse. Folders stay first. |
@@ -102,6 +106,9 @@ Click the split icon for pane actions or the number beside a path to switch by f
 | --- | --- |
 | Space | Mark or unmark and advance |
 | Shift+arrows, Ctrl+A | Extend the selection, select all visible rows |
+| Ctrl+I | Invert the visible selection |
+| Ctrl+Shift+I | Select all visible files with the same extension, or all folders from a folder |
+| Ctrl+S / Ctrl+Shift+S | [Save / restore marks](guide.md#save-a-selection) for this folder or search in this window |
 | Ctrl+N or a | Create an empty file |
 | Ctrl+Shift+N or A | Create a folder |
 | F2 or r | Rename one item. The extension stays outside the initial selection. |
@@ -121,7 +128,7 @@ Marks take precedence over the cursor for batch actions. Typing a new filter cle
 
 ## Mouse
 
-Double-click to open. Shift-click selects a range and Ctrl-click toggles individual items. Choose **Open terminal here** on a folder, pin, drive or breadcrumb to use that path, or on a file to use its parent. Click a heading to sort, a breadcrumb to jump, a tab to switch or **…** for folder actions. Drag the scrollbar thumb for long jumps.
+Double-click to open. Shift-click selects a range and Ctrl-click toggles individual items. Choose **Open terminal here** on a folder, pin, drive or breadcrumb to use that path, or on a file to use its parent. Click a heading to sort, a breadcrumb to jump, a tab to switch or **…** for folder actions. Ctrl-click a parent breadcrumb to open a new tab. In a text field drag to select, or Shift-click to extend. Drag the scrollbar thumb for long jumps.
 
 Drag from whitespace, a row number, an unused part of a row or a tile edge to select a rectangle. **Ctrl+drag** toggles the items inside the rectangle. **Shift+drag** adds to the original marks. The box stays in its starting pane. Hold near the top or bottom to scroll and press **Esc** before releasing to cancel. To drag files, start on a name, icon or selected item. Add Shift after you start dragging to request a move.
 

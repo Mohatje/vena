@@ -67,6 +67,8 @@ The native window loop and frame tests take design cues from Anomaly’s [Crypt 
 | --- | --- |
 | `src/main.blood`, `pipeline.blood`, `work.blood`, `search.blood` | Native event loop, cancellation, bounded worker queues and directory reads |
 | `src/model.blood`, `files.blood`, `order.blood`, `name_order.blood`, `watch.blood`, `completion.blood` | Panes, history, marks, paths, sorting and path completion |
+| `src/folders.blood`, `location.blood`, `trail.blood` | Fuzzy folder switcher, path recovery and breadcrumb layout |
+| `src/selection.blood`, `workspace.blood` | Saved marks, session restore and persistence |
 | `src/view.blood`, `labels.blood`, `ink.blood`, `layout.blood`, `prompt.blood`, `window_bar.blood` | Blood UI, theme, geometry, vector glyphs, tab strip and dialogs |
 | `src/splits.blood`, `recovery.blood`, `pane_layout.blood`, `pane_menu.blood`, `divider.blood`, `marquee.blood` | Pane tree, reopening panes and tabs, layout, focus, dividers and rectangle selection |
 | `src/live.blood`, `shortcut.blood`, `native/shortcut_win.c` | Live resize callback and opt-in Win+E tray process |
@@ -74,7 +76,7 @@ The native window loop and frame tests take design cues from Anomaly’s [Crypt 
 | `src/find.blood`, `jump.blood` | In-place matching, next and previous navigation and type-to-select |
 | `src/commands.blood`, `keys.blood`, `pointer.blood`, `menu.blood`, `context.blood` | Shared actions for keyboard, mouse, command and context menus |
 | `src/inspect.blood`, `preview.blood`, `raster.blood` | Bounded preview reads, scaled decoding, orientation and drawing |
-| `src/thumbnails.blood`, `app_icons.blood`, `preload.blood`, `media_timing.blood` | Visible tiles, worker admission, cancellation, cache, GPU strips and benchmarks |
+| `src/thumbnails.blood`, `row_pack.blood`, `app_icons.blood`, `preload.blood`, `media_timing.blood` | Visible tiles, worker admission, cancellation, cache, GPU strips and benchmarks |
 | `native/frame_win.h`, `native/desktop_win.c` | Window frame, shell context menus, clipboard, drops and mouse events on Windows |
 | `native/media_win.c`, `video_win.c`, `video_linux.c`, `mac.m` | Optional photo and video decoders for each platform |
 | `src/changes.blood`, `copy_batch.blood`, `operations.blood` | Exclusive file operations, progress, cancellation and session undo |
@@ -86,7 +88,9 @@ The [demo notes](demos.md) cover the scripted walkthroughs, source photographs a
 
 Use `--fixed-viewport` with `--bench-library` to request an offscreen surface at the exact logical width and height regardless of monitor limits. CI checks the standard 48-tile layout and, on Windows, also checks the window size assigned by the desktop.
 
-For the paired measurements, diagnostic binaries, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
+Run `python tests/navigation.py` to replay path selection, drag edits, error recovery, folder switching, marked items, restart scenarios and dense thumbnail scrolling. The driver uses its own temporary folders and settings. Add `--frames out/gallery` for four sample screenshots. For Windows software rendering set `$env:BLOOD_UI_FORCE_WARP='1'` before the run. On Windows, use `python tests/desktop.py` to check native resizing, hover transitions and Windows shortcuts through the real window message loop.
+
+For current trials and diagnostic builds see [validation](validation.md#repeat-the-checks). For the earlier paired measurements, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
 
 ## Packaging
 
@@ -94,9 +98,9 @@ For the paired measurements, diagnostic binaries, generated fixtures and pixel c
 
 ## GitHub releases
 
-[Build and release](https://github.com/Mohatje/vena/actions/workflows/build.yml) runs for pushes to `main`, pull requests, manual runs and version tags. Each native job downloads the matching Blood archive, verifies its SHA-256, builds locked dependencies, runs the test suite, launches the built app and tests the distribution package. The job summary includes a small timing and coverage check. Each job tests rendered pixels and saves 30 native frames in a separate Actions artifact for three days. Linux and macOS also check H.264 frames. On Windows with Media Foundation and `imageio-ffmpeg`, use `python tests/media_render.py dist/Vena.exe --videos --full --formats` to exercise local video, TIFF and AVIF support. Hardware, software graphics and hosted-runner load vary. Compare release candidates on the same machine before making performance claims.
+[Build and release](https://github.com/Mohatje/vena/actions/workflows/build.yml) runs for pushes to `main`, pull requests, manual runs and version tags. Each native job downloads the matching Blood archive, verifies its SHA-256, builds locked dependencies, runs the test suite, launches the built app and tests the distribution package. The job summary includes a small timing and coverage check. Each job tests rendered pixels and saves 30 app frames and four navigation probe frames in a separate Actions artifact for three days. Linux and macOS also check H.264 frames. On Windows with Media Foundation and `imageio-ffmpeg`, use `python tests/media_render.py dist/Vena.exe --videos --full --formats` to exercise local video, TIFF and AVIF support. Hardware, software graphics and hosted-runner load vary. Compare release candidates on the same machine before making performance claims.
 
-- Windows Server 2025 builds an x64 ZIP and a per-user MSI with the WiX tools on the runner. The MSI installs to `%LOCALAPPDATA%\Vena`, adds a Start menu shortcut and registers an uninstall entry. Keep the product upgrade code stable between releases. CI reads back the packaged icon, installs a test MSI with an older version number and upgrades it. It checks the old registration and a retired file are gone, checks the installed executable and the Start menu target, then starts the app and removes the MSI. Preferences must survive both upgrade and removal. A Win+E opt-in must survive an upgrade and disappear on uninstall.
+- Windows Server 2025 builds an x64 ZIP and a per-user MSI with the WiX tools on the runner. The MSI installs to `%LOCALAPPDATA%\Vena`, adds a Start menu shortcut and registers an uninstall entry. Keep the product upgrade code stable between releases. CI reads back the packaged icon, installs a test MSI with an older version number and upgrades it. It checks the old registration and a retired file are gone, checks the installed executable and the Start menu target, then starts the app and removes the MSI. Preferences and the saved workspace must survive both upgrade and removal. A Win+E opt-in must survive an upgrade and disappear on uninstall.
 - Ubuntu 24.04 x64 tests on Vulkan, starts an X11 window under Xvfb, builds a tarball and a Debian package, verifies the desktop entry, then installs, launches and removes the package on the hosted runner. The Debian package installs to `/opt/vena` with a `/usr/bin/vena` symlink.
 - Apple silicon macOS 15 runs the native tests, builds the app bundle, and checks its ad-hoc signature, icon and executable after unzipping.
 

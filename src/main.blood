@@ -87,6 +87,7 @@ fn configure(mut s: State, o: Options) needs { Native } {
         if o.width!=1200.0 {s.width=o.width}
         if o.height!=750.0 {s.height=o.height}
         if o.theme!="" {s.dark=o.theme=="--dark"}
+        if resume_launch(mut s,o.path!="") {return}
     }
     let path = if o.path != "" { sys_path(9,o.path) } else { s.home.clone() }
     if path == "" { path = sys_path(8) }
@@ -115,16 +116,29 @@ fn measure(path: str) -> u8 needs { Native, std.sys.Stdio } {
 
 fn render_frame(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) -> ui.engine.FrameKind needs {ui.WindowHost} {
     prepare_names(mut s,sh)
+    if !(s.mode is .Browse) {shape_field(mut s,sh,mut scene)}
     if s.mode is .Conflict | .History {measure_operation(mut s,sh)}
-    let k=scene.step_host(s,mut sh)
-    if s.need_focus && !scene.slab.v.fields.is_empty() {
-        let id=scene.slab.v.fields[0].id
-        scene.input(mut s,ui.Input.Focus {id})
-        s.need_focus=false
+    // A new field gets its id during layout. Resolve focus before
+    // encoding so the first frame already shows its selection and caret.
+    let focus=s.need_focus
+    let k=if focus {scene.step_host_deferred(s,mut sh)} else {scene.step_host(s,mut sh)}
+    if focus {
+        if !scene.slab.v.fields.is_empty() {
+            let id=scene.slab.v.fields[0].id
+            s.need_focus=false
+            if scene.eph.focus!=id {
+                scene.input(mut s,ui.Input.Focus {id})
+                let active=scene.step_host_deferred(s,mut sh)
+                if k is .Idle {k=active}
+            }
+        }
+        if !(k is .Idle) {sh.encode(scene,k)}
     }
+    if !(k is .Idle) && !s.gallery.packs.is_empty() {s.gallery.resolve_slices(mut sh.core.fb.images)}
     k
 }
-fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent) needs {ui.WindowHost} {
+fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,input:ui.engine.HostEvent) needs {ui.WindowHost} {
+    let e=desktop_chord(input)
     if e.kind==ui.engine.EV_QUIT { s.quitting=true;return }
     if e.kind==201 {return} // A worker wake only signals that a queue may be ready.
     if (e.kind==202 || e.kind==203 || e.kind==210) && s.mode is .Menu {set_mode(mut s,.Browse)}
@@ -153,7 +167,9 @@ fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent)
         scene.invalidate()
         return
     }
+    let extend:Option<u32>=if e.kind==ui.engine.EV_DOWN && s.mods.shift {field_anchor(scene)} else {.None}
     if !sh.route_event(e,mut scene,mut s) {s.quitting=true}
+    if !(s.mode is .Browse) {field_pointer(mut s,mut scene,e,extend)}
     if e.kind==ui.engine.EV_DOWN && s.split() {scene.invalidate()}
 }
 fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
@@ -186,6 +202,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
         if shell_requests(mut s,sh,mut scene) {scene.invalidate()}
         if interact(mut s,mut sh) { scene.invalidate() }
         if persist(mut s,false) {scene.invalidate()}
+        if persist_workspace(mut s,false) {scene.invalidate()}
         q.service(s)
         if transfers(mut s,q.writes,q.done) {scene.invalidate()}
         if last_dark!=s.dark {
@@ -308,6 +325,7 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     if !serial {submit(mut s,q.jobs,q.scans)}
     let status=run_workers(mut s,o,q,q.jobs,q.results,q.looks,q.looked,q.writes,q.done,q.scans,q.thumbs,q.pictures,q.generation,q.host,q.heavy)
     q.release()
+    release_workspace(mut s.resume)
     status
 }
 
@@ -323,7 +341,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
     let mode = if o.offscreen() { ui.SurfaceMode.Headless {scale:.Scale1x} } else {
         ui.SurfaceMode.Standard {start_hidden:o.profile || std.os.windows(),tabbed:true, min_w_pt:590.0, min_h_pt:360.0}
     }
-    let do_pre=!serial && s.active().grid() && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
+    let do_pre=!serial && !s.split() && s.active().grid() && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
     let pre_path=if do_pre {s.active().pending.to.path.clone()}else{""}
     let pre_hidden=s.hidden
     let pre_m=pane_layout(s,s.active())
@@ -375,6 +393,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
             let rc=run_window(mut s,mut sh,o,q)
             close_watches(mut s)
             let _=persist(mut s,true)
+            let _=persist_workspace(mut s,true)
             if !s.inspect.texture.is_none() {sh.release_image(s.inspect.texture)}
             free_strips(s.gallery,mut sh)
             rc

@@ -57,7 +57,7 @@ struct Gallery {
     caption_room:f32 = 0.0
     large_room:f32 = 0.0
     expanded:bool = false
-    captions:Map<str,Caption> = Map.new()
+    captions:Map<str,str> = Map.new()
     scale:u64 = 2
     epoch:u64 = 0
     refresh:u64 = 0
@@ -65,6 +65,9 @@ struct Gallery {
     // Room for both grid panes. A strip is one packed GPU image per row.
     rows:[Vec<Strip>;8] = [[],[],[],[],[],[],[],[]]
     spare:Vec<ui.ImageId> = []
+    packs:Vec<RowPack> = []
+    extra:Vec<Strip> = []
+    pack:bool = false
     parked_until:u64 = 0
     order:Vec<Thumbnail> = []
     wanted:Set<str> = Set.new()
@@ -359,6 +362,8 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     // their extra GPU memory after a short grace period in details.
     g.parked_until=0
     g.scroll_deadline=0
+    g.extra.clear()
+    g.pack=false
     if g.signature=="" {
         g.last_snapshot=0
         g.direction=0
@@ -381,7 +386,7 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     for side in 0..PANE_LIMIT {
         let previous=std.mem.replace(mut g.rows[side],[])
         if !plan.shown(s,side) {
-            for band in previous {if !band.texture.is_none() {g.spare.push(band.texture)}}
+            for band in previous {if !band.texture.is_none() && !is_slice(band.texture) {g.spare.push(band.texture)}}
             continue
         }
         let p=s.tabs[s.tab].panes[side]
@@ -434,7 +439,7 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
             g.icon_columns(side,p,pane_layout(s,p,side))
         }
         for band in previous {
-            if !band.texture.is_none() {g.spare.push(band.texture)}
+            if !band.texture.is_none() && !is_slice(band.texture) {g.spare.push(band.texture)}
         }
     }
     g.foreground=g.order.len()
@@ -456,6 +461,9 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
         if !p.grid() {continue}
         let m=pane_layout(s,p,side)
         let page=m.cols*m.lines
+        // A standard 1200 × 750 viewport has 48 tiles. Smaller surfaces
+        // keep the single-row path and avoid reserving extra textures.
+        g.pack=std.os.windows() && !s.split() && page>=48 && p.snapshot!=0 && !g.rows[side].is_empty()
         let direction:i32=if recent && p.snapshot==g.last_snapshot && g.last_revision==p.revision &&
             page<=256 && !s.split() && s.watches[side].handle!=0 {
             if p.top>=g.last_top+page/2 && p.top<=g.last_top+page*2 {1}
@@ -463,20 +471,35 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
             else {0}
         } else {0}
         // Two page turns can prepare the next page or two. Repeated
-        // short steps need just three rows. Keep the opposite margin at
+        // short steps need just a few rows. Keep the opposite margin at
         // one row, and reset on a reversal or when the watch goes away.
         let paging=direction!=0 && direction==g.direction
-        let rolling=sweep!=0 && sweep==g.last_scroll && elapsed<55000000 && s.watches[side].handle!=0
+        let dense=g.pack && !videos
+        let rolling=sweep!=0 && sweep==g.last_scroll && (dense || elapsed<55000000) && s.watches[side].handle!=0
         let ahead=if paging {
             if elapsed<100000000 {std.num.min(page*2,96u64)}else{std.num.min(page,64u64)}
-        } else if rolling {std.num.min(m.cols*3,96u64)}else{m.cols}
+        } else if rolling && dense {std.num.min(m.cols*PACK_ROWS,120u64)}
+        else if rolling {std.num.min(m.cols*3,96u64)}else{m.cols}
         let forward=if paging {direction>0}else{sweep>0}
         let margin=std.num.max(m.cols,ahead)
         let before=if forward {m.cols}else{margin}
         let after=if forward {margin}else{m.cols}
-        for i in 0..after {let _=g.enqueue(p,p.top+page+i,false)}
+        let pack=dense && rolling
+        let base=if pack {
+            let b=g.rows[side][0]
+            Strip {width:b.width,height:b.height,id:b.id}
+        } else {Strip {}}
+        for i in 0..after {
+            let key=g.enqueue(p,p.top+page+i,false)
+            if pack && forward {g.plan_extra(move key,base,m.cols,i%m.cols,p.top+page+i,false)}
+        }
         let boundary=g.order.len()
-        for i in 0..std.num.min(p.top,before) {let _=g.enqueue(p,p.top-1-i,false)}
+        for i in 0..std.num.min(p.top,before) {
+            let key=g.enqueue(p,p.top-1-i,false)
+            if pack && !forward && i/m.cols<p.top/m.cols {
+                g.plan_extra(move key,base,m.cols,i%m.cols,p.top-(i/m.cols+1)*m.cols,true)
+            }
+        }
         if margin>m.cols {
             let first=if forward {g.foreground}else{boundary}
             let last=if forward {boundary}else{g.order.len()}
@@ -524,6 +547,12 @@ fn strip_pixels(g:Gallery,band:Strip) -> Vec<u8> {
     if band.vertical {return icon_pixels(g,band)}
     let width=band.width
     let pixels=Vec.filled<u8>(width*band.height*4,0)
+    put_strip(g,band,mut pixels,0)
+    pixels
+}
+
+fn put_strip(g:Gallery,band:Strip,mut pixels:Vec<u8>,offset:u64) {
+    let width=band.width
     for col in 0..band.keys.len() {
         let key=band.keys[col]
         if key=="" {continue}
@@ -533,11 +562,10 @@ fn strip_pixels(g:Gallery,band:Strip) -> Vec<u8> {
             let x=((col*2+1)*width/band.keys.len()-r.w)/2
             let y=(band.height-r.h)/2
             for line in 0..r.h {
-                std.buf.copy_from_slice(mut pixels.items,((line+y)*width+x)*4,r.pixels.view_of(),line*r.w*4,r.w*4)
+                std.buf.copy_from_slice(mut pixels.items,offset+((line+y)*width+x)*4,r.pixels.view_of(),line*r.w*4,r.w*4)
             }
         }
     }
-    pixels
 }
 
 // GPU slots are owned exclusively by the window thread. Replace a recycled
@@ -582,6 +610,13 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
                     continue
                 }
                 if changed && missing && std.perf.now_ns()-start>3000000 {g.dirty=true;continue}
+                if g.pack && side==0 && band.texture.is_none() && count==band.keys.len() &&
+                    g.pack_rows(mut sh,line,start) {
+                    changed=true
+                    g.drawn+=count
+                    continue
+                }
+                let band=g.rows[side][line]
                 let width=band.width
                 let old=band.texture
                 let pixels=strip_pixels(g,band)
@@ -609,6 +644,7 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
             g.drawn+=count
         }
     }
+    g.prune_packs()
     // Hold only a few spare strips across resize and navigation.
     while g.spare.len()>4 {sh.release_image(g.spare.pop() ?? ui.ImageId.none())}
     changed
@@ -649,6 +685,7 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         free_strips(s.gallery,mut sh)
         s.gallery.rows=[[],[],[],[],[],[],[],[]]
         s.gallery.spare.clear()
+        s.gallery.packs.clear()
         s.gallery.parked_until=0
     }
     if !s.gallery.busy() {return changed}
@@ -679,8 +716,9 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
 fn free_strips(g:Gallery,mut sh:ui.Window) needs {ui.WindowHost} {
     for sheet in g.rows {
         for strip in sheet {
-            if !strip.texture.is_none() {sh.release_image(strip.texture)}
+            if !strip.texture.is_none() && !is_slice(strip.texture) {sh.release_image(strip.texture)}
         }
     }
+    for pack in g.packs {sh.release_image(pack.texture)}
     for texture in g.spare {sh.release_image(texture)}
 }

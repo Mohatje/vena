@@ -48,6 +48,16 @@ DWORD win_hresult(HRESULT hr) {
     return SUCCEEDED(hr) ? ERROR_SUCCESS : HRESULT_FACILITY(hr)==FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr;
 }
 uint64_t vena_path(uint32_t what, const uint8_t *src, size_t n, uint8_t *out, size_t cap) {
+    if (what==VP_ENV) {
+        wchar_t *key=wide(src,n);
+        if (!key) return 0;
+        DWORD need=GetEnvironmentVariableW(key,NULL,0);
+        wchar_t *value=need && need<32768 ? calloc(need,sizeof(*value)) : NULL;
+        DWORD have=value?GetEnvironmentVariableW(key,value,need):0;
+        size_t used=have && have<need ? utf8(value,out,cap) : 0;
+        free(key);free(value);
+        return used;
+    }
     if (what<=VP_CONFIG) {
         static const KNOWNFOLDERID *ids[]={&FOLDERID_Profile,&FOLDERID_Desktop,&FOLDERID_Downloads,
             &FOLDERID_Documents,&FOLDERID_Pictures,&FOLDERID_Music,&FOLDERID_Videos,&FOLDERID_LocalAppData};
@@ -61,6 +71,20 @@ uint64_t vena_path(uint32_t what, const uint8_t *src, size_t n, uint8_t *out, si
     free(w);
     return result;
 }
+// A window holds this handle only while restoring or saving its workspace.
+// The exclusive writer lease expires even if the process exits abnormally.
+uint64_t vena_workspace_lock(const uint8_t *s,size_t n) {
+    wchar_t *path=extended(s,n,0);
+    if (!path) return 0;
+    HANDLE h=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,NULL,
+        OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    free(path);
+    return h==INVALID_HANDLE_VALUE?0:(uint64_t)(uintptr_t)h;
+}
+void vena_workspace_unlock(uint64_t handle) {
+    if (handle) CloseHandle((HANDLE)(uintptr_t)handle);
+}
+
 uint64_t vena_error(uint32_t code, uint8_t *out, size_t cap) {
     wchar_t text[1024]={0};
     FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS, NULL,

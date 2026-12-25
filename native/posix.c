@@ -1,6 +1,7 @@
 #include "posix.h"
 #include <dirent.h>
 #include <pwd.h>
+#include <sys/file.h>
 #ifdef __APPLE__
 #include <sys/event.h>
 #include <copyfile.h>
@@ -65,6 +66,12 @@ uint64_t vena_path(uint32_t key,const uint8_t *s,size_t n,uint8_t *out,size_t ca
 #endif
     };
     char buf[PATH_MAX];
+    if (key==VP_ENV) {
+        char *name=posix_path(s,n);
+        size_t used=name?emit_string(getenv(name),out,cap):0;
+        free(name);
+        return used;
+    }
     if (key==VP_HOME) return emit_string(home_dir(),out,cap);
     if (key<=VP_CONFIG) {
 #ifndef __APPLE__
@@ -94,6 +101,22 @@ uint64_t vena_path(uint32_t key,const uint8_t *s,size_t n,uint8_t *out,size_t ca
     }
     free(path);return emit_string(buf,out,cap);
 }
+uint64_t vena_workspace_lock(const uint8_t *s,size_t n) {
+    char *path=posix_path(s,n);
+    if (!path) return 0;
+    int fd=open(path,O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+    free(path);
+    if (fd<0) return 0;
+    struct stat st;
+    if (fstat(fd,&st) || !S_ISREG(st.st_mode) || flock(fd,LOCK_EX|LOCK_NB)) {
+        close(fd);return 0;
+    }
+    return (uint64_t)fd+1;
+}
+void vena_workspace_unlock(uint64_t handle) {
+    if (handle) close((int)(handle-1));
+}
+
 uint64_t vena_error(uint32_t code,uint8_t *out,size_t cap) {
     return emit_string(strerror((int)code),out,cap);
 }

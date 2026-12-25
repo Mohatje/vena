@@ -1,0 +1,144 @@
+namespace vena
+
+// Blood's Windows image replacement synchronizes the graphics queue.
+// Pack complete adjacent strips (including decoded lookahead) into one
+// upload. A partially loaded row keeps the normal incremental path.
+const PACK_ROWS:u64=4
+struct RowPack {
+    texture:ui.ImageId
+    width:u64
+    height:u64
+    columns:u64
+    ids:Vec<BandId>
+}
+
+// The layout has one image per clickable row. Name a slice until Blood
+// encodes it, then bind the physical texture and its normalized UVs.
+// Bit 31 is reserved by Blood for external images. Windows has 256 slots.
+// Keep the lower 16 bits for the physical slot and the next 8 for a row.
+const SLICE:u32=1073741824u32
+fn is_slice(id:ui.ImageId) -> bool {(id.raw&SLICE)!=0}
+fn slice_id(id:ui.ImageId,index:u64) -> ui.ImageId {
+    ui.ImageId {raw:SLICE|id.raw|(index.to_u32()<<16)}
+}
+
+fn Gallery.resolve_slices(g:Gallery,mut images:Vec<ui.engine.ImageInst>) {
+    for im in mut images {
+        if (im.image&SLICE)==0 {continue}
+        let at=((im.image>>16)&255u32).to_u64()
+        let slot=im.image&65535u32
+        im.image=ui.ImageId.none().raw
+        for pack in g.packs {
+            if pack.texture.raw!=slot || at>=pack.ids.len() {continue}
+            im.image=slot
+            let stride=pack.height+2
+            let offset=at*stride+1
+            let h=(stride*pack.ids.len()).to_f32()
+            im.uv=std.simd.f32x4.from_array([0.0,offset.to_f32()/h,1.0,(offset+pack.height).to_f32()/h])
+            break
+        }
+    }
+}
+
+fn Gallery.packed(g:Gallery,row:Strip) -> ui.ImageId {
+    for pack in g.packs {
+        if pack.width!=row.width || pack.height!=row.height || pack.columns!=row.keys.len() {continue}
+        for i in 0..pack.ids.len() {
+            if pack.ids[i]==row.id {return slice_id(pack.texture,i)}
+        }
+    }
+    ui.ImageId.none()
+}
+
+// Every slice borrows its texture. Only the pack owns a GPU slot. Recycle
+// it once the last visible reference is gone, including across splits.
+fn Gallery.prune_packs(mut g:Gallery) {
+    if g.packs.is_empty() {return}
+    let live=Set.new<u32>()
+    for sheet in g.rows {
+        for row in sheet {
+            if is_slice(row.texture) {let _=live.insert(row.texture.raw&65535u32)}
+        }
+    }
+    let old=std.mem.replace(mut g.packs,[])
+    for pack in move old {
+        if live.contains(pack.texture.raw) {g.packs.push(move pack)}
+        else {g.spare.push(pack.texture)}
+    }
+}
+
+fn Gallery.can_pack(g:Gallery,row:Strip,first:Strip) -> bool {
+    if !row.texture.is_none() || row.id.snapshot==0 || row.width!=first.width || row.height!=first.height ||
+        row.keys.len()!=first.keys.len() || !g.packed(row).is_none() {return false}
+    for key in row.keys {
+        let i=g.cache.lookup(key) ?? return false
+        if g.slots[i].frame.pixels.is_empty() {return false}
+    }
+    true
+}
+
+fn Gallery.plan_extra(mut g:Gallery,move key:str,base:Strip,columns:u64,col:u64,start:u64,back:bool) {
+    if col==0 {
+        let id=BandId {first:start,..base.id}
+        g.extra.push(Strip {id,width:base.width,height:base.height})
+    }
+    let at=g.extra.len()-1
+    g.extra[at].keys.push(move key)
+    if back && col+1==columns {g.extra[at].keys.reverse()}
+}
+
+fn Gallery.bind_row(mut g:Gallery,side:u64,line:u64,id:ui.ImageId) {
+    let n=g.rows[side][line].keys.len()
+    g.rows[side][line].painted=Vec.filled<bool>(n,true)
+    g.rows[side][line].texture=id
+    g.rows[side][line].drawn=n
+    g.rows[side][line].since=0
+}
+
+fn Gallery.pack_rows(mut g:Gallery,mut sh:ui.Window,line:u64,now:u64) -> bool needs {ui.WindowHost} {
+    let count=g.rows[0].len()
+    let first=g.rows[0][line]
+    if first.id.snapshot==0 {return false}
+    let reuse=g.packed(first)
+    if !reuse.is_none() {
+        g.bind_row(0,line,reuse)
+        return true
+    }
+    let back=g.last_scroll<0
+    let visible=1u64
+    while visible<PACK_ROWS && line+visible<count &&
+        g.can_pack(g.rows[0][line+visible],first) {visible+=1}
+    let n=visible
+    if (back && line==0) || (!back && line+visible==count) {
+        while n<PACK_ROWS && n-visible<g.extra.len() && g.can_pack(g.extra[n-visible],first) {n+=1}
+    }
+    if n==1 {return false}
+    // Repeat the edge pixels above and below each strip. Bilinear
+    // sampling at fractional DPI must never bleed in the next row.
+    let stride=first.width*(first.height+2)*4
+    let pitch=first.width*4
+    let data=Vec.filled<u8>(stride*n,0)
+    let ids:Vec<BandId>=[]
+    for i in 0..n {
+        let row=if i<visible {g.rows[0][line+i]} else {g.extra[i-visible]}
+        let offset=i*stride
+        put_strip(g,row,mut data,offset+pitch)
+        data.copy_within(offset,offset+pitch,pitch)
+        data.copy_within(offset+stride-pitch,offset+stride-2*pitch,pitch)
+        ids.push(row.id)
+    }
+    let width=first.width
+    let height=first.height
+    let columns=first.keys.len()
+    let old=g.spare.pop() ?? ui.ImageId.none()
+    let id=sh.replace_image(old,data.view_of(),width,n*(height+2))
+    if id.is_none() {
+        if !old.is_none() {g.spare.push(old)}
+        return false
+    }
+    g.uploads+=1
+    g.submitted=now
+    g.packs.push(RowPack {texture:id,width,height,columns,ids:move ids})
+    for i in 0..visible {g.bind_row(0,line+i,slice_id(id,i))}
+    true
+}

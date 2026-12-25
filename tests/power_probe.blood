@@ -1,0 +1,77 @@
+namespace vena
+
+// Time completed commands against a real fixture. Scanning the input folder
+// and rendering are measured separately by the release executable.
+fn report_cost(label:str,start:u64,n:u64) needs {std.sys.Stdio} {
+    let elapsed=std.perf.now_ns()-start
+    std.sys.Stdio.eprintln("$label,$elapsed,$n")
+}
+
+fn power_commands(path:str,n:u64) -> u8 needs {Native,std.sys.Stdio} {
+    let s=State {}
+    let root=if std.os.windows() {"C:\\"} else {"/"}
+    let doc=Workspace {version:1,active:42}
+    for i in 0..128u64 {
+        let folder=join(join(root,"Library"),"Project $i")
+        doc.tabs.push(WorkspaceTab {folders:[folder.clone()]})
+        s.visit(move folder)
+        if !accept(mut s,Reply {id:s.active().pending.id,listing:Listing {}}) {return 2}
+    }
+    let start=std.perf.now_ns()
+    act(mut s,.Folders)
+    report_cost("folder_list",start,s.folders.order.len())
+    if s.folders.order.len()!=128 {return 3}
+    start=std.perf.now_ns()
+    for q in ["p","pj","pjt","pjt 8","pjt 84"] {
+        s.edit.set(q)
+        field_change(mut s)
+    }
+    report_cost("folder_fuzzy",start,s.folders.order.len())
+    if s.folders.order.len()!=1 || s.folders.items[s.folders.order[0]].title!="Project 84" {return 4}
+    cancel_mode(mut s)
+    let fresh=State {}
+    start=std.perf.now_ns()
+    if !restore_workspace(mut fresh,doc) {return 5}
+    report_cost("lazy_workspace",start,fresh.tabs.len())
+    if fresh.tabs.len()!=128 || leaf(fresh.launch)!="Project 42" || fresh.active().pending.sent {return 6}
+    s.visit(path.clone())
+    let listed=read_folder(path,Sort {})
+    if listed.files.len()!=n || !accept(mut s,Reply {id:s.active().pending.id,listing:move listed}) {return 7}
+    start=std.perf.now_ns()
+    act(mut s,.Find)
+    s.edit.set("test")
+    field_change(mut s)
+    act(mut s,.SelectMatches)
+    report_cost("mark_matches",start,s.active().marked.len())
+    if s.active().marked.len()!=n/8 {return 8}
+    start=std.perf.now_ns()
+    act(mut s,.Invert)
+    report_cost("invert",start,s.active().marked.len())
+    if s.active().marked.len()!=n-n/8 {return 9}
+    let ext=extension(s.active().name())
+    let matches=0u64
+    for e in s.active().files {if suffix(e.key)==ext {matches+=1}}
+    start=std.perf.now_ns()
+    act(mut s,.SelectKind)
+    report_cost("same_extension",start,s.active().marked.len())
+    if s.active().marked.len()!=matches {return 10}
+    act(mut s,.SelectAll)
+    start=std.perf.now_ns()
+    act(mut s,.SaveSelection)
+    report_cost("save_all",start,s.active().marked.len())
+    if s.saved.len()!=1 || s.saved[0].items.len()!=n {return 11}
+    s.tabs[0].panes[0].unmark_all()
+    start=std.perf.now_ns()
+    act(mut s,.RestoreSelection)
+    report_cost("restore_all",start,s.active().marked.len())
+    if s.active().marked.len()!=n || s.active().marked_files!=n {return 12}
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Native,std.sys.Host } {
+        let args=std.os.args()
+        if args.len()!=2 {return 1}
+        power_commands(args[0],std.num.parse_u64(args[1]) ?? 0)
+    }
+}

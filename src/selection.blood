@@ -1,0 +1,164 @@
+namespace vena
+
+// One explicit save per folder (or exact recursive search) in this window.
+// Keep a bounded set of names and metadata, not copies of directory listings.
+const SAVED_MARK_COST:u64=33554432
+struct SavedMarks {
+    path:str = ""
+    search:str = ""
+    focus:str = ""
+    items:Map<str,Listed> = Map.new()
+    cost:u64 = 0
+}
+
+fn saved_slot(s:State) -> Option<u64> {
+    let p=s.active()
+    let key=view_path(p.path)
+    for i in 0..s.saved.len() {
+        if s.saved[i].path==key && s.saved[i].search==p.search {return .Some(i)}
+    }
+    .None
+}
+
+fn SavedMarks.add(mut saved:SavedMarks,e:Entry) {
+    saved.cost+=128+e.name.len()
+    let _=saved.items.insert(e.name.clone(),Listed {bytes:e.bytes,modified:e.stamp,flags:e.flags})
+}
+
+fn save_marks(mut s:State) {
+    let p=s.active()
+    if p.cursor>=p.rows.len() || p.path=="" {s.say("Nothing to save");return}
+    let saved=SavedMarks {path:view_path(p.path),search:p.search.clone(),focus:p.name()}
+    if p.marked.len()==0 {saved.add(p.row(p.cursor))}
+    else {
+        if p.marked.len()>SAVED_MARK_COST/128 {s.say("Selection too large to save",true);return}
+        saved.items.reserve(p.marked.len())
+        for id in p.marked.items_view() {
+            saved.add(p.files[id])
+            if saved.cost>SAVED_MARK_COST {s.say("Selection too large to save",true);return}
+        }
+    }
+    if saved_slot(s) is .Some(i) {let _=s.saved.remove(i) ?? SavedMarks {}}
+    let total=saved.cost
+    for old in s.saved {total+=old.cost}
+    while !s.saved.is_empty() && (s.saved.len()>=16 || total>SAVED_MARK_COST) {
+        total-=s.saved[0].cost
+        let _=s.saved.remove(0) ?? SavedMarks {}
+    }
+    let count=saved.items.len()
+    s.saved.push(move saved)
+    s.say("Saved $count in this folder    ·    ${key_label("Ctrl Shift S")}   Restore")
+}
+
+fn Pane.recall(mut p:Pane,saved:SavedMarks) -> u64 {
+    let first=p.rows.len()
+    for i in 0..p.rows.len() {
+        let id=p.rows[i]
+        let entry=p.files[id]
+        let .Some(stamp)=saved.items.lookup(entry.name) else {continue}
+        if entry.flags!=stamp.flags || entry.bytes!=stamp.bytes || entry.stamp!=stamp.modified {continue}
+        if first==p.rows.len() {
+            first=i
+            p.unmark_all()
+            p.marked.reserve(std.num.min(saved.items.len(),p.rows.len()))
+        }
+        if entry.name==saved.focus {first=i}
+        p.include(id)
+    }
+    // A wholly stale snapshot should not erase a newer selection.
+    if first==p.rows.len() {return 0}
+    p.cursor=first
+    p.anchor=first
+    p.chosen=true
+    p.marked.len()
+}
+
+fn recall_selection(mut s:State,forget:bool) {
+    let .Some(slot)=saved_slot(s) else {s.say("No selection saved here");return}
+    if forget {
+        let _=s.saved.remove(slot) ?? SavedMarks {}
+        s.say("Saved selection cleared")
+        return
+    }
+    let t=s.tab
+    let side=s.side()
+    let total=s.saved[slot].items.len()
+    let count=s.tabs[t].panes[side].recall(s.saved[slot])
+    if count!=0 {reveal(mut s,t,side)}
+    if count==total {s.say("Restored $count selected")}
+    else {s.say("Restored $count of $total    ·    Skipped missing, changed or hidden items",count==0)}
+}
+
+fn Pane.invert(mut p:Pane) {
+    let old=std.mem.replace(mut p.marked,Set.new())
+    let single=old.len()==0 && p.chosen && p.cursor<p.rows.len()
+    p.unmark_all()
+    p.marked.reserve(p.rows.len().saturating_sub(old.len()))
+    for i in 0..p.rows.len() {
+        let id=p.rows[i]
+        if !(single && i==p.cursor) && !old.contains(id) {p.include(id)}
+    }
+    p.chosen=false
+    p.anchor=p.cursor
+}
+
+fn Pane.select_kind(mut p:Pane) {
+    if p.cursor>=p.rows.len() {return}
+    let folders=p.row(p.cursor).folder()
+    let ext=extension(p.row(p.cursor).name)
+    p.unmark_all()
+    p.anchor=p.cursor
+    for i in 0..p.rows.len() {
+        let id=p.rows[i]
+        if p.files[id].folder()==folders && (folders || suffix(p.files[id].key)==ext) {p.include(id)}
+    }
+}
+
+fn Pane.add_matches(mut p:Pane) {
+    p.range_end=0
+    p.marked.reserve(p.find.hits.len())
+    for i in 0..p.find.hits.len() {
+        let row=p.find.hits[i]
+        if row<p.rows.len() {let id=p.rows[row];p.include(id)}
+    }
+}
+
+fn selection_action(mut s:State,action:Action) {
+    let t=s.tab
+    let side=s.side()
+    if s.active().leaving() || s.active().pending.streaming {s.say("Wait for the folder to finish loading");return}
+    s.last_click=0
+    if action is .SaveSelection {save_marks(mut s);return}
+    if action is .RestoreSelection | .ForgetSelection {recall_selection(mut s,action is .ForgetSelection);return}
+    if action is .SelectMatches {
+        if s.active().find.hits.is_empty() {s.say("Use / to find matching names");return}
+        if s.mode is .Find {set_mode(mut s,.Browse)}
+        s.tabs[t].panes[side].add_matches()
+    } else if action is .SelectKind {s.tabs[t].panes[side].select_kind()}
+    else if action is .Invert {s.tabs[t].panes[side].invert()}
+    else {s.tabs[t].panes[side].select_all()}
+    s.notice=""
+}
+
+fn selection_choices(s:State) -> Vec<Choice> {
+    let v:Vec<Choice>=[]
+    let p=s.active()
+    v.push(Choice {label:"Select all",keys:"Ctrl A",act:.SelectAll,icon:"selection"})
+    v.push(Choice {label:"Invert selection",keys:"Ctrl I",act:.Invert,icon:"invert"})
+    if p.cursor<p.rows.len() {
+        let e=p.row(p.cursor)
+        let ext=suffix(e.key)
+        let label=if e.folder() {"Select folders"} else if ext=="" {"Select extensionless files"} else {"Select .$ext files"}
+        v.push(Choice {label,keys:"Ctrl Shift I",act:.SelectKind,icon:if e.folder() {"folder"} else {"filter"}})
+    }
+    if !p.find.hits.is_empty() {
+        v.push(Choice {label:"Add ${p.find.hits.len()} matches",keys:"Ctrl Shift M",act:.SelectMatches,icon:"find"})
+    } else {v.push(Choice {label:"Find matches…",keys:"/",act:.Find,icon:"find"})}
+    let slot=saved_slot(s)
+    v.push(Choice {label:if slot is .Some(_) {"Replace saved selection"}else{"Save selection"},keys:"Ctrl S",act:.SaveSelection,icon:"save",divider:true})
+    if slot is .Some(i) {
+        v.push(Choice {label:"Restore ${s.saved[i].items.len()} saved",keys:"Ctrl Shift S",act:.RestoreSelection,icon:"refresh"})
+        v.push(Choice {label:"Forget saved selection",keys:"",act:.ForgetSelection,icon:"close"})
+    }
+    v
+}

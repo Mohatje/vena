@@ -28,8 +28,10 @@ struct Scanners {
     stop: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
 }
 fn any_pending(s:State) -> bool {
-    for tab in s.tabs {
-        for p in tab.panes {if p.pending.id!=0 {return true}}
+    for t in 0..s.tabs.len() {
+        for p in s.tabs[t].panes {
+            if p.pending.id!=0 && (!p.pending.resume || t==s.tab || p.pending.sent) {return true}
+        }
     }
     false
 }
@@ -145,12 +147,18 @@ fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:std.s
 fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
     abandon(s,scanners.left)
     abandon(s,scanners.right)
-    for t in 0..s.tabs.len() {
-        for i in 0..s.tabs[t].panes.len() {
+    // Put the focused pane on the scanner queue first. Slow initial
+    // listings in a restored split must not occupy both workers ahead of it.
+    for offset in 0..s.tabs.len() {
+        let t=(s.tab+offset)%s.tabs.len()
+        let n=s.tabs[t].panes.len()
+        for side in 0..n {
+            let i=(s.tabs[t].side+side)%n
             let req=s.tabs[t].panes[i].pending
-            if req.id==0 || req.sent {continue}
+            // A restored tab costs no scan or listing until the first visit.
+            if req.id==0 || req.sent || (req.resume && t!=s.tab) {continue}
             let work=Work {id:req.id,path:req.to.path.clone(),order:s.read_order(s.tabs[t].panes[i]),
-                search:req.to.search.clone(),hidden:s.hidden,early:req.how is .Open && req.to.focus==""}
+                search:req.to.search.clone(),hidden:s.hidden,early:(req.how is .Open || req.resume) && req.to.focus==""}
             if req.sort_only {work.sort=.Some(sort_input(s.tabs[t].panes[i].files,work.order.by))}
             if jobs.try_send(move work) is .Ok(_) { s.tabs[t].panes[i].pending.sent=true }
         }
@@ -164,6 +172,18 @@ fn accept(mut s:State,move reply:Reply) -> bool {
     for t in 0..s.tabs.len() {
         for i in 0..s.tabs[t].panes.len() {
             if s.tabs[t].panes[i].pending.id!=reply.id {continue}
+            if (reply.listing.error!="" || reply.target!="") && missing_workspace_folder(mut s,t,i) {return true}
+            if reply.id!=0 && reply.id==s.path_request {
+                s.path_request=0
+                if s.mode is .Path && s.tab==t && s.side()==i {
+                    if reply.listing.error!="" {
+                        s.tabs[t].panes[i].pending=Request {}
+                        reject_location(mut s,move reply.listing.error)
+                        return true
+                    }
+                    set_mode(mut s,.Browse)
+                }
+            }
             if reply.target!="" {
                 let dir=parent(s.tabs[t].panes[i].pending.to.path)
                 s.tabs[t].panes[i].pending.to.path=move dir
@@ -195,6 +215,7 @@ fn accept(mut s:State,move reply:Reply) -> bool {
             if s.tabs[t].panes[i].fault!="" { s.say(s.tabs[t].panes[i].fault.clone(),true) }
             else if reply.note!="" && s.tab==t && s.side()==i {s.say(move reply.note)}
             if changed && s.tab==t && s.side()==i {
+                if new_location {note_visit(mut s)}
                 s.last_click=0
                 // An edit started on the old directory cannot describe the new one.
                 if new_location && (s.mode is .Find | .Filter) {set_mode(mut s,.Browse)}

@@ -43,6 +43,7 @@ struct NameCache {
     revision:u64 = 0
 }
 struct Names {
+    trails:[Trail;8] = [Trail {},Trail {},Trail {},Trail {},Trail {},Trail {},Trail {},Trail {}]
     table:[NameCache;8] = [NameCache {},NameCache {},NameCache {},NameCache {},NameCache {},NameCache {},NameCache {},NameCache {}]
     preview:str = ""
     title:str = ""
@@ -108,7 +109,10 @@ fn prepare_names(mut s:State,sh:ui.Window) needs {ui.WindowHost} {
     let names=std.mem.replace(mut s.names,Names {})
     for side in 0..s.pane_count() {
         let p=s.tabs[s.tab].panes[side]
-        if plan.shown(s,side) && !p.grid() {prepare_table(mut names.table[side],s,p,pane_layout(s,p,side),sh)}
+        if !plan.shown(s,side) {continue}
+        let m=pane_layout(s,p,side)
+        prepare_trail(mut names.trails[side],s,p,m.pane,plan.single,sh)
+        if !p.grid() {prepare_table(mut names.table[side],s,p,m,sh)}
     }
     let p=s.active()
     if plan.peek>0.0 && p.cursor<p.rows.len() {

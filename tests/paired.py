@@ -44,7 +44,9 @@ CASES = {
     "open1": ("--bench-navigation", 1000), "open100": ("--bench-navigation", 100000),
 }
 EXTRA = ("scroll1","scroll100","scroll4k","scroll_warp","idle1","idle100","idle_warp")
-DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "listing":"-listing", "keys":"-keys", "operations":"-ops"}
+DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "listing":"-listing",
+              "power":"-power", "keys":"-keys", "operations":"-ops", "submit4k":"-submit",
+              "scroll_stages":"-stages"}
 DIAGNOSTIC.update({"fill_"+name:"-fill" for name in ("mixed","grid4k","camera","screens","uhd","space","clips","films4k")})
 DIAGNOSTIC.update({case:"-edits" for case in external_edits.COUNTS})
 DEFAULT = [*CASES,"scroll100","mixed"]
@@ -105,6 +107,10 @@ def actions(data):
 
 
 def record(exe, case):
+    # The submit probe replays the same view. Only its 120 intermediate
+    # readbacks are omitted. The final image is still synchronized.
+    if case == "submit4k":
+        case = "grid4k"
     if case in CASES:
         values = perf.trial(exe,*CASES[case], software=case.endswith("_warp"))
         values.pop("case")
@@ -140,12 +146,15 @@ def record(exe, case):
         from operations import exercise
         return exercise(exe,run),[]
     n=1000 if case.endswith("1") else 100000
-    if case.startswith("model") or case in ("tree","listing"):
+    if case.startswith("model") or case in ("tree","listing","power"):
         args=[FIXTURES/str(n),str(n)]
         required={"search_ns","open_ns","complete_ns","sort_kind_ns","batch_roots_ns"}
         if case=="model_media":
             args=[FIXTURES/MIXED,"50000"]
             required={"open_ns","sort_kind_ns","sort_size_ns","sort_modified_ns","sort_name_ns"}
+        elif case=="power":
+            required={"folder_list_ns","folder_fuzzy_ns","lazy_workspace_ns","mark_matches_ns",
+                      "invert_ns","same_extension_ns","save_all_ns","restore_all_ns"}
         elif case=="listing":
             required={"native_names_ns","read_entries_ns","directory_ns","already_sorted_ns","numbered_ns",
                       "common_prefix_ns","nested_ns","unicode_ns","mixed_ns"}
@@ -167,6 +176,9 @@ def record(exe, case):
         assert values["entries"]==n and values["idle_us"]>=6000000
     else:
         assert values["frames"]==120 and values["top"]==360
+        if case=="scroll_stages":
+            work = sum(values[name+"_us"] for name in ("input","art","layout","present","fence"))
+            assert 0 < work <= values["scroll_us"], data
     return values,[]
 
 

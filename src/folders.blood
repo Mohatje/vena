@@ -1,0 +1,203 @@
+namespace vena
+
+// Recent locations live only in this window. A folder becomes eligible
+// after a successful visit, never on a failed or superseded request.
+const FOLDER_HISTORY:u64=128
+struct Visit {
+    path:str
+    key:str
+}
+fn note_visit(mut s:State) {
+    let path=s.active().path.clone()
+    if path=="" {return}
+    let key=view_path(path)
+    let n=s.visits.len()
+    if n>0 && s.visits[n-1].key==key {return}
+    for i in 0..n {
+        if s.visits[i].key==key {let _=s.visits.remove(i) ?? Visit {path:"",key:""};break}
+    }
+    if s.visits.len()>=FOLDER_HISTORY {let _=s.visits.remove(0) ?? Visit {path:"",key:""}}
+    s.visits.push(Visit {path:move path,key:move key})
+}
+
+struct FolderHit {
+    path:str
+    title:str
+    name:str
+    folded:str
+    alias:str = ""
+    pinned:bool = false
+    open:bool = false
+    tab:u64 = 0
+    side:u64 = 0
+}
+struct FolderList {
+    ids:Map<str,u64> = Map.new()
+    items:Vec<FolderHit> = []
+    order:Vec<u64> = []
+}
+
+fn FolderList.add(mut f:FolderList,path:str) -> u64 {
+    let key=view_path(path)
+    if f.ids.lookup(key) is .Some(i) {return i}
+    let i=f.items.len()
+    let _=f.ids.insert(move key,i)
+    let title=leaf(path)
+    let name=lower(title)
+    f.items.push(FolderHit {path:path.clone(),title:move title,name:move name,folded:lower(path)})
+    i
+}
+
+fn folder_list(s:State) -> FolderList {
+    let f=FolderList {}
+    let n=s.visits.len()
+    for i in 0..n {let _=f.add(s.visits[n-1-i].path)}
+    for t in 0..s.tabs.len() {
+        for side in 0..s.tabs[t].panes.len() {
+            let p=s.tabs[t].panes[side]
+            if p.search!="" || (!p.pending.resume && (p.path=="" || p.leaving())) {continue}
+            let i=f.add(workspace_folder(p).to_owned())
+            if !f.items[i].open || (t==s.tab && (f.items[i].tab!=t || s.side()==side)) {
+                f.items[i].open=true
+                f.items[i].tab=t
+                f.items[i].side=side
+            }
+        }
+    }
+    for pinned in [true,false] {
+        for place in s.places {
+            if place.path=="" || place.pinned!=pinned {continue}
+            let i=f.add(place.path)
+            if !f.items[i].pinned {
+                f.items[i].pinned=place.pinned
+                f.items[i].alias=lower(place.name)
+            }
+        }
+    }
+    f
+}
+
+// Match whole graphemes, keeping narrow gaps ahead of loose subsequences.
+// An exact leaf, prefix or contiguous substring always outranks a fuzzy hit.
+fn folder_score(text:str,word:str) -> u64 {
+    if word=="" || word.len()>text.len() {return 0}
+    if text==word {return 800}
+    if text.starts_with(word) {return 700}
+    if text.contains(word) {return 600}
+    let pos=0u64
+    let at=0u64
+    let gaps=0u64
+    while pos<word.len() {
+        let next=word.next_grapheme(pos)
+        let hit=text.find_from(word[pos..next],at) ?? return 0
+        gaps+=std.num.min(16u64,hit-at)
+        at=hit+next-pos
+        pos=next
+    }
+    400-std.num.min(gaps,199u64)
+}
+
+// A loose word can match one ancestor. Reaching across separators
+// would make "frm" match every folder under Family/Records/May. Spaces
+// let users qualify a name with an ancestor, or type the path explicitly.
+fn ancestor_score(path:str,word:str) -> u64 {
+    let slash=sep()
+    if word.contains(slash) {return folder_score(path,word)/4}
+    if path.contains(word) {return 150}
+    let start=0u64
+    let best=0u64
+    while start<path.len() {
+        let end=path.find_from(slash,start) ?? break
+        if end-start>=word.len() {best=std.num.max(best,folder_score(path[start..end],word))}
+        start=end+1
+    }
+    best/4
+}
+
+fn FolderHit.score(hit:FolderHit,words:Vec<str>) -> u64 {
+    let result=0u64
+    for word in words {
+        let points=folder_score(hit.name,word)
+        if hit.alias!="" {points=std.num.max(points,folder_score(hit.alias,word))}
+        if points==0 {points=ancestor_score(hit.folded,word)}
+        if points==0 {return 0}
+        result+=points
+    }
+    result
+}
+
+fn rank_folders(mut s:State) {
+    let text=lower(s.edit.value)
+    if std.os.windows() {text=text.replace("/","\\")}
+    let words=std.text.split_whitespace(text)
+    let side=s.side()
+    let order:Vec<u64>=[]
+    for i in 0..s.folders.items.len() {
+        let hit=s.folders.items[i]
+        let active=hit.open && hit.tab==s.tab && hit.side==side
+        let score=if words.is_empty() {1u64} else {hit.score(words)}
+        if score==0 {continue}
+        // Lower indices win ties, preserving recent-first order. Do not
+        // suggest switching to the current pane as the default empty result.
+        let points=std.num.min(score,1000000000u64)*2+(if active {0u64} else {1u64})
+        order.push(((2000000001u64-points)<<32)|i)
+    }
+    order.sort()
+    for i in 0..order.len() {order[i]=order[i]&0xffffffff}
+    s.folders.order=move order
+}
+
+fn switch_folder(mut s:State,new_tab:bool,here:bool) {
+    if s.choice>=s.folders.order.len() {return}
+    let hit=s.folders.items[s.folders.order[s.choice]]
+    let path=hit.path.clone()
+    let t=hit.tab
+    let side=hit.side
+    // Revalidate the pane after typing. A pending navigation can finish
+    // between drawing a result and selecting it.
+    let reuse=hit.open && !new_tab && !here && t<s.tabs.len() && side<s.tabs[t].panes.len() &&
+        view_path(workspace_folder(s.tabs[t].panes[side]))==view_path(path) &&
+        (!s.tabs[t].panes[side].leaving() || s.tabs[t].panes[side].pending.resume) && s.tabs[t].panes[side].search==""
+    set_mode(mut s,.Browse)
+    if new_tab {s.add_tab(move path)}
+    else if reuse {
+        if t!=s.tab {switch_tab(mut s,t)}
+        s.focus_side(side)
+    } else {s.visit(move path)}
+}
+
+fn folder_picker(s:State,mut v:ui.View<Msg>,k:Ink) {
+    let ids=s.folders.order
+    let n=max_choices(s)
+    let first=if s.choice>=n {s.choice+1-n} else {0u64}
+    v.col("folders",ui.Box{}) {mut v=>
+        if ids.is_empty() {txt(mut v,"empty","No matching folders",k.muted)}
+        for i in first..std.num.min(first+n,ids.len()) {
+            let item=s.folders.items[ids[i]]
+            let active=item.open && item.tab==s.tab && item.side==s.side()
+            let split=item.open && item.tab<s.tabs.len() && s.tabs[item.tab].panes.len()>1
+            let tag=if active {"Here"} else if split {"Tab ${item.tab+1} · Pane ${item.side+1}"}
+                else if item.open {"Tab ${item.tab+1}"} else if item.pinned {"Pinned"} else if item.alias!="" {"Places"} else {"Recent"}
+            let style=v.style(ui.Style{radius:2.0,bg:if i==s.choice {.Some(k.cursor)} else {.None},hover_bg:.Some(k.hover)})
+            v.row_ix(ids[i],ui.Box{h:.Fixed(26.0),gap:8.0,align:.Center,pad:ui.Insets.xy(8.0,0.0),style}) {mut v=>
+                v.on_click(.Choose(i))
+                icon(mut v,"glyph",if item.pinned {"pin"} else if split {"split"} else {"folder"},if i==s.choice {k.accent} else {k.muted},15.0)
+                line_text(mut v,"name",item.title,.Fixed(150.0),k.text,12.5,ui.FACE_MEDIUM)
+                let place=parent(item.path)
+                if place!=item.path {line_text(mut v,"place",display_path(place,s.home,36),.Fill,k.muted,11.5)}
+                else {v.space()}
+                txt(mut v,"source",tag,if item.open && !active {k.normal}else{k.muted},11.5)
+            }
+        }
+    }
+    line_h(mut v,"rule",k.hair)
+    v.row("keys",ui.Box{gap:8.0,h:.Fixed(18.0),align:.Center}) {mut v=>
+        txt(mut v,"hint",key_label("Ctrl Enter"),k.normal,11.5,ui.FACE_MONO)
+        txt(mut v,"tab","New tab",k.muted,11.5)
+        v.spacer("gap",.Fixed(6.0),.Fill)
+        txt(mut v,"shift","Shift Enter",k.normal,11.5,ui.FACE_MONO)
+        txt(mut v,"here","Open here",k.muted,11.5)
+        v.space()
+        if !ids.is_empty() {txt(mut v,"count","${s.choice+1} / ${ids.len()}",k.muted,11.5,ui.FACE_MONO)}
+    }
+}

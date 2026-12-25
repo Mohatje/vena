@@ -51,7 +51,8 @@ fn appearance_choices(s:State) -> Vec<Choice> {
         Choice {label:"Compact rows",keys:"",act:.Compact,icon:"",checked:s.compact,divider:true},
         Choice {label:"Places sidebar",keys:"Ctrl B",act:.Sidebar,icon:"",checked:s.bar},
         Choice {label:"Preview pane",keys:"F3",act:.Preview,icon:"",checked:s.preview_on()},
-        Choice {label:"Vim keys",keys:"F8",act:.Typing,icon:"",checked:!s.type_select,divider:true}
+        Choice {label:"Vim keys",keys:"F8",act:.Typing,icon:"",checked:!s.type_select,divider:true},
+        Choice {label:"Restore workspace on launch",keys:"",act:.ResumeWorkspace,icon:"",checked:s.resume.lock!=0}
     ]
     if std.os.windows() {
         choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})
@@ -98,6 +99,7 @@ fn option_hint(target:MenuTarget,short:bool,search:bool) -> str {
     if target is .Columns {
         return if short {"← →   Width     Shift ← →   Order"} else {"Drag a header to reorder or its divider to resize     ·     ← →   Width     Shift ← →   Order"}
     }
+    if target is .Selection {return "Saved selections stay in this window only"}
     if target is .CopyTo {return "Copy to pane   ·   Choose a destination"}
     if target is .MoveTo {return "Move to pane   ·   Choose a destination"}
     if target is .SwitchTo {return "Switch to pane   ·   Tab   Next     Shift Tab   Previous"}
@@ -115,6 +117,6 @@ fn option_hint(target:MenuTarget,short:bool,search:bool) -> str {
 }
 
 fn keep_popup(s:State,action:Action) -> bool {
-    if s.popup.kind is .Columns | .Appearance {return !(action is .WinE)}
+    if s.popup.kind is .Columns | .Appearance {return !(action is .WinE | .ResumeWorkspace)}
     s.popup.kind is .Views && action is .Compact
 }

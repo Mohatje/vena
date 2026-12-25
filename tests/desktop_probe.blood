@@ -31,7 +31,7 @@ fn trial_drain(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>,width:u32,he
         for i in 0..n {
             route(mut s,sh,mut scene,events[i])
         }
-        if done==1 && (width!=0 || s.window.hot==button) {return true}
+        if done==1 && (width!=0 || button>=4 || s.window.hot==button) {return true}
     }
     false
 }
@@ -88,6 +88,27 @@ fn trial() -> u8 needs {Trial,ui.WindowHost,Native,std.sys.Stdio} {
             number+=1
         }
         pass+=1
+    }
+    // Real Windows keyboard messages, including SYSKEYDOWN for Alt+D.
+    for key in [4u32,5u32,6u32,5u32,7u32,8u32,9u32,10u32,11u32,12u32,5u32] {
+        if key==11 {
+            s.tabs[0].panes[0].unmark_all()
+            act(mut s,.Find)
+            s.edit.set("project")
+            field_change(mut s)
+        }
+        if !trial_drain(mut s,mut sh,mut scene,0,0,key) {return 12}
+        let ok=match key {
+            4 | 12 => s.mode is .Path && s.edit.value==s.active().path
+            5 => s.mode is .Browse
+            6 => s.mode is .Folders
+            7 | 10 | 11 => s.mode is .Browse && s.active().marked.len()==8
+            8 => s.saved.len()==1 && s.saved[0].items.len()==8
+            9 => s.active().marked.len()==172
+            _ => false
+        }
+        if !ok {std.sys.Stdio.eprintln("Desktop key $key failed");return 13}
+        if !trial_shot(mut s,mut sh,mut scene,"key-$key") {return 14}
     }
     0
 }

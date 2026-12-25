@@ -19,6 +19,7 @@ struct Request {
     sent: bool = false
     to: Spot = Spot {}
     quiet: bool = false
+    resume: bool = false
     streaming: bool = false
     sort_only: bool = false
     // A successful operation can request focus on its result. Later user
@@ -33,6 +34,8 @@ struct Request {
 
 struct Pane {
     path: str = ""
+    // Keep an unavailable workspace folder recoverable while showing Home.
+    unavailable: str = ""
     // An explicitly opened hidden filename is visible only in its own
     // folder. Other hidden rows and the user's preference are untouched.
     revealed: str = ""
@@ -80,7 +83,7 @@ struct Tab {
 struct Place { name: str, path: str, icon: str = "folder", pinned: bool = false }
 
 @derive(Copy, Eq)
-enum Mode { Browse, Path, Find, Filter, Search, Palette, Tabs, Conflict, History, Rename, NewDir, NewFile, Trash, Menu }
+enum Mode { Browse, Path, Find, Filter, Search, Palette, Tabs, Folders, Conflict, History, Rename, NewDir, NewFile, Trash, Menu }
 
 struct State {
     tabs: Vec<Tab> = [Tab {}]
@@ -95,10 +98,14 @@ struct State {
     theme: str = "system"
     refresh_theme:bool = false
     recent:Recent = Recent {}
+    visits:Vec<Visit> = []
+    saved:Vec<SavedMarks> = []
+    folders:FolderList = FolderList {}
     watches:[Watch;8] = [Watch {},Watch {},Watch {},Watch {},Watch {},Watch {},Watch {},Watch {}]
     on_focus:bool = false
     next_watch:u64 = 0
     settings_file:str = ""
+    resume:Resume = Resume {}
     save_at:u64 = 0
     default_view:Display = .Details
     views:Vec<FolderView> = []
@@ -125,6 +132,7 @@ struct State {
     intent: Job = Job {}
     intent_dir:str = ""
     edit: ui.TextField = ui.TextField {}
+    selecting_text:Option<u32> = .None
     need_focus: bool = false
     choice: u64 = 0
     notice: str = ""
@@ -146,6 +154,7 @@ struct State {
     prefix_until: u64 = 0
     dates: Map<u64,str> = Map.new()
     location: str = ""
+    path_request:u64 = 0
     completion: Completion = Completion {}
     compact: bool = true
     prompt_error: str = ""
@@ -368,6 +377,7 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
         return true
     }
     if !(req.how is .Reload) {
+        if !(req.how is .Restore) {p.unavailable=""}
         p.find=NameFind {}
         p.refresh=false
         let prev = p.spot()

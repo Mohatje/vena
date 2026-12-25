@@ -31,6 +31,19 @@ VIDEOS = {
         (1, 46, "n", "Jump to the next match"),
         (1, 32, "Tab", "Return to the gallery"),
     ],
+    "selection": [
+        (1, 25, "Vena", "Select and save a batch of photos"),
+        (1, 20, "/", "Find names in this folder"),
+        (1, 40, "light", "Four names match. Other files stay visible."),
+        (1, 40, "Ctrl + Enter", "Select all four matches"),
+        (1, 40, "Ctrl + S", "Save this selection in the current window"),
+        (1, 35, "Backspace", "Open the parent folder"),
+        (1, 36, "Alt + Left", "Go back to the photos"),
+        (1, 50, "Ctrl + Shift + S", "Restore the four saved files"),
+        (1, 38, "Ctrl + I", "Invert to select the other sixteen"),
+        (1, 42, "Ctrl + Shift + I", "Select everything with the same extension"),
+        (1, 49, "More", "Find these actions under Selection tools"),
+    ],
     "copy": [
         (1, 35, "Vena", "Copy between folders without overwriting files"),
         (21, 2, "Drag", "Start a selection in the row numbers"),
@@ -111,7 +124,7 @@ def main():
         with tempfile.TemporaryDirectory(dir=ROOT/"out", prefix="captions-") as work:
             encode(args.frames, output, name, Path(work))
     for src, dest in [("panes-16", "workspace"), ("search-3", "search"),
-                      ("copy-29", "history"), ("tabs-2", "tabs")]:
+                      ("copy-29", "history"), ("tabs-2", "tabs"), ("folders-2", "folders")]:
         shutil.copyfile(args.frames/f"{src}.png", output/f"{dest}.png")
 
 

@@ -17,6 +17,7 @@ fn show_choice(mut s:State) {
     s.need_focus=true
 }
 fn complete_path(mut s:State,reverse:bool) {
+    abandon_location(mut s)
     let n=s.completion.choices.len()
     if n>0 {
         let i=s.completion.at
@@ -25,9 +26,9 @@ fn complete_path(mut s:State,reverse:bool) {
         return
     }
     if s.completion.id!=0 {return}
-    let path=s.edit.value.trim()
+    let path=unquote_location(s.edit.value)
     if std.os.windows() {path=path.replace("/","\\")}
-    if path==s.active().path || path=="~" || path==".." || path=="." ||
+    if path==s.active().path || variable_name(path)!="" || path=="~" || path==".." || path=="." ||
         (std.os.windows() && path.len()==2 && path.byte(1)==':') {
         if !path.ends_with(sep()) {path.push(sep())}
     }
@@ -86,8 +87,9 @@ fn accept_completion(mut s:State,move reply:Reply) {
     show_choice(mut s)
 }
 fn completion_hint(s:State) -> str {
+    if s.path_request!=0 || s.location!="" {return "Opening…    Esc cancels"}
     if s.completion.id!=0 {return "Reading names…"}
-    if s.completion.choices.is_empty() {return "Tab completes a path"}
+    if s.completion.choices.is_empty() {return if std.os.windows() {"Tab completes a path    ·    ~ or %USERPROFILE% for home"} else {"Tab completes a path    ·    ~ for home"}}
     let n=s.completion.choices.len()
     let more=if s.completion.limited {"+"}else{""}
     "${s.completion.at+1} / $n$more    Tab next   Shift Tab previous"

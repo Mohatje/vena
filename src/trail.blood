@@ -1,0 +1,94 @@
+namespace vena
+
+// Build only the ancestors that can fit. Cache their actual text widths
+// alongside the visible row labels, so scrolling never remeasures the path.
+struct Crumb {
+    path:str
+    label:str
+    width:f32
+}
+struct Trail {
+    path:str = ""
+    filter:str = ""
+    search:str = ""
+    busy:bool = false
+    room:f32 = 0.0
+    zoom:u64 = 0
+    label:str = ""
+    skipped:bool = false
+    parts:Vec<Crumb> = []
+}
+
+fn trail_room(s:State,p:Pane,width:f32,single:bool) -> f32 {
+    // Match address(): insets, spacer, four permanent buttons and their gaps.
+    let room=width-16.0-4.0*24.0
+    if width>(if s.split() {421.0} else {365.0}) {room-=48.0}
+    if width>400.0 {room-=24.0}
+    if width>520.0 {room-=24.0}
+    if p.filter!="" {room-=24.0}
+    if s.split() {
+        room-=if single {53.0}else{38.0}
+        if s.tabs[s.tab].zoomed {room-=21.0}
+    }
+    std.num.max(0.0f32,room)
+}
+
+fn prepare_trail(mut t:Trail,s:State,p:Pane,width:f32,single:bool,sh:ui.Window) needs {ui.WindowHost} {
+    let busy=p.pending.id!=0 && !p.pending.quiet
+    let dest=if busy {p.pending.to.path} else {p.path}
+    let query=if busy {p.pending.to.search} else {p.search}
+    let room=trail_room(s,p,width,single)
+    if t.path==dest && t.room==room && t.zoom==s.zoom && t.filter==p.filter && t.search==query && t.busy==busy {return}
+    t=Trail {path:dest.clone(),busy,room,zoom:s.zoom,filter:p.filter.clone(),search:query.clone()}
+    let here=leaf(dest)
+    let name=if query!="" {
+        if busy {"Searching · $query…"} else {query.clone()}
+    } else if busy {"Reading $here…"} else if p.filter!="" {"$here   ·   ${p.filter}"} else {here.clone()}
+    t.label=short_label(sh,name,room-(if query!="" {21.0f32}else{4.0f32}),13.0,ui.FACE_SEMIBOLD)
+    if query!="" {return}
+    let left=room-sh.measure_bytes(t.label,13.0,ui.FACE_SEMIBOLD,[])-5.0
+    let next=parent(dest)
+    if next==dest {return}
+    while left>35.0 {
+        let label=leaf(next)
+        let w=sh.measure_bytes(label,13.0,ui.FACE_REGULAR,[])+11.0
+        let up=parent(next)
+        let root=up==next
+        // Reserve a small ellipsis only once a parent fails to fit.
+        if w+15.0>left {
+            if t.parts.is_empty() && left>95.0 {
+                let cap=left-15.0-(if root {0.0f32}else{20.0f32})
+                let brief=short_label(sh,label,cap-11.0,13.0,ui.FACE_REGULAR)
+                t.parts.push(Crumb {path:move next,label:move brief,width:cap})
+                t.skipped=!root
+                return
+            }
+            break
+        }
+        t.parts.push(Crumb {path:move next,label:move label,width:w})
+        if root {return}
+        next=move up
+        left-=w+15.0
+    }
+    t.skipped=left>18.0
+}
+
+fn crumbs(t:Trail,i:u64,mut v:ui.View<Msg>,k:Ink) {
+    v.row("path",ui.Box{w:.Fill,h:.Fixed(24.0),gap:2.0,align:.Center,style:v.style(ui.Style{radius:2.0,clip_children:true,hover_bg:.Some(k.hover)})}) { mut v =>
+        v.on_click(.InPane(i,.Path))
+        if t.search!="" {icon(mut v,"search","search",k.accent,15.0)}
+        if t.skipped {txt(mut v,"omitted","…",k.quiet,13.0)}
+        for j in 0..t.parts.len() {
+            let item=t.parts[t.parts.len()-1-j]
+            v.row_ix(j,ui.Box{w:.Fixed(item.width+13.0),h:.Fixed(23.0),align:.Center,gap:2.0}) {mut v=>
+                v.row("segment",ui.Box{w:.Fixed(item.width),h:.Fill,align:.Center,pad:ui.Insets.xy(4.0,0.0),
+                    style:v.style(ui.Style{radius:2.0,hover_bg:.Some(k.cursor),clip_children:true})}) { mut v =>
+                    v.on_click(.Crumb(i,item.path.clone()))
+                    line_text(mut v,"label",item.label,.Fill,k.muted)
+                }
+                icon(mut v,"next","chev",k.quiet,11.0)
+            }
+        }
+        line_text(mut v,"folder",t.label,.Fill,k.text,13.0,ui.FACE_SEMIBOLD)
+    }
+}

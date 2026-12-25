@@ -5,6 +5,7 @@ fn terminal_choice(folder:bool=false) -> Choice {
 }
 
 fn context_choices(s:State) -> Vec<Choice> {
+    if s.popup.kind is .Selection {return selection_choices(s)}
     if s.popup.kind is .Panes {return pane_choices(s)}
     if s.popup.kind is .CopyTo | .MoveTo | .SwitchTo {return destination_choices(s)}
     if s.popup.kind is .Views {return view_choices(s)}
@@ -16,12 +17,14 @@ fn context_choices(s:State) -> Vec<Choice> {
         v.push(Choice {label:"New folder",keys:"Ctrl Shift N",act:.Create,icon:"folder"})
         v.push(Choice {label:"New file",keys:"Ctrl N",act:.CreateFile,icon:"document"})
         v.push(Choice {label:"Paste",keys:"Ctrl V",act:.Paste,icon:"paste"})
-        if !s.active().rows.is_empty() {v.push(Choice {label:"Selection actions",keys:"Shift F10",act:.Context,icon:"list"})}
+        if !s.active().rows.is_empty() {v.push(Choice {label:"File actions",keys:"Shift F10",act:.Context,icon:"list"})}
+        v.push(Choice {label:"Selection tools…",keys:"",act:.SelectionTools,icon:"selection"})
         v.push(Choice {label:"Refresh",keys:"F5",act:.Reload,icon:"refresh"})
         v.push(terminal_choice(true))
         if !s.ledger.reports.is_empty() {v.push(Choice {label:"Transfer history",keys:"Ctrl J",act:.History,icon:"list"})}
         v.push(Choice {label:"Folder view…",keys:"",act:.Views,icon:"grid"})
         if can_pin(s,s.active().path) {v.push(Choice {label:pin_label(s,s.active().path),keys:"Ctrl Shift B",act:.Pin,icon:"pin"})}
+        v.push(Choice {label:"Switch folder",keys:"Ctrl E",act:.Folders,icon:"folder"})
         v.push(Choice {label:"Go to path",keys:"Ctrl L",act:.Path,icon:"folder"})
     } else {
         let p=s.active()
@@ -39,12 +42,13 @@ fn context_choices(s:State) -> Vec<Choice> {
         }
         if p.marked.len()<2 {v.push(Choice {label:"Rename",keys:"F2",act:.Rename,icon:"rename"})}
         v.push(Choice {label:if std.os.windows() {"Recycle"}else{"Move to trash"},keys:"Del",act:.Trash,icon:"trash"})
+        v.push(Choice {label:"Selection tools…",keys:"",act:.SelectionTools,icon:"selection"})
         if p.marked.len()<2 {v.push(terminal_choice())}
         if std.os.windows() || std.os.macos() {v.push(Choice {label:if std.os.macos() {"Show in Finder"}else{"Windows menu…"},keys:"",act:.Shell,icon:"more"})}
     }
     v
 }
-@derive(Copy,Eq) enum MenuTarget { Folder, Item, Location, File, Views, Columns, Appearance, Panes, CopyTo, MoveTo, SwitchTo }
+@derive(Copy,Eq) enum MenuTarget { Selection, Folder, Item, Location, File, Views, Columns, Appearance, Panes, CopyTo, MoveTo, SwitchTo }
 fn open_menu(mut s:State,target:MenuTarget,keyboard:bool) {
     if !(s.mode is .Browse | .Filter | .Find) {return}
     let m=pane_layout(s,s.active())

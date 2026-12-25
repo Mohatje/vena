@@ -53,15 +53,23 @@ fn name_key(e:Entry,id:u64,offset:u64=0) -> NameKey {
 // key. Only refine tied runs. Never skip part of a number, since another
 // digit can change the magnitude of the whole run.
 fn shared_prefix(files:Vec<Entry>,keys:[NameKey],start:u64) -> u64 {
-    let a=files[keys[0].id].key
+    // The first pass examines the entries in place. Subsequent tied
+    // ranges are addressed through the permutation in keys.
+    let direct=keys.is_empty()
+    let count=if direct {files.len()} else {keys.len()}
+    let a=files[if direct {0u64} else {keys[0].id}].key
     let end=a.len()
-    for i in 1..keys.len() {
-        let b=files[keys[i].id].key
+    // NTFS often groups similar names. Test the far end of the run
+    // first so we don't rescan the entire first group unnecessarily.
+    for i in 1..count {
+        let k=count-i
+        let b=files[if direct {k} else {keys[k].id}].key
+        if end>start+5 && b.starts_with(a[0..end]) {continue}
         end=std.num.min(end,b.len())
         let j=start
         while j<end && a.byte(j)==b.byte(j) {j+=1}
-        end=j
-        if end==start {return start}
+        end=std.text.floor_char_boundary(a,j)
+        if end<=start {return start}
     }
     while end>start && digit(a.byte(end-1)) {end-=1}
     end
@@ -70,19 +78,28 @@ fn shared_prefix(files:Vec<Entry>,keys:[NameKey],start:u64) -> u64 {
 // Examine the most significant differing byte, then spend time only on
 // populated buckets. Short runs are cheaper to compare directly. At most
 // 16 byte levels share one temporary buffer, independent of path length.
-fn sort_leading(mut keys:[NameKey],mut scratch:[NameKey],start:u64) {
-    if keys.len()<1024 {
+fn sort_leading(mut keys:[NameKey],mut scratch:[NameKey],start:u64,output_here:bool=true) {
+    if keys.len()<64 {
         std.slice.sort_unstable_by(mut keys) {a,b=>
             if a.hi!=b.hi {compare_num(a.hi,b.hi)}
             else {compare_num(a.lo,b.lo)}
         }
+        if !output_here {for i in 0..keys.len() {scratch[i]=keys[i]}}
         return
     }
     let upper=0u64
     let lower=0u64
+    let previous=keys[0]
+    let sorted=true
     for k in keys {
         upper|=k.hi^keys[0].hi
         lower|=k.lo^keys[0].lo
+        if sorted && (k.hi<previous.hi || (k.hi==previous.hi && k.lo<previous.lo)) {sorted=false}
+        previous=k
+    }
+    if sorted {
+        if !output_here {for i in 0..keys.len() {scratch[i]=keys[i]}}
+        return
     }
     let pos=start
     while pos<16 {
@@ -109,10 +126,12 @@ fn sort_leading(mut keys:[NameKey],mut scratch:[NameKey],start:u64) {
         scratch[cursor[bucket]]=k
         cursor[bucket]+=1
     }
-    for i in 0..keys.len() {keys[i]=scratch[i]}
+    // Alternate the buffers at each level, writing only final leaf
+    // runs back to the original slice when necessary.
     let a=0u64
     for b in cursor {
-        if b>a+1 {sort_leading(mut keys[a..b],mut scratch[a..b],pos+1)}
+        if b>a+1 {sort_leading(mut scratch[a..b],mut keys[a..b],pos+1,!output_here)}
+        else if b>a && output_here {keys[a]=scratch[a]}
         a=b
     }
 }
@@ -142,9 +161,12 @@ fn sort_prefixes(files:Vec<Entry>,mut keys:[NameKey],mut scratch:[NameKey],start
 fn arrange_names(mut files:Vec<Entry>) {
     let keys:Vec<NameKey>=[]
     keys.reserve(files.len())
-    for i in 0..files.len() {keys.push(name_key(files[i],i))}
+    // Skip a shared export name before truncating keys. Once the first
+    // different name is seen, only the surviving prefix needs checking.
+    let start=shared_prefix(files,keys.view_of(),0)
+    for i in 0..files.len() {keys.push(name_key(files[i],i,start))}
     let scratch=Vec.filled<NameKey>(keys.len(),keys[0])
-    sort_prefixes(files,mut keys.view_of_mut(),mut scratch.view_of_mut(),0,0)
+    sort_prefixes(files,mut keys.view_of_mut(),mut scratch.view_of_mut(),start,0)
     // Each key says which source slot belongs at this position. Mark the
     // cycle in the keys themselves, avoiding a separate inverse permutation.
     for i in 0..files.len() {

@@ -100,16 +100,22 @@ jobs:
         env:
           BLOOD_UI_FORCE_WARP: 1
         run: python tests/icon_render.py ${{ matrix.app }}
-      - name: Exercise live Win32 resizes and caption transitions
+      - name: Exercise Win32 resizes, caption transitions and native shortcuts
         if: runner.os == 'Windows'
         env:
           BLOOD_UI_FORCE_WARP: 1
         run: python tests/desktop.py
       - name: Capture the native layouts in a disposable project tree
+        id: gallery
         env:
           BLOOD_UI_FORCE_WARP: 1
         run: python tests/gallery.py ${{ matrix.app }}
+      - name: Replay path input, folder switching, workspaces, selections and thumbnail scrolling
+        env:
+          BLOOD_UI_FORCE_WARP: 1
+        run: python tests/navigation.py --frames out/gallery
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.gallery.outcome == 'success' }}
         with:
           name: frames-${{ matrix.target }}
           path: out/gallery/*.png

@@ -27,6 +27,7 @@ fn State.focus_side(mut s:State,side:u64) {
     let t=s.tab
     s.tabs[t].previous=s.tabs[t].side
     s.tabs[t].side=side
+    note_visit(mut s)
     s.jump=NameJump {}
     s.last_click=0
     s.count=0

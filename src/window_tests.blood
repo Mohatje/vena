@@ -100,6 +100,63 @@ test "desktop frame routes mouse presses, keyboard chords, text focus and fields
     }
 }
 
+test "address uses all fitting ancestors and a focused path uses shaped pointer coordinates" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000}
+        let root=if std.os.windows() {"C:\\"} else {"/"}
+        let parent=join(join(join(root,"Library"),"2026"),"Field Notes")
+        s.visit(join(parent,"Photos"))
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        let sh=ui.Window.open(s.width,s.height,"Paths",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        let trail=s.names.trails[0]
+        assert !trail.skipped && trail.parts.len()==4 && trail.label=="Photos"
+        assert trail.parts[3].path==root && trail.parts[0].path==parent
+        let layout=pane_layout(s,s.active())
+        let x=layout.start+6.0+3.0*24.0+4.0
+        for j in 1..trail.parts.len() {x+=trail.parts[j].width+15.0}
+        click(mut s,sh,mut scene,(x+14.0).to_i32(),45,1)
+        assert s.tabs.len()==2 && s.active().pending.to.path==parent
+        assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+        paint(mut s,mut sh,mut scene)
+        if std.os.macos() {press(mut s,sh,mut scene,108,1)}
+        else {press(mut s,sh,mut scene,100,4)}
+        assert s.mode is .Path
+        paint(mut s,mut sh,mut scene)
+        let id=scene.slab.v.fields[0].id
+        assert id==scene.eph.focus && s.edit.byte_x(0) is .Some(_)
+        type_in(mut s,sh,mut scene,"iii-WWW-iii")
+        paint(mut s,mut sh,mut scene)
+        let .Some(box)=scene.rect_of(id) else {assert false;return}
+        assert scene.slab.v.fields[0].stop_count==12
+        let x0=box.x+9.0
+        let y=((box.y+box.h/2.0)*16.0).to_i32()
+        let a=((x0+sh.measure_text("iii-",13.5,ui.FACE_REGULAR,""))*16.0).to_i32()
+        let b=((x0+sh.measure_text("iii-WWW",13.5,ui.FACE_REGULAR,""))*16.0).to_i32()
+        send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,a,y)
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,b,y)
+        send_input(mut s,sh,mut scene,ui.engine.EV_UP,b,y)
+        type_in(mut s,sh,mut scene,"Z")
+        assert s.edit.value=="iii-Z-iii"
+        press(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+        paint(mut s,mut sh,mut scene)
+        type_in(mut s,sh,mut scene,"/md")
+        paint(mut s,mut sh,mut scene)
+        assert s.mode is .Find && s.active().find.hits.len()==2
+        let bx=(s.width.to_i32()-42)*16
+        let by=(s.height.to_i32()-10)*16
+        send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,bx,by)
+        send_input(mut s,sh,mut scene,ui.engine.EV_DOWN,bx,by)
+        paint(mut s,mut sh,mut scene)
+        send_input(mut s,sh,mut scene,ui.engine.EV_UP,bx,by)
+        assert s.mode is .Browse && s.active().marked.len()==2
+    }
+}
+
 test "Windows shell integration attaches to a real native window and sends pointer events" {
     if !std.os.windows() {return}
     provide { Native,ui.WindowHost } {

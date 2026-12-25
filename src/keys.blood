@@ -101,6 +101,7 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='j' { act(mut s,.History) }
         else if ch=='w' { act(mut s,if s.split() && !mods.shift {.ClosePane} else {.CloseTab}) }
         else if ch=='l' { act(mut s,.Path) }
+        else if ch=='e' {act(mut s,.Folders)}
         else if ch=='f' { act(mut s,if mods.shift {.Filter} else {.Search}) }
         else if ch=='g' {find_next(mut s,mods.shift)}
         else if ch=='h' || ch=='.' { act(mut s,.Hide) }
@@ -108,6 +109,9 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='d' { act(mut s,if mods.shift {.SplitDown} else {.SplitRight}) }
         else if ch=='r' { act(mut s,.Reload) }
         else if ch=='a' { act(mut s,if mods.shift {.TabList} else {.SelectAll}) }
+        else if ch=='i' {act(mut s,if mods.shift {.SelectKind} else {.Invert})}
+        else if ch=='s' {act(mut s,if mods.shift {.RestoreSelection} else {.SaveSelection})}
+        else if ch=='m' && mods.shift {act(mut s,.SelectMatches)}
         else if ch=='z' { act(mut s,.Undo) }
         else if ch=='n' { act(mut s,if mods.shift {.Create}else{.CreateFile}) }
         else if ch=='c' { act(mut s,if mods.shift {.CopyPath}else{.Copy}) }
@@ -128,7 +132,8 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         return true
     }
     if mods.opt {
-        if key==ui.engine.HOST_KEY_ENTER {act(mut s,.Reveal)}
+        if key==100 && !mods.shift && !std.os.macos() {act(mut s,.Path)}
+        else if key==ui.engine.HOST_KEY_ENTER {act(mut s,.Reveal)}
         else if key==ui.engine.HOST_KEY_LEFT { act(mut s,.Back) }
         else if key==ui.engine.HOST_KEY_RIGHT { act(mut s,.Forward) }
         else if key==ui.engine.HOST_KEY_UP { act(mut s,.Up) }
@@ -176,6 +181,7 @@ fn text_key(mut s:State,ch:u32) -> bool {
         let prefix=std.mem.replace(mut s.prefix,"")
         if prefix=="g" {
             if ch=='g' { move_cursor(mut s,-s.active().cursor.to_i64(),.Keep) }
+            else if ch=='f' {act(mut s,.Folders)}
             else if ch>='1' && ch<='9' {
                 let index=0u32
                 for i in 0..s.places.len() {
@@ -237,10 +243,12 @@ fn text_key(mut s:State,ch:u32) -> bool {
 }
 
 fn field_change(mut s:State) {
+    if s.mode is .Path {abandon_location(mut s)}
     s.completion=Completion {}
     s.choice=0
     s.prompt_error=""
     if s.mode is .Find {edit_find(mut s)}
+    if s.mode is .Folders {rank_folders(mut s)}
     if s.mode is .Filter {
         let q=s.edit.value.clone()
         update_filter(mut s,move q)
@@ -248,6 +256,7 @@ fn field_change(mut s:State) {
 }
 fn choose_relative(mut s:State,delta:i64) {
     let count=if s.mode is .Tabs {tab_results(s).len()}
+        else if s.mode is .Folders {s.folders.order.len()}
         else if s.mode is .Menu {context_choices(s).len()}else{filtered_commands(s.edit.value).len()}
     if count==0 { s.choice=0; return }
     s.choice=(std.num.clamp(s.choice.to_i64()+delta,0i64,count.to_i64()-1)).to_u64()
@@ -283,9 +292,36 @@ fn modal_key(mut s:State,e:ui.engine.HostEvent) -> bool {
         return true
     }
     if e.kind==ui.engine.EV_KEY && s.edit.marked_line.is_empty() {
+        if s.mode is .Find {
+            let mods=ui.engine.mac_mods(e.mods)
+            if mods.cmd && (e.a==ui.engine.HOST_KEY_ENTER || (mods.shift && e.a==109)) {
+                if (e.mods & ui.engine.MOD_REPEAT)==0 {act(mut s,.SelectMatches)}
+                return true
+            }
+        }
+        if s.mode is .Path {
+            let mods=ui.engine.mac_mods(e.mods)
+            if (mods.cmd && e.a==108) || (mods.opt && !mods.cmd && e.a==100 && !std.os.macos()) {
+                s.edit.select_all()
+                s.need_focus=true
+                return true
+            }
+        }
         if s.mode is .Path && e.a==ui.engine.HOST_KEY_TAB {
             complete_path(mut s,ui.engine.mac_mods(e.mods).shift)
             return true
+        }
+        if s.mode is .Folders {
+            let mods=ui.engine.mac_mods(e.mods)
+            if e.a==ui.engine.HOST_KEY_ENTER {
+                if (e.mods & ui.engine.MOD_REPEAT)==0 {switch_folder(mut s,mods.cmd,mods.shift)}
+                return true
+            }
+            if e.a==ui.engine.HOST_KEY_PAGE_UP || e.a==ui.engine.HOST_KEY_PAGE_DOWN {
+                let step=max_choices(s).to_i64()
+                choose_relative(mut s,if e.a==ui.engine.HOST_KEY_PAGE_UP {-step} else {step})
+                return true
+            }
         }
         if e.a==ui.engine.HOST_KEY_ESCAPE { cancel_mode(mut s); return true }
         if e.a==ui.engine.HOST_KEY_ENTER {
@@ -314,15 +350,15 @@ fn modal_key(mut s:State,e:ui.engine.HostEvent) -> bool {
                 return action_key(mut s,e.a,mods)
             }
         }
-        if s.mode is .Tabs && e.a==ui.engine.HOST_KEY_TAB {
-            let count=tab_results(s).len()
+        if (s.mode is .Tabs | .Folders) && e.a==ui.engine.HOST_KEY_TAB {
+            let count=if s.mode is .Folders {s.folders.order.len()} else {tab_results(s).len()}
             if count>0 {s.choice=(s.choice+(if ui.engine.mac_mods(e.mods).shift {count-1} else {1u64}))%count}
             return true
         }
-        if s.mode is .Palette | .Tabs | .Filter | .Find | .Menu {
+        if s.mode is .Palette | .Tabs | .Folders | .Filter | .Find | .Menu {
             if e.a==ui.engine.HOST_KEY_DOWN || e.a==ui.engine.HOST_KEY_UP {
                 let d=if e.a==ui.engine.HOST_KEY_DOWN {1i64}else{-1i64}
-                if s.mode is .Palette | .Tabs | .Menu { choose_relative(mut s,d) }
+                if s.mode is .Palette | .Tabs | .Folders | .Menu { choose_relative(mut s,d) }
                 else if s.mode is .Find {find_next(mut s,d<0)}
                 else { move_cursor(mut s,d) }
                 return true
@@ -338,6 +374,19 @@ fn modal_key(mut s:State,e:ui.engine.HostEvent) -> bool {
         if a is .Changed | .Handled { return true }
     }
     false
+}
+
+// Linux delivers printable Alt combinations as text. Recognize these
+// before Vim mode can interpret Alt+D as a request to trash a file.
+// Preserve Option text on macOS and composed characters on all hosts.
+fn desktop_chord(e:ui.engine.HostEvent) -> ui.engine.HostEvent {
+    if e.kind!=ui.engine.EV_TEXT || std.os.macos() {return e}
+    let mods=ui.engine.mac_mods(e.mods)
+    if !mods.opt || mods.cmd || mods.ctrl || mods.shift {return e}
+    if e.b==100 || e.b==68 || (e.b>=49 && e.b<=57) {
+        return ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:if e.b==68 {100}else{e.b},b:0,..e}
+    }
+    e
 }
 
 fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
@@ -413,7 +462,9 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.mods=ui.engine.mac_mods(e.mods)
         if e.kind==ui.engine.EV_DOWN && s.mode is .Filter | .Find {
             let m=pane_layout(s,s.active())
-            if s.pointer_y<m.top || s.pointer_y>=m.top+PATH_H || s.pointer_x<m.start || s.pointer_x>=m.start+m.pane {
+            // A press on the Find footer must survive through mouse-up.
+            let footer=s.mode is .Find && s.pointer_y>=s.height-BOTTOM
+            if !footer && (s.pointer_y<m.top || s.pointer_y>=m.top+PATH_H || s.pointer_x<m.start || s.pointer_x>=m.start+m.pane) {
                 set_mode(mut s,.Browse)
             }
         }
@@ -426,7 +477,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
             return true
         }
         if s.mode is .History {history_step(mut s,if e.b>0 {-1i64}else{1i64});return true}
-        if s.mode is .Palette | .Tabs | .Menu { choose_relative(mut s,if e.b>0 {-1i64}else{1i64});return true }
+        if s.mode is .Palette | .Tabs | .Folders | .Menu { choose_relative(mut s,if e.b>0 {-1i64}else{1i64});return true }
         let m=layout(s,false)
         let side=pane_side(s,s.pointer_x,s.pointer_y)
         if s.pointer_x<m.start || s.pointer_y<TOP { return false }

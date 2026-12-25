@@ -30,6 +30,8 @@ SCENES = {
     "copy":    (1160, 548, "dark", 30),
     "gallery": (1240, 662, "dark", 4),
     "tabs":    (780,  484, "light", 4),
+    "folders": (876,  494, "dark", 8),
+    "selection": (1240, 558, "dark", 11),
     "search":  (1100, 512, "light", 6),
 }
 
@@ -61,9 +63,22 @@ def sample_project(studio, images):
 def capture(probe, out, scene, images):
     width, height, theme, count = SCENES[scene]
     with tempfile.TemporaryDirectory(dir=ROOT/"out", prefix="demo-") as tmp:
-        studio = Path(tmp)/"Workspace"/"Studio"
+        # Use real, descriptive ancestors in place of random temporary
+        # directory names when a wide breadcrumb trail is visible.
+        workspace = Path(tmp)
+        if scene in ("selection", "folders"):
+            workspace /= "Earth observations/Photo library/Editorial projects/Mission 74/October 2025"
+        studio = workspace/"Workspace"/"Studio"
         studio.mkdir(parents=True)
         sample_project(studio, images)
+        if scene == "folders":
+            for name in PHOTOS:
+                filename = name + ".jpg"
+                shutil.copy2(studio/"Orbit/Frames"/filename, studio/"Orbit/Archive/Frames"/filename)
+        if scene == "selection":
+            for i, folder in enumerate(sorted((studio/"Orbit").iterdir())):
+                stamp = 1760173200 + 6311*i
+                os.utime(folder, (stamp, stamp))
         target = "Orbit" if scene=="search" else "Orbit/Frames"
         subprocess.run([probe, "--headless-daemon", "--no-settings", "--shot", scene, "--scene", scene,
                         "--"+theme, "--width", str(width), "--height", str(height), target],

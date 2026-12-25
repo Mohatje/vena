@@ -1,0 +1,63 @@
+namespace vena
+
+fn unquote_location(value:str) -> str {
+    let path=value.trim()
+    if path.len()>=2 && path.starts_with("\"") && path.ends_with("\"") {return path[1..path.len()-1].clone()}
+    path
+}
+
+// Interpret only a leading, complete path component. Never run a shell,
+// substitute inside a filename or recursively expand environment data.
+fn variable_name(part:str) -> str {
+    let n=part.len()
+    if n<2 {return ""}
+    let percent=std.os.windows() && part.byte(0)=='%' && part.byte(n-1)=='%'
+    let dollar=part.byte(0)=='$'
+    if !dollar && !percent {return ""}
+    let braces=dollar && part.byte(1)=='{' && part.byte(n-1)=='}'
+    let start=if braces {2u64} else {1u64}
+    let end=if braces || percent {n-1} else {n}
+    if start>=end {return ""}
+    for j in start..end {
+        let c=part.byte(j)
+        if (c>='a' && c<='z') || (c>='A' && c<='Z') || c=='_' {continue}
+        if j>start && ((c>='0' && c<='9') || (percent && (c=='(' || c==')' || c==' ' || c=='-'))) {continue}
+        return ""
+    }
+    part[start..end].clone()
+}
+
+// A slow network read must not take over a pane after more typing or Esc.
+fn abandon_location(mut s:State) {
+    s.location=""
+    if s.path_request==0 {return}
+    if s.active().pending.id==s.path_request {
+        let side=s.side()
+        s.tabs[s.tab].panes[side].pending=Request {}
+    }
+    s.path_request=0
+}
+
+fn reject_location(mut s:State,move error:str) {
+    s.prompt_error=move error
+    let value=s.edit.value
+    let end=value.len()
+    if end>0 && value.byte(end-1)=='"' {end-=1}
+    while end>0 && (value.byte(end-1)=='/' || (std.os.windows() && value.byte(end-1)=='\\')) {end-=1}
+    let start=end
+    while start>0 {
+        let c=value.byte(start-1)
+        if c=='/' || (std.os.windows() && c=='\\') || c=='"' {break}
+        start-=1
+    }
+    if start<end {s.edit.select(start,end)} else {s.edit.select_all()}
+    s.need_focus=true
+}
+
+fn open_location(mut s:State) needs {Native} {
+    let target=resolve_location(s.active().path,s.home,s.location)
+    s.location=""
+    if target=="" {reject_location(mut s,"Check the path or environment variable");return}
+    s.visit(move target)
+    s.path_request=s.active().pending.id
+}

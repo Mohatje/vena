@@ -11,24 +11,27 @@ fn demo_text(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,value:str) needs {
         route(mut s,sh,mut scene,ui.engine.HostEvent {kind:ui.engine.EV_TEXT,mods:0,a:0,b:ch.to_i32(),t_ns:std.perf.now_ns()})
     }
 }
-fn demo_pointer(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,kind:u32,x:f32,y:f32) needs {ui.WindowHost} {
-    route(mut s,sh,mut scene,ui.engine.HostEvent {kind,mods:0,a:(16.0*x).to_i32(),b:(16.0*y).to_i32(),t_ns:std.perf.now_ns()})
+fn demo_pointer(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,kind:u32,x:f32,y:f32,mods:u32=0) needs {ui.WindowHost} {
+    route(mut s,sh,mut scene,ui.engine.HostEvent {kind,mods,a:(16.0*x).to_i32(),b:(16.0*y).to_i32(),t_ns:std.perf.now_ns()})
 }
 fn prepare_showcase(mut s:State,name:str) {
+    if name.starts_with("session-") {return}
     let dir=if name=="search" {s.launch.clone()} else {parent(s.launch)}
     s.home=parent(parent(dir))
+    if name=="folders" {s.places.clear()}
     for label in ["Orbit","Frames","Selects","Notes"] {
         let path=if label=="Orbit" {dir.clone()} else {join(dir,label)}
         s.places.push(Place {name:label.clone(),path:move path,icon:"pin",pinned:true})
     }
     if name=="gallery" {act(mut s,.Gallery)}
+    if name=="wheel" {act(mut s,.Grid)}
     if name=="search" {s.peek=false}
     if name=="copy" {
         s.split_pane(false)
         s.visit(join(dir,"Selects"))
         s.focus_side(0)
     }
-    if name=="tabs" {
+    if name=="tabs" || name=="folders" {
         s.add_tab(join(dir,"Notes"))
         s.add_tab(join(dir,"Exports"))
         s.add_tab(join(dir,"Selects"))
@@ -36,8 +39,181 @@ fn prepare_showcase(mut s:State,name:str) {
     }
 }
 fn showcase_step(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,name:str,i:u64)
-        -> bool needs {ui.WindowHost,Native} {
-    if name=="panes" {
+        -> bool needs {ui.WindowHost,Native,std.sys.Stdio} {
+    if name=="session-save" {
+        if i==0 {
+            demo_key(mut s,sh,mut scene,100,1)
+            s.visit(join(s.home,"Notes"))
+        } else if i==1 && s.side()==1 {
+            demo_key(mut s,sh,mut scene,100,3)
+            s.visit(join(s.home,"Exports"))
+        } else if i==2 && s.side()==2 {
+            s.tabs[0].cuts[0].ratio=0.403
+            s.tabs[0].cuts[1].ratio=0.612
+            s.add_tab(join(s.home,"Archive"))
+        } else if i==3 && s.tab==1 {
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB,3)
+        } else if i==4 && s.tab==0 {
+            demo_key(mut s,sh,mut scene,44,1)
+        } else if i==5 && s.mode is .Menu && s.popup.kind is .Appearance {
+            for item in appearance_choices(s) {
+                if item.act is .ResumeWorkspace {break}
+                demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_DOWN)
+            }
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        } else if i==6 && s.resume.lock!=0 {
+            // Change the layout again just before exit, inside the debounce window.
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER,3)
+        } else {return false}
+    } else if name=="session-load" {
+        if i==0 && s.resume.lock!=0 && s.tab==0 && s.tabs.len()==2 && s.pane_count()==3 && s.side()==2 &&
+            s.tabs[0].zoomed && !s.tabs[1].panes[0].pending.sent && leaf(s.active().path)=="Exports" {
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER,3)
+        } else if i==1 && !s.tabs[0].zoomed && leaf(s.tabs[0].panes[1].path)=="Notes" {
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB,1)
+        } else if i==2 && s.tab==1 && leaf(s.active().path)=="Archive" {
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_TAB,3)
+        } else {return false}
+    } else if name=="session-explicit" {
+        if i!=0 || s.resume.lock!=0 || s.tabs.len()!=1 || leaf(s.active().path)!="Selects" {return false}
+        demo_key(mut s,sh,mut scene,100,1)
+    } else if name=="session-missing" {
+        if i!=0 || s.active().path!=s.home || leaf(s.active().unavailable)!="Unplugged" {return false}
+        demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_LEFT,4)
+    } else if name=="session-clear" {
+        if i==0 && s.resume.lock!=0 && s.pane_count()==3 && leaf(s.active().path)=="Unplugged" {act(mut s,.ResumeWorkspace)}
+        else if i==1 && s.resume.lock==0 {demo_key(mut s,sh,mut scene,44,1)}
+        else {return false}
+    } else if name=="wheel" {
+        if i==0 {
+            s.watches[0].path=s.launch.clone()
+            s.watches[0].handle=Native.watch(s.launch)
+        }
+        let steps=[1i64,1i64,1i64,1i64,1i64,1i64,1i64,-1i64,-1i64,-1i64,-1i64,12i64,-9i64]
+        if i<steps.len() {
+            // Screenshot compression must not count as a pause between
+            // wheel detents. Advance through both directions and a jump.
+            s.gallery.previous_plan=std.perf.now_ns()
+            scroll_pane(mut s,0,steps[i])
+        } else if i==steps.len() {act(mut s,.SortName)}
+        else if i==steps.len()+1 {
+            if s.gallery.pack && s.gallery.packs.is_empty() {return false}
+            act(mut s,.Reload)
+        }
+        else if i==steps.len()+2 {act(mut s,.Grid)}
+        else if i==steps.len()+3 {act(mut s,.Grid)}
+        else {return false}
+    } else if name=="selection" {
+        if i==0 {demo_text(mut s,sh,mut scene,"/")}
+        else if i==1 {demo_text(mut s,sh,mut scene,"light")}
+        else if i==2 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER,1)}
+        else if i==3 && s.active().marked.len()==4 {demo_key(mut s,sh,mut scene,115,1)}
+        else if i==4 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_BACKSPACE)}
+        else if i==5 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_LEFT,4)}
+        else if i==6 && s.active().marked.len()==0 {demo_key(mut s,sh,mut scene,115,3)}
+        else if i==7 && s.active().marked.len()==4 {demo_key(mut s,sh,mut scene,105,1)}
+        else if i==8 && s.active().marked.len()==16 {demo_key(mut s,sh,mut scene,105,3)}
+        else if i==9 && s.active().marked.len()==20 {act(mut s,.SelectionTools)}
+        else {return false}
+    } else if name=="folders" {
+        if i==0 {demo_key(mut s,sh,mut scene,101,1)}
+        else if i==1 {demo_text(mut s,sh,mut scene,"frm")}
+        else if i==2 && s.folders.order.len()>=2 && s.folders.items[s.folders.order[0]].title=="Frames" {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)}
+        else if i==3 && s.tab==0 {demo_key(mut s,sh,mut scene,101,1)}
+        else if i==4 {demo_text(mut s,sh,mut scene,"xpt")}
+        else if i==5 && !s.folders.order.is_empty() && s.folders.items[s.folders.order[0]].title=="Exports" {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER,1)}
+        else if i==6 && s.tab==5 && leaf(s.active().path)=="Exports" {demo_key(mut s,sh,mut scene,119,1)}
+        else {return false}
+    } else if name=="drag" {
+        if i>=12 {return false}
+        let scales=[80u64,100u64,125u64,160u64]
+        if i%3==0 {
+            s.zoom=scales[i/3]
+            set_mode(mut s,.Path,"C:\\iii\\WWW\\iiii")
+        } else if i%3==1 {
+            let field=scene.slab.v.fields[0]
+            if field.stop_count!=16 {return false}
+            let .Some(box)=scene.rect_of(field.id) else {return false}
+            let x=box.x+9.0
+            let y=box.y+box.h/2.0
+            let a=x+sh.measure_text("C:\\iii",13.5,ui.FACE_REGULAR,"")
+            let b=x+sh.measure_text("C:\\iii\\WWW",13.5,ui.FACE_REGULAR,"")
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_DOWN,b,y)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_MOVE,a,y)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_UP,a,y)
+        } else {
+            demo_text(mut s,sh,mut scene,"X")
+            if s.edit.value!="C:\\iiiX\\iiii" {return false}
+        }
+    } else if name=="long" {
+        let base="C:\\"
+        for _group in 0..11u64 {base.push("Project files\\Week 41\\")}
+        let suffix="iiii-WWW-final.txt"
+        if i==0 {
+            if std.os.macos() {demo_key(mut s,sh,mut scene,108,1)}
+            else {demo_key(mut s,sh,mut scene,100,4)}
+            if !(s.mode is .Path) {return false}
+            demo_text(mut s,sh,mut scene,"$base$suffix")
+        } else if i==1 && s.edit.value=="$base$suffix" {
+            let field=scene.slab.v.fields[0]
+            let .Some(box)=scene.rect_of(field.id) else {return false}
+            let x=box.x+9.0
+            let dx=0.0f32
+            for slide in scene.slab.shown.field_slides {if slide.node==field.node {dx=slide.dx}}
+            let y=box.y+box.h/2.0
+            let start=s.edit.byte_x(0) ?? return false
+            let a=x+dx+(s.edit.byte_x(base.len()+5) ?? return false)-start
+            let b=x+dx+(s.edit.byte_x(base.len()+8) ?? return false)-start
+            if dx>=0.0 || !box.contains(a,y) || !box.contains(b,y) {return false}
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_DOWN,a,y)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_UP,a,y)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_DOWN,b,y,2)
+            demo_pointer(mut s,sh,mut scene,ui.engine.EV_UP,b,y,2)
+        } else if i==2 {
+            demo_text(mut s,sh,mut scene,"X")
+            if s.edit.value!="${base}iiii-X-final.txt" {return false}
+        } else if i==3 {demo_key(mut s,sh,mut scene,108,1)}
+        else if i==4 {
+            demo_text(mut s,sh,mut scene,"fresh")
+            if s.edit.value!="fresh" {return false}
+        } else {return false}
+    } else if name=="recover" {
+        if i==0 {demo_key(mut s,sh,mut scene,108,1)}
+        else if i==1 {demo_text(mut s,sh,mut scene,"../__missing_folder_e271")}
+        else if i==2 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)}
+        else if i==3 {
+            if s.prompt_error=="" || !(s.mode is .Path) {return false}
+            demo_text(mut s,sh,mut scene,"src")
+        }
+        else if i==4 {
+            if s.edit.value!="../src" {return false}
+            demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        }
+        else if i==5 && s.mode is .Browse {demo_key(mut s,sh,mut scene,108,1)}
+        else {return false}
+    } else if name=="path" {
+        if i%3==1 {
+            // Expected ink boundaries from the host, independent of the
+            // field's grapheme offsets and how the selection was drawn.
+            let field=scene.slab.v.fields[0]
+            let .Some(box)=scene.rect_of(field.id) else {return false}
+            let scale=s.zoom.to_f32()/100.0
+            let x=box.x+9.0
+            let left=x+sh.measure_text("C:\\",13.5,ui.FACE_REGULAR,"")
+            let right=x+sh.measure_text("C:\\Games",13.5,ui.FACE_REGULAR,"")
+            let center=box.y+box.h/2.0
+            std.sys.Stdio.eprintln("highlight $i ${(left*scale).to_i32()} ${(right*scale).to_i32()} ${(center*scale).to_i32()} ${s.zoom}")
+        }
+        if i>=12 {return false}
+        let scales=[80u64,100u64,125u64,160u64]
+        s.zoom=scales[i/3]
+        let example=i%3
+        let path=if example==0 {"C:\\Games"} else if example==1 {"C:\\iii\\WWW\\iiii"} else {"C:\\Café\\图书\\café📁"}
+        set_mode(mut s,.Path,path)
+        if example==0 {s.edit.select(8,3)}
+        else if example==1 {s.edit.select(7,10)}
+        else {s.edit.select(9,15)}
+    } else if name=="panes" {
         if i==0 {demo_key(mut s,sh,mut scene,100,1)}
         else if i==1 {demo_key(mut s,sh,mut scene,52,1)}
         else if i==2 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_DOWN)}

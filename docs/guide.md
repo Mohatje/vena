@@ -32,6 +32,20 @@ The same controls work from the folder containing `Vena.exe`. Run `.\Vena.exe --
 
 Press **?** or **Ctrl+P** for searchable commands. Point at a toolbar icon to see its action and shortcut in the status bar. [All shortcuts and mouse actions](shortcuts.md) are available offline.
 
+## Switch folders
+
+Press **Ctrl+E** or, with Vim keys on, **g f**. Type a few letters in order. For example, `frm` finds **Frames**. Add a second word such as `archive frm` to pick the copy under Archive. Vena checks open panes, pins, Places and the last 128 folders visited in this window. It works without indexing your drive.
+
+- **Enter** goes to the existing pane when that folder is already open. Otherwise it opens the folder here.
+- **Shift+Enter** opens here even if there’s another pane. **Ctrl+Enter** opens a new tab.
+- Use the arrows to choose and **Esc** to leave. Use **Ctrl+F** instead to search for something you haven’t visited yet.
+
+### Edit a path
+
+Click a parent in the path bar to jump there, or **Ctrl+click** to open it in a new tab. Vena shows the complete trail when there’s room. Press **Ctrl+L**, **F6** or **Alt+D** (Windows and Linux) to edit the path. On macOS use **Command+L**. Drag across text or Shift-click to extend the selection. **Tab** completes a name and **Shift+Tab** cycles backward.
+
+Paste a quoted path or start with a variable pointing to an absolute folder, such as `%USERPROFILE%\Downloads` on Windows or `$HOME/Downloads` on Linux and macOS. Vena expands only the first component and never runs a shell. If opening the path fails, the field stays open with the final part selected. Type a correction and press **Enter** again, or press **Esc** to stay where you were.
+
 ## Work across folders
 
 Use the split button on the tab strip to create up to eight panes in a tab. Each has its own folder, history, scroll position and selection. Click a pane number to jump to a folder, drag a divider to resize or double-click to center it. **Ctrl+W** closes one pane. **Ctrl+Shift+W** closes the tab. When the window becomes too small to fit the layout, Vena keeps the focused pane visible. Widen it again to restore the others.
@@ -39,6 +53,20 @@ Use the split button on the tab strip to create up to eight panes in a tab. Each
 Drag from empty space or the row numbers to select a rectangle. **Shift** adds to the selection, **Ctrl** toggles and **Esc** cancels the drag. Hold near an edge to scroll. **Space** marks files from the keyboard. **Shift+F5** copies to another pane and **Shift+F6** moves. With three or more open, Vena asks you to choose the destination.
 
 Press **Ctrl+Shift+A** or click the counter beside the last visible tab. Type part of a tab’s path and select it with the arrows and **Enter**. Press **Ctrl+Shift+T** to reopen a closed pane or tab. Vena keeps the last 16 closures in this window. It rereads the folder, restores the view and tries to focus the same name. It leaves file marks clear. If the split layout has changed, the folder opens in a new tab.
+
+## Save a selection
+
+Type **/light** and press **Ctrl+Enter** to add all matching names to your marks. Repeat with another word to combine groups. If you already accepted the highlights with **Enter**, use **Ctrl+Shift+M**. **Ctrl+I** inverts the visible selection. **Ctrl+Shift+I** selects files with the same extension as the focused file, or all folders if you focus a folder. You can also use **… → Selection tools**.
+
+Press **Ctrl+S** to save the marks, or the focused item if there are no marks. Come back to the same folder and press **Ctrl+Shift+S** to restore them. This replaces the current marks if any saved items still match. Check the count before acting. Vena skips hidden, filtered, missing and changed entries using their names, sizes, modification times and attributes. An identical replacement can pass those checks.
+
+Each folder or exact recursive search has one saved set. Saving again replaces it. Use **Forget saved selection** to clear it. Vena keeps up to 16 sets in this window, with a combined estimated budget of 32 MiB. Older sets drop out first. Closing the window clears them.
+
+## Restore a workspace
+
+Open **Ctrl+comma** and turn on **Restore workspace on launch** in the window you want to keep. Close the window and start Vena normally. Vena restores the active tab and pane, other tabs, folders, split sizes, pane zoom and preview state. Other tabs load their folders when you switch to them. A search reopens at its starting folder. If a folder is unavailable, the pane tries Home. Reconnect the drive and use **Alt+Left** to retry.
+
+Restore is off by default. When enabled, Vena saves folder paths and layout in plain text in `workspace.json` beside [settings](#preferences). It updates the file periodically and on close. A workspace can contain up to 128 tabs with eight panes each, within 1 MiB. A launch with a path opens that location directly. Opening a second window, including through **Win+E**, leaves the first window’s workspace alone. To clear the saved layout, turn off restore in the window that saves it.
 
 ## Views and appearance
 
@@ -60,7 +88,7 @@ Right-click a folder, a pin, a drive or a breadcrumb to open a terminal there. O
 
 In Tiles at 1200 × 750 you can see 48 thumbnails with the preview or 64 without it. **F3** gives the grid more room. Use **h/j/k/l** or the arrows to move between tiles, **Space** to mark files and **F5** to retry missing thumbnails.
 
-Vena usually loads the screen and one extra row on either side. In a watched folder it can prepare three rows as you scroll or up to two pages as you page through. If you scroll faster than videos can decode, Vena gives the incoming edge a head start. Thumbnails stay in memory during the session. No library import, thumbnail database or background scan of your drive is needed. See [measurements and format limits](performance.md).
+Vena usually loads the screen and one extra row on either side. In a watched folder it can prepare three rows as you scroll, up to four in a Windows image grid with at least 48 slots, or up to two pages as you page through. If you scroll faster than videos can decode, Vena gives the incoming edge a head start. Thumbnails stay in memory during the session. No library import, thumbnail database or background scan of your drive is needed. See the [latest measurements](validation.md) and [format limits](performance.md#media-support).
 
 ## Transfer history
 
@@ -85,7 +113,7 @@ Use disposable copies for your first transfers and keep backups. **Delete** open
 
 ## Preferences
 
-Vena starts with 20-point rows, Details, Vim keys and the system theme. Places and preview appear when space permits. Vena saves pins, window size, hidden-file visibility, keyboard mode, appearance, Details columns and explicit view and sorting choices for up to 256 folders (128 KiB of paths). A saved grid preference from 0.1.1 becomes the default view. Tabs, split layouts, closed panes, transfer reports, browsing history, undo data and searches stay in memory.
+Vena starts with 20-point rows, Details, Vim keys and the system theme. Places and preview appear when space permits. Vena saves pins, window size, hidden-file visibility, keyboard mode, appearance, Details columns and explicit view and sorting choices for up to 256 folders (128 KiB of paths). A saved grid preference from 0.1.1 becomes the default view. The optional [workspace](#restore-a-workspace) saves open tabs and split layouts separately. Recently closed panes, transfer reports, browsing history, saved selections, undo data and search queries stay in memory.
 
 | Platform | Settings file |
 | --- | --- |
@@ -93,4 +121,4 @@ Vena starts with 20-point rows, Details, Vim keys and the system theme. Places a
 | Linux | `$XDG_CONFIG_HOME/Vena/settings.json` or `~/.config/Vena/settings.json` |
 | macOS | `~/Library/Application Support/Vena/settings.json` |
 
-Start with `Vena.exe --no-settings` on Windows or `vena --no-settings` on Linux to try the defaults without reading or writing preferences. Close Vena and move the settings file aside to reset it. A damaged or unrecognized file is left untouched.
+Start with `Vena.exe --no-settings` on Windows or `vena --no-settings` on Linux to try the defaults without reading or writing preferences or a workspace. Close Vena and move the settings and workspace files aside to reset both. A damaged or unrecognized file is left untouched.

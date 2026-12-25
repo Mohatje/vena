@@ -30,7 +30,8 @@ Press **Ctrl+P** to find a command. Vena starts with Vim keys. **F8** switches t
 
 | Try this | What happens |
 | --- | --- |
-| **Ctrl+L**, type a path, **Tab** | Complete a path. A file path selects the file in its folder. |
+| **Ctrl+E**, type a few letters | Jump to a recent folder, pin, Place or open pane. **Ctrl+Enter** opens a new tab. |
+| **Ctrl+L**, type a path, **Tab** | Complete a path. Try `%USERPROFILE%\Downloads` on Windows or `$HOME/Downloads` on Linux and macOS. |
 | **;** then **g**, **Enter** | Open the next name starting with G. |
 | **/light**, **Enter**, then **n** or **N** | Highlight matches, then step forward or back with the other files still visible. |
 | **f** / **Ctrl+F** | Use **f** to filter this list. Use **Ctrl+F** to search subfolders too. |
@@ -40,11 +41,19 @@ Press **Ctrl+P** to find a command. Vena starts with Vim keys. **F8** switches t
 
 ## Work in two places
 
-Split right with **Ctrl+D** or down with **Ctrl+Shift+D**. Use **Tab** or **Ctrl+Alt+arrows** to focus a pane. **Ctrl+Shift+Enter** zooms it. **Ctrl+Shift+T** reopens the last closed tab or pane. The tab counter opens a searchable list, as does **Ctrl+Shift+A**.
+Split right with **Ctrl+D** or down with **Ctrl+Shift+D**. Use **Tab** or **Ctrl+Alt+arrows** to focus a pane. **Ctrl+Shift+Enter** zooms it. **Ctrl+Shift+T** reopens the last closed tab or pane. To keep this layout for next time, open **Ctrl+comma** and turn on [Restore workspace on launch](docs/guide.md#restore-a-workspace).
 
 [![Walkthrough of splitting a pane, opening Gallery, zooming, reopening a pane and highlighting names](assets/demo/panes.gif)](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/panes.mp4)
 
 [Download the 18-second MP4](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/panes.mp4) · [Pane shortcuts](docs/shortcuts.md#tabs-and-panes)
+
+## Pick files by name
+
+Type **/light** and press **Ctrl+Enter** to select all four matches. Save them with **Ctrl+S** and go elsewhere. When you return to the folder, **Ctrl+Shift+S** brings the selection back. Use **Ctrl+I** to invert or **Ctrl+Shift+I** to select by extension.
+
+[![Walkthrough of selecting four photographs, leaving the folder and restoring the selection](assets/demo/selection.gif)](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/selection.mp4)
+
+[Download the 17-second MP4](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/selection.mp4) · [Saving a selection](docs/guide.md#save-a-selection)
 
 ## Copy a batch and check the result
 
@@ -56,13 +65,17 @@ Drag from empty space or the row numbers to select files. **Shift+F5** copies to
 
 ## Find the right version
 
-Search results put the filename first and show its folder under **Location**. Long names keep both ends visible. **Alt+Enter** takes you to the matching file in its folder.
+If two folders have the same name, open **Ctrl+E** and add a parent name to your query. In this example, `frm` finds both copies of **Frames**. Type `archive frm` to pick the archived one. [More ways to switch folders](docs/guide.md#switch-folders)
+
+![Vena matching two Frames folders and showing which tab and parent directory each belongs to](assets/demo/folders.png)
+
+For files you haven’t visited yet, use **Ctrl+F**. Search results put the filename first and show its folder under **Location**. Long names keep both ends visible. **Alt+Enter** takes you to the matching file in its folder.
 
 ![Vena in light mode with long filenames, visible draft and approval suffixes, and a separate Location column](assets/demo/search.png)
 
 ## Performance and development
 
-The [test notes](docs/validation.md) cover large folders and media. The [earlier paired benchmark](docs/performance.md) includes methods, raw data and an [offline report](https://github.com/Mohatje/vena/releases/download/v0.2.0/Vena-benchmarks.zip).
+In our [Windows test](docs/validation.md#thumbnails), Vena visited all 1,042 pages of a 50,000-file photo and video folder in a median of **24.29 seconds**, down from 32.37 seconds in 0.4.0. That’s three runs per version with a warm disk cache. The [4K test](docs/validation.md#a-dense-4k-grid) still missed the frame budget and used more memory. The [earlier paired benchmark](docs/performance.md) includes methods, raw data and an [offline report](https://github.com/Mohatje/vena/releases/download/v0.2.0/Vena-benchmarks.zip).
 
 Vena uses Blood’s native `ui` and `image` packages. Build instructions and platform checks are in the [developer guide](docs/build.md). To [report a problem](https://github.com/Mohatje/vena/issues/new), include the version, OS, view and steps to reproduce it. Please remove private paths and file contents.
 

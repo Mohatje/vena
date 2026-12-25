@@ -1,0 +1,124 @@
+namespace vena
+
+test "workspace opt-in persists nested splits but never marks, search or navigation history" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-session")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let photos=join(dir,"流星 & L'été")
+        let s=State {home:dir.clone(),width:1500.0}
+        load_settings(mut s,dir)
+        assert !resume_launch(mut s,false) && s.resume.lock==0
+        s.visit(dir.clone())
+        assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+        s.split_pane(false)
+        s.visit(photos.clone())
+        assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+        s.split_pane(true)
+        s.tabs[0].cuts[0].ratio=0.371
+        s.tabs[0].cuts[1].ratio=0.597
+        s.tabs[0].zoomed=true
+        s.tabs[0].preview=true
+        s.focus_side(1)
+        s.tabs[0].panes[1].search="PRIVATE NEEDLE"
+        s.tabs[0].panes[1].back.push(Spot {path:"OLD DIRECTORY"})
+        s.tabs[0].panes[1].mark(1)
+        s.add_tab(join(dir,"Archive"))
+        assert accept(mut s,Reply {id:s.active().pending.id,listing:sample()})
+        switch_tab(mut s,0)
+        assert !persist_workspace(mut s,true) && missing(status_of(s.resume.file).error)
+        act(mut s,.ResumeWorkspace)
+        assert persist_workspace(mut s,false) && s.resume.lock!=0
+        let text=std.sys.Fs.read_text(s.resume.file)?
+        assert text.contains("流星") && !text.contains("PRIVATE") && !text.contains("OLD DIRECTORY") && !text.contains("readme.md")
+        let second=State {}
+        load_settings(mut second,dir)
+        assert !resume_launch(mut second,false) && second.resume.lock==0
+        workspace_toggle(mut second)
+        assert second.resume.lock==0 && second.problem
+        release_workspace(mut s.resume)
+        let next=State {home:dir.clone()}
+        load_settings(mut next,dir)
+        assert !resume_launch(mut next,true) && next.resume.lock==0
+        assert resume_launch(mut next,false) && next.resume.lock!=0
+        assert next.tabs.len()==2 && next.tab==0 && next.pane_count()==3 && next.side()==1
+        assert next.active().pending.to.path==photos && next.active().pending.to.search==""
+        assert next.active().back.is_empty() && next.active().marked.len()==0
+        assert next.tabs[0].zoomed && next.tabs[0].preview && next.tabs[0].cuts[1].down
+        assert ratio_parts(next.tabs[0].cuts[0])==371000 && ratio_parts(next.tabs[0].cuts[1])==597000
+        assert next.resume.last.current(next)
+        let jobs=std.sync.Channel.new<Work>(8)
+        let scans=Scanners {}
+        submit(mut next,jobs,scans)
+        assert next.active().pending.sent && !next.tabs[1].panes[0].pending.sent
+        assert jobs.try_recv() is .Ok(first) && first.id==next.active().pending.id
+        act(mut next,.Folders)
+        next.edit.set("archive")
+        field_change(mut next)
+        submit_mode(mut next)
+        assert next.tab==1
+        submit(mut next,jobs,scans)
+        assert next.active().pending.sent && next.active().pending.to.path==join(dir,"Archive")
+        jobs.close()
+        jobs.release()
+        let stale=next.active().pending.id
+        assert accept(mut next,Reply {id:stale,listing:Listing {error:"Offline"}})
+        assert next.active().pending.to.path==dir && next.active().pending.id!=stale
+        assert !accept(mut next,Reply {id:stale,listing:sample()})
+        assert !persist_workspace(mut next,true) && next.resume.last.current(next)
+        let doc=read_workspace(next.resume.file)
+        assert doc.active==1 && doc.tabs[1].folders[0]==join(dir,"Archive")
+        assert accept(mut next,Reply {id:next.active().pending.id,listing:sample()})
+        assert next.active().path==dir && next.resume.last.current(next)
+        next.history(true)
+        assert next.active().pending.to.path==join(dir,"Archive")
+        assert accept(mut next,Reply {id:next.active().pending.id,listing:sample()})
+        assert next.active().unavailable=="" && next.active().path==join(dir,"Archive")
+        next.visit(dir.clone())
+        assert accept(mut next,Reply {id:next.active().pending.id,listing:sample()})
+        assert !persist_workspace(mut next,true) && read_workspace(next.resume.file).tabs[1].folders[0]==dir
+        workspace_toggle(mut next)
+        assert next.resume.lock==0 && !std.sys.Fs.read_text(next.resume.file)?.contains("流星")
+        assert !resume_launch(mut second,false)
+    }
+}
+
+test "workspace rejects malformed split trees and leaves a corrupt restore file untouched" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-invalid")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let ok=WorkspaceTab {folders:[dir.clone(),dir.clone(),dir.clone()],
+            cuts:[SavedCut {first:0,second:PANE_LIMIT+1},SavedCut {first:1,second:2}]}
+        assert ok.valid()
+        let bad=ok.clone()
+        bad.cuts[0].second=PANE_LIMIT
+        assert !bad.valid()
+        bad=ok.clone()
+        bad.cuts[1].second=1
+        assert !bad.valid()
+        bad=ok.clone()
+        bad.cuts[1].first=18446744073709551615u64
+        assert !bad.valid()
+        bad=ok.clone()
+        bad.side=3
+        assert !bad.valid()
+        bad=ok.clone()
+        bad.cuts[1].millionths=12345678
+        assert !bad.valid()
+        bad=ok.clone()
+        bad.folders[0]="../relative"
+        assert !bad.valid()
+        let s=State {}
+        assert !restore_workspace(mut s,Workspace {version:1,tabs:[move bad]})
+        assert !restore_workspace(mut s,Workspace {version:1,active:1,tabs:[move ok]})
+        assert s.tabs.len()==1 && s.active().pending.id==0
+        load_settings(mut s,dir)
+        std.sys.Fs.make_dir_all(parent(s.settings_file))?
+        let path=join(parent(s.settings_file),"workspace.json")
+        std.sys.write_text(path,"damaged")?
+        assert !resume_launch(mut s,false) && s.problem && s.resume.lock==0
+        assert !persist_workspace(mut s,true)
+        assert std.sys.Fs.read_text(path)?=="damaged"
+    }
+}

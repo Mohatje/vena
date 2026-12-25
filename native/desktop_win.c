@@ -6,6 +6,8 @@
 // Blood's Win32 host owns its HWND and primary-button stream. The subclass
 // adds desktop-only events and never touches the host's internal structs.
 extern uint64_t blood_ui_post_event(uint64_t,uint64_t,uint64_t,int64_t,int64_t);
+// blood_ui_post_event takes Blood's public event and modifier values.
+enum { V_KEY=7,V_OPT=4 };
 enum { V_POINTER_MOVE=3,V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT,V_WATCH,V_FRAME };
 static struct {
     HWND hwnd;
@@ -26,6 +28,10 @@ static BOOL CALLBACK find_window(HWND hwnd,LPARAM ctx) {
         *(HWND*)ctx=hwnd;return FALSE;
     }
     return TRUE;
+}
+static BOOL path_chord(LPARAM lp) {
+    return (lp&(1L<<29)) && !((GetKeyState(VK_CONTROL)|GetKeyState(VK_SHIFT)|
+        GetKeyState(VK_LWIN)|GetKeyState(VK_RWIN))&0x8000);
 }
 static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR context) {
     (void)context;
@@ -58,12 +64,20 @@ static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR i
             if (wp==VK_APPS) return 0;
             break;
         case WM_SYSKEYDOWN:
+            // Blood forwards named Alt keys but leaves printable menu
+            // accelerators to Windows. Keep AltGr / Ctrl+Alt text intact.
+            if (wp=='D' && path_chord(lp)) {
+                if (!(lp&(1L<<30))) blood_ui_post_event(window.host,V_KEY,V_OPT,'d',0);
+                return 0;
+            }
             if (wp>='1' && wp<='9' && !(GetKeyState(VK_CONTROL)&0x8000)) {
                 if (!(lp&(1L<<30))) blood_ui_post_event(window.host,V_TAB,0,wp-'1',0);
                 return 0;
             }
             break;
-        case WM_SYSCHAR: if (wp>='1' && wp<='9') return 0; break;
+        case WM_SYSCHAR:
+            if ((wp>='1' && wp<='9') || ((wp=='D' || wp=='d') && path_chord(lp))) return 0;
+            break;
         case WM_NCDESTROY: RemoveWindowSubclass(hwnd,handle,id);break;
     }
     return DefSubclassProc(hwnd,msg,wp,lp);
