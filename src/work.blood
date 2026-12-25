@@ -58,7 +58,7 @@ fn matches_query(terms:Vec<str>,key:str) -> bool {
     for term in terms {
         if term.starts_with("*.") {
             if !key.ends_with(term[1..term.len()]) { return false }
-        } else if !key.contains(term) { return false }
+        } else if !matches_name(key,term) { return false }
     }
     true
 }
@@ -181,7 +181,9 @@ fn accept(mut s:State,move reply:Reply) -> bool {
                 reply.listing.index=order_index(reply.listing.files,s.tabs[t].panes[i].order.by)
             }
             let quiet=s.tabs[t].panes[i].pending.quiet
-            let entering=s.tabs[t].panes[i].pending.to.path!=s.tabs[t].panes[i].path && reply.listing.error==""
+            let previous=s.tabs[t].panes[i]
+            let leaving_search=previous.search!="" && previous.pending.to.search==""
+            let entering=reply.listing.error=="" && (previous.pending.to.path!=previous.path || leaving_search)
             let changed=s.tabs[t].panes[i].finish(reply.id,move reply.listing,s.hidden,if reply.early {.Partial}else{.Complete})
             if entering && changed {
                 let mode=s.view_for(s.tabs[t].panes[i].path)

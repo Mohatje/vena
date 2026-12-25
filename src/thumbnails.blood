@@ -28,11 +28,21 @@ struct Produced {
     kind:Media = .Other
 }
 struct TileSlot {
+    video:bool = false
     key:str
     touch:u64
     frame:Raster
 }
+@derive(Copy,Eq)
+struct BandId {
+    snapshot:u64 = 0
+    revision:u64 = 0
+    first:u64 = 0
+    refresh:u64 = 0
+    icons:bool = false
+}
 struct Strip {
+    id:BandId = BandId {}
     vertical:bool = false
     keys:Vec<str> = []
     texture:ui.ImageId = ui.ImageId.none()
@@ -94,7 +104,7 @@ fn Gallery.limit(g:Gallery) -> u64 {
     // At 2x device scale a gallery cell can use four times as much memory.
     // Always retain the visible cells, even on a very large screen.
     let budget=if g.expanded && g.scale>1 {TILE_CACHE/4} else {TILE_CACHE}
-    std.num.max(budget,g.order.len())
+    std.num.max(budget,g.wanted.len())
 }
 fn Gallery.ready(g:Gallery) -> bool {g.drawn+g.failed>=g.visible && !g.dirty}
 fn Gallery.busy(g:Gallery) -> bool {g.dirty || g.next<g.order.len() || !g.inflight.is_empty()}
@@ -206,7 +216,7 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
     }
     g.memory+=reply.frame.pixels.len()
     let _=g.cache.insert(reply.key.clone(),index)
-    let slot=TileSlot {key:move reply.key,touch:g.epoch,frame:move reply.frame}
+    let slot=TileSlot {video:reply.kind is .Video,key:move reply.key,touch:g.epoch,frame:move reply.frame}
     if index==g.slots.len() {g.slots.push(move slot)} else {g.slots[index]=move slot}
     g.dirty=true
 }
@@ -308,6 +318,20 @@ fn Gallery.dispatch_limit(g:Gallery,readers:u64,now:u64) -> u64 {
     TILE_QUEUE
 }
 
+fn Gallery.pin_strip(mut g:Gallery,band:Strip) -> Option<u64> {
+    let clips=0u64
+    for key in band.keys {
+        let i=g.cache.lookup(key) ?? return .None
+        if g.slots[i].frame.pixels.is_empty() {return .None}
+        g.slots[i].touch=g.epoch
+        if g.slots[i].video {clips+=1}
+    }
+    for key in band.keys {let _=g.wanted.insert(key.clone())}
+    g.hits+=band.drawn
+    g.visible+=band.drawn
+    .Some(clips)
+}
+
 fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
     g.prepare_at(s,move signature,std.perf.now_ns())
 }
@@ -350,6 +374,7 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
         }
     }
     g.dirty=true
+    let clips=0u64
     let first_layout=pane_layout(s,s.tabs[s.tab].panes[0])
     g.expanded=false
     for side in 0..2u64 {
@@ -363,7 +388,25 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
             for line in 0..m.lines {
                 let start=p.top+line*m.cols
                 if start>=p.rows.len() {break}
-                let band=Strip {width,height}
+                let id=BandId {snapshot:p.snapshot,revision:p.revision,first:start,refresh:g.refresh,icons:g.app_icons}
+                // The GPU already owns this complete row. A surviving band
+                // only needs its cache entries pinned for the current plan.
+                let kept=false
+                if !s.split() && p.snapshot!=0 {
+                    for j in 0..previous.len() {
+                        let old=previous[j]
+                        if old.id!=id || old.width!=width || old.height!=height || old.drawn!=m.cols ||
+                            old.keys.len()!=m.cols || old.texture.is_none() {continue}
+                        if g.pin_strip(old) is .Some(n) {
+                            clips+=n
+                            g.rows[side].push(std.mem.replace(mut previous[j],Strip {}))
+                            kept=true
+                        }
+                        break
+                    }
+                }
+                if kept {continue}
+                let band=Strip {width,height,id}
                 for col in 0..m.cols {
                     let key=g.enqueue(p,start+col,true)
                     band.keys.push(move key)
@@ -391,12 +434,12 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     }
     g.foreground=g.order.len()
     let sweep:i32=0
-    let clips=0u64
     for item in g.order {if item.kind is .Video {clips+=1}}
-    let videos=g.foreground>0 && clips*2>=g.foreground
+    let planned=g.wanted.len()
+    let videos=planned>0 && clips*2>=planned
     // For slow video, prioritize the entering edge only while a fifth of
     // the screen is still pending. Strip keys always stay in display order.
-    if elapsed<100000000 && !s.split() && g.foreground>0 && (!videos || (behind && first_layout.cols*first_layout.lines<=256)) {
+    if elapsed<100000000 && !s.split() && planned>0 && (!videos || (behind && first_layout.cols*first_layout.lines<=256)) {
         sweep=g.scroll_direction(s.tabs[s.tab].panes[0],first_layout)
         if videos && sweep!=0 {g.scroll_deadline=now+35000000}
         if videos && sweep>0 {g.reverse_prefix(g.foreground)}
@@ -502,6 +545,10 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
     for side in 0..2u64 {
         for line in 0..g.rows[side].len() {
             let band=g.rows[side][line]
+            if !band.texture.is_none() && band.drawn==band.keys.len() {
+                g.drawn+=band.drawn
+                continue
+            }
             let count=0u64
             let missing=false
             for key in band.keys {
@@ -573,11 +620,15 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         plan.scale=scale
         plan.prepare(s,move signature)
         plan.prepare_labels(s,sh)
-        // A prefetched row is often the next visible row. Keep those
-        // decodes alive when every outstanding key is still wanted.
+        // A short wheel step can leave one old decode behind a full queue
+        // of useful work. Retire the epoch on a real jump. A result always
+        // has to match this plan's exact path and version before insertion.
+        let keep=if plan.last_scroll!=0 && plan.visible>256 {plan.inflight.len()/4} else {0u64}
         let carry= !plan.inflight.is_empty()
         for key in plan.inflight.items_view() {
-            if !plan.wanted.contains(key) {carry=false;break}
+            if plan.wanted.contains(key) {continue}
+            if keep==0 {carry=false;break}
+            keep-=1
         }
         if carry {
             let epoch=q.generation.load(.Acquire)

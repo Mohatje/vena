@@ -17,12 +17,27 @@ struct FindOrigin {
     chosen:bool = false
 }
 
+// Short queries over short names usually hit the very first candidate
+// byte or fail immediately. Leave longer text to the general string search.
+@inline
+fn matches_name(key:str,q:str) -> bool {
+    if q=="" {return true}
+    if q.len()>key.len() {return false}
+    if key.len()>32 || q.len()>8 {return key.contains(q)}
+    let end=key.len()-q.len()+1
+    let bytes:[u8]=key
+    let hit=std.bytes.find_byte(bytes,0,end,q.byte(0))
+    if hit==end {return false}
+    if q.len()==1 || std.text.matches_at(key,hit,q) {return true}
+    std.text.find_sub_in(key,hit+1,key.len(),q) is .Some(_)
+}
+
 fn name_contains(e:Entry,query:str,recursive:bool) -> bool {
     if recursive {
         let last=std.text.rfind(e.key,sep()) ?? e.key.len()
         if last<e.key.len() {return e.key[last+1..e.key.len()].contains(query)}
     }
-    e.key.contains(query)
+    matches_name(e.key,query)
 }
 
 fn Pane.refind(mut p:Pane,move query:str,reset:bool=false) {

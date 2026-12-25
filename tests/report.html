@@ -100,7 +100,18 @@ tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{
 .axis{margin-top:20px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font:11px/1.55 var(--mono)}
 .readout{color:var(--text);font-variant-numeric:tabular-nums}
 @media (max-width:540px){.pair:nth-child(even) b{display:none}.trace td{padding:10px 6px}.caption{font-size:11px}.pair b{font-size:9px}}
-#session{margin:0 0 14px;max-width:none;padding:7px 12px}
+#session,#keyTimes{margin:0 0 10px;max-width:none;padding:7px 12px}
+#keyTimes{margin-bottom:14px}
+#keyTimes p{max-width:900px;margin:9px 0}
+#keyRun{max-width:100%;font-size:12px}
+#keyBars{display:grid;grid-template-columns:minmax(142px,21%) minmax(30px,1fr) 92px 92px;align-items:stretch;margin:10px 0 5px}
+#keyBars>*{min-width:0;padding:5px 0;display:flex;align-items:center;border-top:1px solid var(--border);line-height:1.35}
+#keyBars b,#keyBars span{font:12px/1.35 var(--mono);justify-content:flex-end;color:var(--text)}
+#keyBars b{color:var(--muted)}
+#keyBars .stage{color:var(--text);font-weight:500;overflow-wrap:anywhere}
+#keyBars .range{display:block;background:var(--active);height:10px;min-width:1px}
+#keyBars .p50{display:block;height:100%;min-width:1px;background:var(--new)}
+@media(max-width:640px){#keyTimes{padding-inline:7px}#keyTimes summary{font-size:12px}#keyBars{grid-template-columns:minmax(83px,32%) 1fr 66px 66px}#keyBars b,#keyBars span{font-size:10px}#keyBars .stage{font-size:11px;padding-right:4px}}
 #session summary{display:list-item}
 #session p{max-width:920px;margin-bottom:12px}
 #sessionList{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;color:var(--text);font:12px var(--mono)}
@@ -141,6 +152,18 @@ tr:has(.trigger[aria-expanded=true]) td,tr:has(.trigger[aria-expanded=true]) th{
   </svg>
   <div id="roundControl"><span>1</span><input id="roundAt" type="range" min="1" step="1" aria-label="Round"><span id="lastRound"></span></div>
  </div>
+</details>
+<details id="keyTimes" class="frame" hidden>
+ <summary>Name navigation · 0.2.0 only</summary>
+ <p>These features are new in 0.2.0. Each series has two warm-up rounds and 31 measured rounds. Blue marks the median. The bar extends to the 95th percentile.</p>
+ <select id="keyRun" aria-label="Keyboard measurement">
+  <option value="find100000">Input to frame readback · 100,000 files</option>
+  <option value="names1000">In memory · 1,000 names</option>
+  <option value="names100000">In memory · 100,000 names</option>
+  <option value="names1000000">In memory · 1,000,000 names</option>
+ </select>
+ <p id="keyHint"></p>
+ <div id="keyBars" aria-live="polite"></div>
 </details>
 <nav aria-label="Filter results">
  <select aria-label="Workloads" id="suite"><option value="highlights">Highlights</option><option value="all">All workloads</option></select>
@@ -469,6 +492,37 @@ function showSessions(sessions) {
  plot();
 }
 if(DATA.sessions) showSessions(DATA.sessions);
+function showKeyboard(readings){
+ const picker=$("keyRun"), graph=$("keyBars");
+ const names={prefix:"Jump prefix ;",jump_t:"Jump to t",home:"Home",slash:"Find /",t:"Type t",e:"Type e",s:"Type s",last_t:"Final t",accept:"Enter",next:"Next n",previous:"Previous N",clear:"Clear Esc",reset:"Home again",jump_last:"Jump to last",find_t:"Find /t",extend_est_and_accept:"Type est + Enter",next_per_key:"n or N per key"};
+ function keyTime(ns){
+   if(ns<1000) return ns+" ns";
+   if(ns<100000) return (ns/1000).toFixed(2)+" µs";
+   return (ns/1e6).toFixed(ns<1e6?3:2)+" ms";
+ }
+ function plot(){
+   const list=readings.filter(([kind,n])=>kind+n===picker.value);
+   const max=Math.max(...list.map(row=>row[4]));
+   $("keyHint").textContent=picker.value.startsWith("find") ?
+    "Vena processes a key and reads back the 1200 × 750 frame. The jump skips 87,500 names. The query /test highlights 12,500 matches and keeps all 100,000 entries visible." :
+    "Synthetic names held in memory. The jump travels to the final name. The first letter matches every name. Each next or previous timing averages 1,000 movements. Drawing and disk access are excluded.";
+   graph.replaceChildren();
+   tag(graph,"div","Action");tag(graph,"div","");tag(graph,"b","Median");tag(graph,"b","p95");
+   for(const [,,name,median,tail] of list){
+     tag(graph,"div",names[name],"stage");
+     const track=tag(graph,"div","","latency");
+     track.setAttribute("aria-hidden","true");
+     const end=tag(track,"div","","range");
+     end.style.width=tail/max*100+"%";
+     tag(end,"div","","p50").style.width=median/tail*100+"%";
+     tag(graph,"span",keyTime(median));tag(graph,"span",keyTime(tail));
+   }
+ }
+ picker.onchange=plot;
+ $("keyTimes").hidden=false;
+ plot();
+}
+if(DATA.keyboard) showKeyboard(DATA.keyboard);
 </script>
 </body>
 </html>

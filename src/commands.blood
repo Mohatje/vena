@@ -25,7 +25,7 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Pin or unpin this folder", keys:"Ctrl D", act:.Pin, icon:"pin" },
         Choice { label:"Toggle hidden items", keys:"Ctrl H", act:.Hide },
         Choice { label:"Folder view and defaults", keys:"", act:.Views, icon:"grid" },
-        Choice { label:"Choose Details columns", keys:"", act:.Columns, icon:"columns" },
+        Choice { label:"Choose Details columns", keys:"Ctrl Shift ,", act:.Columns, icon:"columns" },
         Choice { label:"Appearance and zoom", keys:"Ctrl ,", act:.Appearance, icon:"settings" },
         Choice { label:"Details", keys:"Ctrl 1", act:.Details, icon:"list" },
         Choice { label:"Thumbnail grid", keys:"Ctrl 2", act:.Tiles, icon:"grid" },
@@ -182,6 +182,7 @@ fn submit_mode(mut s:State) {
 fn switch_tab(mut s:State,t:u64) {
     if t >= s.tabs.len() { return }
     s.tab=t
+    s.fit_views()
     s.on_focus=true
     s.last_click=0
     s.prefix=""
@@ -241,6 +242,23 @@ fn pin_path(mut s:State,move path:str) {
     }
     s.places.push(Place {name:leaf(path),path:path.clone(),icon:"pin",pinned:true})
     s.say("Pinned ${leaf(path)}")
+}
+
+// Space advances after marking. A keyboard menu or rename should refer
+// to the marked item even when the cursor is now on a different row.
+fn focus_mark(mut s:State) {
+    let p=s.active()
+    if p.marked.len()==0 || (p.cursor<p.rows.len() && p.marked.contains(p.rows[p.cursor])) {return}
+    let next=p.rows.len()
+    for row in 0..p.rows.len() {
+        if p.marked.contains(p.rows[row]) {next=row;break}
+    }
+    if next<p.rows.len() {
+        let t=s.tab
+        let i=s.side()
+        s.tabs[t].panes[i].cursor=next
+        reveal(mut s,t,i)
+    }
 }
 
 fn act(mut s:State,a:Action) {
@@ -324,7 +342,7 @@ fn act(mut s:State,a:Action) {
         .Gallery => set_display(mut s,.Gallery)
         .UseDefault => set_display(mut s,s.default_view)
         .SetDefault => set_default_display(mut s)
-        .Compact => { s.compact=!s.compact; reveal(mut s,t,i) }
+        .Compact => s.compact=!s.compact
         .Theme => {s.dark=!s.dark;s.theme=if s.dark {"dark"}else{"light"}}
         .SystemTheme => {s.theme="system";s.refresh_theme=true}
         .NewTab | .NewTabHere => {
@@ -355,15 +373,7 @@ fn act(mut s:State,a:Action) {
         }
         .Rename => {
             if s.active().marked.len()>1 {s.say("Choose one file or folder to rename",true);return}
-            if s.active().marked.len()==1 {
-                for row in 0..s.active().rows.len() {
-                    if s.active().marked.contains(s.active().rows[row]) {
-                        s.tabs[t].panes[i].cursor=row
-                        reveal(mut s,t,i)
-                        break
-                    }
-                }
-            }
+            focus_mark(mut s)
             let name=s.active().name()
             if name!="" {
                 let short=leaf(name)
@@ -393,6 +403,7 @@ fn act(mut s:State,a:Action) {
         .Context => request_context(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
         .Shell | .Copy | .Paste | .Cut | .Undo => file_action(mut s,a)
     }
+    if a is .Compact | .Hide | .Preview | .Sidebar {s.fit_views()}
     if a is .Compact | .Hide | .Preview | .Sidebar | .Pin | .Theme | .SystemTheme {schedule_save(mut s)}
 }
 

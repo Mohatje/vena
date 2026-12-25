@@ -42,6 +42,7 @@ struct Pane {
     range_end:u64 = 0
     files: Vec<Entry> = []
     rows: Vec<u64> = []
+    rows_hidden: bool = false
     marked: Set<u64> = Set.new()
     marked_bytes:u64 = 0
     marked_files:u64 = 0
@@ -49,6 +50,7 @@ struct Pane {
     anchor: u64 = 0
     chosen: bool = false
     top: u64 = 0
+    span: u64 = 0
     back: Vec<Spot> = []
     forward: Vec<Spot> = []
     pending: Request = Request {}
@@ -186,6 +188,8 @@ fn mirrored(row:u64,dirs:u64,n:u64) -> u64 {
 // Iterating every visible row to copy three paths becomes costly in a
 // large directory. Sort only those IDs unless most of the list is marked.
 fn Pane.ordered_marks(p:Pane) -> Vec<u64> {
+    // Filtering clears marks. Reloads restore only marks still in rows.
+    if p.marked.len()==p.rows.len() {return p.rows.clone()}
     let ids:Vec<u64>=[]
     ids.reserve(p.marked.len())
     if p.marked.len()*16<p.rows.len() {
@@ -208,24 +212,25 @@ fn Pane.selection(p: Pane) -> Vec<str> {
         if p.cursor < p.rows.len() { paths.push(p.target()) }
     } else {
         paths.reserve(p.marked.len())
-        for id in p.ordered_marks() {paths.push(join(p.path,p.files[id].name))}
+        let prefix=join(p.path,"")
+        for id in p.ordered_marks() {paths.push("$prefix${p.files[id].name}")}
     }
     paths
 }
 
-fn Job.add_row(mut job:Job,base:str,e:Entry) {
-    let path=join(base,e.name)
+fn Job.add_row(mut job:Job,move path:str,e:Entry) {
     let _=job.listed.insert(path.clone(),Listed {bytes:e.bytes,modified:e.stamp,flags:e.flags})
     job.paths.push(move path)
 }
 fn Pane.file_job(p:Pane,kind:Change,move dest:str="") -> Job {
     let job=Job {kind,dest,local_siblings:p.search==""}
     if p.marked.len()==0 || kind is .Rename {
-        if p.cursor<p.rows.len() {job.add_row(p.path,p.row(p.cursor))}
+        if p.cursor<p.rows.len() {job.add_row(p.target(),p.row(p.cursor))}
     } else {
         job.paths.reserve(p.marked.len())
         job.listed.reserve(p.marked.len())
-        for id in p.ordered_marks() {job.add_row(p.path,p.files[id])}
+        let prefix=join(p.path,"")
+        for id in p.ordered_marks() {job.add_row("$prefix${p.files[id].name}",p.files[id])}
     }
     job
 }
@@ -236,6 +241,7 @@ fn Pane.rescan(mut p:Pane,hidden:bool,focus:str="") {
 priv fn Pane.rebuild(mut p:Pane,hidden:bool,focus:str,keep_marks:bool) {
     let q = lower(p.filter.trim())
     p.rows.clear()
+    p.rows_hidden=hidden
     if !keep_marks {p.unmark_all()} else {p.range_end=0}
     p.cursor = 0
     p.chosen = false
@@ -244,7 +250,7 @@ priv fn Pane.rebuild(mut p:Pane,hidden:bool,focus:str,keep_marks:bool) {
     for pos in 0..p.files.len() {
         let i=if p.index.is_empty() {pos}else{p.index[pos]}
         if !hidden && p.files[i].hidden() && p.files[i].name!=p.revealed { continue }
-        if q != "" && !p.files[i].key.contains(q) { continue }
+        if q != "" && !matches_name(p.files[i].key,q) { continue }
         if focus!="" && p.files[i].name==focus {p.cursor=p.rows.len();found=true}
         p.rows.push(i)
     }
@@ -265,7 +271,7 @@ fn Pane.refilter(mut p:Pane,move value:str,hidden:bool,focus:str) {
     let q=lower(value.trim())
     p.filter=move value
     p.top=0
-    if old=="" || !q.contains(old) {
+    if p.revision==0 || p.rows_hidden!=hidden || q=="" || (old!="" && !q.contains(old)) {
         p.rescan(hidden,focus)
         return
     }
@@ -275,7 +281,7 @@ fn Pane.refilter(mut p:Pane,move value:str,hidden:bool,focus:str) {
     let n=0u64
     for i in 0..p.rows.len() {
         let id=p.rows[i]
-        if !p.files[id].key.contains(q) {continue}
+        if !matches_name(p.files[id].key,q) {continue}
         if focus!="" && p.files[id].name==focus {p.cursor=n}
         p.rows[n]=id
         n+=1
@@ -466,10 +472,15 @@ priv fn Pane.duplicate(p:Pane,id:u64,hidden:bool,split:bool) -> Pane {
         copy.filter=p.filter.clone()
         copy.revealed=p.revealed.clone()
         copy.top=p.top
+        copy.span=p.span
         copy.cursor=p.cursor
         copy.anchor=p.cursor
     }
-    if split || (p.filter=="" && p.revealed=="") {copy.rows=p.rows.clone()}
+    if split || (p.filter=="" && p.revealed=="") {
+        copy.rows=p.rows.clone()
+        copy.rows_hidden=p.rows_hidden
+        copy.revision=1
+    }
     else {copy.rescan(hidden)}
     copy
 }
@@ -496,6 +507,7 @@ fn State.close_tab(mut s: State, t: u64) {
     if s.tabs.len() == 1 { s.quitting = true; return }
     let _ = s.tabs.remove(t) ?? Tab {}
     if t < s.tab || s.tab >= s.tabs.len() { s.tab -= 1 }
+    s.fit_views()
 }
 fn State.toggle_split(mut s: State) {
     let t = s.tab
@@ -516,6 +528,7 @@ fn State.toggle_split(mut s: State) {
             s.tabs[t].panes[1]=move other
             s.tabs[t].split=true
             s.tabs[t].side=1
+            s.fit_views()
             s.last_click=0
             s.notice=""
             return
@@ -526,6 +539,7 @@ fn State.toggle_split(mut s: State) {
         s.tabs[t].side = 1
         s.go(move dest)
     }
+    s.fit_views()
 }
 
 fn Pane.unmark_all(mut p:Pane) {
@@ -552,6 +566,7 @@ fn Pane.mark(mut p: Pane, at: u64) {
 }
 fn Pane.select_all(mut p: Pane) {
     p.unmark_all()
+    p.marked.reserve(p.rows.len())
     for i in 0..p.rows.len() {let id=p.rows[i];p.include(id)}
 }
 fn Pane.point(mut p: Pane, at: u64, selection: Selection = .Replace) {
@@ -569,6 +584,7 @@ fn Pane.point(mut p: Pane, at: u64, selection: Selection = .Replace) {
         let old_end=p.range_end
         if old_end==0 || p.marked_bytes==18446744073709551615u64 {
             p.unmark_all()
+            p.marked.reserve(end-lo)
             for i in lo..end {let id=p.rows[i];p.include(id)}
         } else {
             for i in old_lo..lo {p.mark(i)}
@@ -585,6 +601,7 @@ fn Pane.point(mut p: Pane, at: u64, selection: Selection = .Replace) {
     }
 }
 fn Pane.reveal(mut p: Pane, rows: u64, columns: u64) {
+    p.span = rows * columns
     let line = p.cursor / columns
     let first = p.top / columns
     let total = (p.rows.len()+columns-1) / columns

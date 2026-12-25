@@ -60,7 +60,7 @@ fn models(path:str,n:u64) -> u8 needs {Native,std.tasks.Tasks,std.sys.Stdio} {
             .Name => if s.active().order.by is .Name {"reverse_name"}else{"sort_name"}
             .Kind => "sort_kind"
             .Size => "sort_size"
-            .Modified => "sort_modified"
+            _ => "sort_modified"  // The only remaining input in this four-column run.
         }
         start=std.perf.now_ns()
         do_sort(mut s,col)

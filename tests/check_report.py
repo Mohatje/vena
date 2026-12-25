@@ -6,6 +6,7 @@ import zipfile
 from compare import HERE, PLAN
 from report import generate
 from session_data import NAMES
+from keyboard import NAME as KEYBOARD
 
 
 def verify(filename):
@@ -14,6 +15,8 @@ def verify(filename):
     with zipfile.ZipFile(filename) as bundle, tempfile.TemporaryDirectory() as tmp:
         if NAMES.intersection(bundle.namelist()):
             raw.update(NAMES)
+        if KEYBOARD in bundle.namelist():
+            raw.add(KEYBOARD)
         if sorted(bundle.namelist()) != sorted(expected | raw):
             raise ValueError(f"Unexpected report contents in {filename.name}")
         if sum(item.file_size for item in bundle.infolist()) > 64*1024*1024:

@@ -151,7 +151,7 @@ test "folder menu, selection menu and clipboard path use the visible pane" {
         scene.prefer(.Instant)
         paint(mut s,mut sh,mut scene)
         click(mut s,sh,mut scene,1185,45)
-        assert s.mode is .Menu && s.transfer.background
+        assert s.mode is .Menu && s.popup.kind is .Folder
         paint(mut s,mut sh,mut scene)
         click(mut s,sh,mut scene,1050,76)
         assert s.mode is .NewDir && s.intent_dir=="fixture"
@@ -162,7 +162,7 @@ test "folder menu, selection menu and clipboard path use the visible pane" {
         press(mut s,sh,mut scene,99,3)
         assert s.copy_text.contains(join("fixture","readme.md")) && s.copy_text.contains(join("fixture","todo.md"))
         press(mut s,sh,mut scene,ui.engine.HOST_KEY_F10,2)
-        assert s.mode is .Menu && !s.transfer.background
+        assert s.mode is .Menu && s.popup.kind is .Item
         paint(mut s,mut sh,mut scene)
         click(mut s,sh,mut scene,795,340)
         assert s.mode is .Browse && s.active().marked.len()==2

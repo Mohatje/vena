@@ -31,6 +31,13 @@ Each round replays the 67 checked commands in the 100,000-entry folder and opens
 
 `keyboard_us` is the wall time for the 67 actions within a round. This includes the time between actions. `active_us` also includes the media visit and return to the original pane. Neither includes the inter-round pause. The process samples capture private committed bytes, working set, handles, threads and available Windows GPU counters after returning. These are point samples. They can miss transient peaks. `uploads`, `decoded` and `readbacks` are cumulative counts. GPU memory is omitted from the chart if Windows could not provide a complete series. Retained allocator and driver pools can change even after the app has released its own objects. This test can reveal growth over these rounds. It cannot rule out every leak.
 
+## Keyboard navigation in 0.2.0
+
+`keyboard.csv`, when present, contains two separate probes for features introduced in 0.2.0. These measurements are independent of the paired trials and long sessions. Each series includes two warm-up rounds (0 and 1) and 31 measured rounds (2 through 32). Times are in nanoseconds. Each row identifies the diagnostic executable by SHA-256.
+
+- `find` drives the native event loop at 1200 × 750. It checks the current row, query, result count and mode. Each time includes a full frame readback before the next key. The jump uses `;` and `t` with a separate frame for each. The next match is 87,500 entries away. After Home, `/test` highlights 12,500 rows. Enter accepts, n advances, N goes back, Esc clears and Home resets the cursor. These times exclude physical input, monitor scanout and panel response.
+- `names` uses generated names in memory, without rendering. The first sequence jumps to the final name using `;z`. The next one uses `/t` and initially matches every entry. Then the probe types `est` and accepts the query. The per-key value for n and N is the time for 500 forward and backward pairs divided by 1,000.
+
 ## Reproduction
 
 The repository at https://github.com/Mohatje/vena contains the complete workflow in `docs/performance.md`. The app uses no telemetry or remote performance service. The optional photograph set comes from the NASA Image and Video Library at https://images.nasa.gov/ and is identified by file and credit in `tests/space_photos.json`. All other media inputs are generated locally.

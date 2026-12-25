@@ -1,0 +1,54 @@
+namespace vena
+
+// Drive the normal event loop. Each keystroke has a fresh GPU readback
+// before the next one is dispatched. tests/fixtures.py makes 87,500
+// sample-* names followed by 12,500 test-* names in this directory.
+fn find_frame(mut stats:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -> u8
+        needs {ui.WindowHost,std.sys.Stdio} {
+    if any_pending(s) {return 0}
+    let n=stats.key_index
+    let steps=["prefix","jump_t","home","slash","t","e","s","last_t","accept","next","previous","clear","reset"]
+    if n==0 {
+        if s.active().files.len()!=100000 || s.active().cursor!=0 || s.type_select {return 3}
+        std.sys.Stdio.eprintln("round,key,elapsed_ns,rows,cursor,hits")
+    } else {
+        if !readback(mut stats,sh) {return 3}
+        let elapsed=std.perf.now_ns()-stats.key_begin
+        let p=s.active()
+        let step=(n-1)%steps.len()
+        let expected=match step {
+            0 => s.jump.once && p.cursor==0
+            1 => !s.jump.once && p.cursor==87500 && p.name().starts_with("test-")
+            2 | 12 => p.cursor==0 && p.top==0
+            3 => s.mode is .Find && s.edit.value==""
+            4 => s.mode is .Find && p.find.query=="t" && p.find.hits.len()>12500
+            5 | 6 | 7 => s.mode is .Find && p.find.hits.len()==12500 && p.cursor==87500
+            8 | 10 => s.mode is .Browse && p.find.query=="test" && p.cursor==87500
+            9 => s.mode is .Browse && p.find.query=="test" && p.cursor==87501
+            11 => s.mode is .Browse && p.find.query=="" && p.cursor==87500
+            _ => false
+        }
+        if !expected || p.rows.len()!=100000 || p.filter!="" || s.location!="" {
+            std.sys.Stdio.eprintln("unexpected state at step $n, cursor=${p.cursor}, query=${p.find.query}")
+            return 3
+        }
+        std.sys.Stdio.eprintln("${(n-1)/steps.len()},${steps[step]},$elapsed,${p.rows.len()},${p.cursor},${p.find.hits.len()}")
+    }
+    if n>=33*steps.len() {return 2}
+    let key=n%steps.len()
+    stats.key_index+=1
+    stats.key_begin=std.perf.now_ns()
+    match key {
+        0 => bench_type(mut s,sh,mut scene,";")
+        1 | 4 | 7 => bench_type(mut s,sh,mut scene,"t")
+        2 | 12 => bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_HOME)
+        3 => bench_type(mut s,sh,mut scene,"/")
+        5 => bench_type(mut s,sh,mut scene,"e")
+        6 => bench_type(mut s,sh,mut scene,"s")
+        8 => bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ENTER)
+        9 => bench_type(mut s,sh,mut scene,"n")
+        10 => bench_type(mut s,sh,mut scene,"N")
+        _ => bench_key(mut s,sh,mut scene,ui.engine.HOST_KEY_ESCAPE)
+    }
+    1
+}

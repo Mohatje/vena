@@ -599,3 +599,51 @@ test "a double-density grid draws the correct pixels after a scale transition" {
         free_strips(s.gallery,mut sh)
     }
 }
+
+test "scrolling keeps only complete textures belonging to the current folder and row order" {
+    provide { Native, ui.WindowHost } {
+        let s=State {}
+        s.visit("fixtures")
+        assert accept(mut s,Reply {id:1,listing:mock_pictures(90)})
+        act(mut s,.Tiles)
+        let sh=ui.Window.open(s.width,s.height,"Pinned rows",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let g=Gallery {scale:1}
+        g.prepare(s,grid_signature(s))
+        for i in 0..g.order.len() {
+            let key=g.order[i].key.clone()
+            g.receive(Produced {key:move key,frame:green_picture()})
+        }
+        assert compose(mut g,mut sh) && g.drawn==48
+        let first=g.rows[0][1].keys[0].clone()
+        let uploads=g.uploads
+        scroll_pane(mut s,0,1)
+        g.prepare(s,grid_signature(s))
+        assert g.foreground==6 && g.hits==48 && g.wanted.len()==60
+        assert g.rows[0][0].keys[0]==first && g.wanted.contains(first)
+        assert compose(mut g,mut sh) && g.drawn==48 && g.uploads==uploads+1
+        for line in g.rows[0] {
+            for key in line.keys {
+                let index=g.cache.lookup(key) ?? 99999
+                assert index<g.slots.len() && g.slots[index].touch==g.epoch
+            }
+        }
+        // The metadata can be unchanged on a manual refresh.
+        g.refresh+=1
+        g.prepare(s,grid_signature(s))
+        assert g.foreground==48 && g.hits==0 && !g.wanted.contains(first)
+        for i in 0..g.order.len() {
+            let key=g.order[i].key.clone()
+            g.receive(Produced {key:move key,frame:green_picture()})
+        }
+        assert compose(mut g,mut sh)
+        let top=s.active().top
+        act(mut s,.SortName)
+        s.tabs[0].panes[0].top=top
+        g.prepare(s,grid_signature(s))
+        assert g.foreground==48 && g.rows[0][0].keys[0].starts_with(join("fixtures","photo-83.jpg"))
+        assert g.rows[0][0].texture.is_none()
+        free_strips(g,mut sh)
+    }
+}

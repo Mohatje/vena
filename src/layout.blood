@@ -42,6 +42,18 @@ fn reveal(mut s: State,t: u64,i: u64) {
     s.tabs[t].panes[i].reveal(m.lines,m.cols)
 }
 
+// Changes in width can move rows into a different grid column. Follow a
+// visible cursor, but keep the scrolled region if the user left it behind.
+fn State.fit_views(mut s:State) {
+    let t=s.tab
+    let visible=if s.split() {2u64} else {1u64}
+    for i in 0..visible {
+        let p=s.tabs[t].panes[i]
+        let follow=p.span==0 || (p.cursor>=p.top && p.cursor<p.top+p.span)
+        if follow {reveal(mut s,t,i)} else {scroll_pane(mut s,i,0)}
+    }
+}
+
 fn pad2(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 fn format_date(n: u64) -> str {
     if n < 1000000000 { return "—" }
@@ -85,6 +97,7 @@ fn scroll_pane(mut s: State, side: u64, steps: i64) {
     let last = if count > m.lines { count - m.lines } else { 0u64 }
     let line = std.num.clamp((p.top/m.cols).to_i64() + steps,0i64,last.to_i64())
     s.tabs[t].panes[side].top = line.to_u64()*m.cols
+    s.tabs[t].panes[side].span = m.lines*m.cols
 }
 fn move_cursor(mut s: State, steps: i64, selection: Selection = .Replace) {
     let t = s.tab

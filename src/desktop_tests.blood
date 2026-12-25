@@ -121,6 +121,7 @@ test "context actions follow the clicked sidebar place, drive and multi-selectio
         paint(mut s,mut sh,mut scene)
         let names=["house","books","volume"]
         for i in 0..3u64 {
+            if i==1 {act(mut s,.Views);paint(mut s,mut sh,mut scene);assert s.mode is .Menu}
             send_input(mut s,sh,mut scene,202,48*16,(69+i.to_i32()*55)*16)
             assert s.popup.path==names[i] && s.popup.kind is .Location
             assert s.popup.ready==std.os.windows()
@@ -130,6 +131,7 @@ test "context actions follow the clicked sidebar place, drive and multi-selectio
             context_action(mut s,.CopyPath)
             assert s.copy_text==names[i]
         }
+        paint(mut s,mut sh,mut scene)
         click(mut s,sh,mut scene,260,113)
         click(mut s,sh,mut scene,260,133,2)
         send_input(mut s,sh,mut scene,202,260*16,113*16,1)
@@ -138,6 +140,8 @@ test "context actions follow the clicked sidebar place, drive and multi-selectio
         if std.os.windows() {assert s.popup.selection.len()==2 && s.popup.ready}
         s.popup.ready=false
         set_mode(mut s,.Browse)
+        act(mut s,.Appearance)
+        assert s.mode is .Menu
         send_input(mut s,sh,mut scene,202,260*16,450*16)
         assert s.popup.kind is .Folder && s.popup.path=="fixture"
         if std.os.windows() {assert s.popup.selection.len()==1 && s.popup.selection[0]=="fixture"}
@@ -374,4 +378,68 @@ test "highlighted names follow row revisions and stay in the original pane" {
     s.visit("elsewhere")
     assert accept(mut s,Reply {id:s.active().pending.id,listing:names_fixture()})
     assert s.active().find.query=="" && s.active().find.hits.is_empty()
+}
+
+test "returning from recursive results restores the folder view even at the same path" {
+    let s=State {}
+    s.visit("photos")
+    assert accept(mut s,Reply {id:1,listing:mock_pictures(60)})
+    act(mut s,.Gallery)
+    s.go(Spot {path:"photos",search:"jpg"})
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:mock_pictures(4)})
+    act(mut s,.List)
+    assert s.active().display is .List && s.view_for("photos") is .Gallery
+    act(mut s,.Back)
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:mock_pictures(60)})
+    assert s.active().display is .Gallery && s.active().search==""
+}
+
+test "grid layout changes follow a visible cursor and preserve independent scrolling" {
+    let s=State {width:1360.0,height:752.0}
+    s.visit("photos")
+    assert accept(mut s,Reply {id:1,listing:mock_pictures(1400)})
+    for view in [Action.Tiles,Action.Gallery,Action.List] {
+        act(mut s,view)
+        assert action_key(mut s,ui.engine.HOST_KEY_END,ui.Mods {})
+        for toggle in [Action.Sidebar,Action.Preview,Action.Compact,Action.Preview,Action.Sidebar] {
+            act(mut s,toggle)
+            let m=pane_layout(s,s.active())
+            assert s.active().top%m.cols==0 && s.active().cursor==1399
+            assert s.active().top<=1399 && s.active().top+m.cols*m.lines>1399
+        }
+        scroll_pane(mut s,0,-12)
+        let old=s.active().top
+        act(mut s,.Preview)
+        let cols=pane_layout(s,s.active()).cols
+        assert s.active().top==old/cols*cols
+        assert action_key(mut s,ui.engine.HOST_KEY_HOME,ui.Mods {})
+        act(mut s,.Preview)
+    }
+    act(mut s,.Gallery)
+    move_cursor(mut s,917)
+    act(mut s,.Split)
+    assert accept(mut s,Reply {id:s.active().pending.id,listing:mock_pictures(1400)})
+    for side in 0..2u64 {
+        let p=s.tabs[0].panes[side]
+        let m=pane_layout(s,p)
+        assert p.cursor==917 && p.top%m.cols==0 && p.top<=917 && p.top+m.cols*m.lines>917
+    }
+}
+
+test "keyboard context targets the marked folder after Space advances the cursor" {
+    let s=State {now_ms:1000}
+    s.window.custom=std.os.windows()
+    s.visit("fixture")
+    assert accept(mut s,Reply {id:1,listing:sample()})
+    act(mut s,.Mark)
+    assert s.active().name()=="readme.md"
+    act(mut s,.Context)
+    let path=join("fixture","alpha")
+    assert s.popup.path==path && s.active().name()=="alpha" && s.active().marked.len()==1
+    if std.os.windows() {assert s.popup.selection.len()==1 && s.popup.selection[0]==path}
+    else {assert s.mode is .Menu}
+    s.popup.ready=false
+    set_mode(mut s,.Browse)
+    context_action(mut s,.NewTabHere)
+    assert s.tabs.len()==2 && s.active().pending.to.path==path
 }

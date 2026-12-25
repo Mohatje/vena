@@ -24,7 +24,7 @@ fn jump_match(p:Pane,i:u64,q:str) -> bool {
         let matches=key[last+1..key.len()].starts_with(q)
         return matches
     }
-    key.starts_with(q)
+    if q.len()==1 {key.len()!=0 && key.byte(0)==q.byte(0)} else {key.starts_with(q)}
 }
 
 fn jump_to_name(mut s:State,move query:str,next:bool) {

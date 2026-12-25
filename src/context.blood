@@ -17,6 +17,7 @@ priv fn request_context(mut s:State,kind:MenuTarget,keyboard:bool,extended:bool=
     if kind is .Item | .Folder && s.active().leaving() {s.say("Reading the destination");return}
     s.pointer.armed=false
     s.last_click=0
+    if keyboard && kind is .Item {focus_mark(mut s)}
     open_menu(mut s,kind,keyboard)
     s.popup.extended=extended
     s.popup.tab=s.tab

@@ -301,9 +301,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         s.width=std.num.max(590.0f32,e.a.to_f32()/16.0)
         s.height=std.num.max(360.0f32,e.b.to_f32()/16.0)
         if old_w!=s.width || old_h!=s.height {schedule_save(mut s)}
-        let t=s.tab
-        reveal(mut s,t,0)
-        reveal(mut s,t,1)
+        s.fit_views()
         return false
     }
     if e.kind==ui.engine.EV_DOWN || e.kind==ui.engine.EV_MOVE || e.kind==ui.engine.EV_UP {

@@ -18,7 +18,6 @@ struct Transfers {
     drop:bool = false
     context:bool = false
     drag:Vec<str> = []
-    background:bool = false
 }
 fn describe_change(kind:Change,ongoing:bool) -> str {
     match kind {

@@ -6,7 +6,7 @@ fn context_choices(s:State) -> Vec<Choice> {
     if s.popup.kind is .Columns {return field_choices(s)}
     if s.popup.kind is .Location | .File {return location_choices(s)}
     let v:Vec<Choice>=[]
-    if s.transfer.background {
+    if s.popup.kind is .Folder {
         v.push(Choice {label:"New folder",keys:"Ctrl Shift N",act:.Create,icon:"folder"})
         v.push(Choice {label:"New file",keys:"Ctrl N",act:.CreateFile,icon:"document"})
         v.push(Choice {label:"Paste",keys:"Ctrl V",act:.Paste,icon:"paste"})
@@ -46,7 +46,6 @@ fn open_menu(mut s:State,target:MenuTarget,keyboard:bool) {
     let row=std.num.min(offset/m.cols,m.lines-1)
     s.pointer.menu_x=if keyboard {x}else{s.pointer_x}
     s.pointer.menu_y=if keyboard {TOP+PATH_H+LABEL_H+m.row*(1.0+row.to_f32())}else{s.pointer_y}
-    s.transfer.background=target is .Folder
     set_mode(mut s,.Menu)
 }
 fn context_view(s:State,mut v:ui.View<Msg>,k:Ink) {

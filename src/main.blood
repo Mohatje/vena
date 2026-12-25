@@ -116,6 +116,7 @@ fn render_frame(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) -> ui.engi
 fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,e:ui.engine.HostEvent) needs {ui.WindowHost} {
     if e.kind==ui.engine.EV_QUIT { s.quitting=true;return }
     if e.kind==201 {return} // A worker wake only signals that a queue may be ready.
+    if (e.kind==202 || e.kind==203 || e.kind==210) && s.mode is .Menu {set_mode(mut s,.Browse)}
     if (e.kind==202 || e.kind==203 || e.kind==206 || e.kind==207) && location_event(mut s,scene,e) {
         scene.invalidate()
         return
@@ -263,7 +264,10 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     let width=std.tasks.Tasks.width()
     // Reserve capacity for the window and directory work. A larger pool
     // can keep the incoming row decoded on wide displays.
-    let budget=if width>=16 {13u64} else if width>=12 {width-4} else {std.num.max(1u64,width/2)}
+    let grid=layout(s,true)
+    let budget=if width>=16 {
+        if grid.lines*grid.cols>256 {14u64} else {13u64}
+    } else if width>=12 {width-4} else {std.num.max(1u64,width/2)}
     let readers=if serial || limit<=5 {0u64}else{std.num.min(budget,limit-5)}
     if o.media {std.sys.Stdio.eprintln("readers=$readers width=$width carriers=$limit")}
     let q=Pipeline.new(serial,readers)
@@ -313,6 +317,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
         let k=fork {if readers>=11 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let l=fork {if readers>=12 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let m=fork {if readers>=13 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
+        let n=fork {if readers>=14 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let pre=fork {
             if do_pre {startup_prefetch(results,thumbs,window_ready,pre_path,pre_hidden,pre_vis,pre_factor)}
             else {Preload {}}
@@ -358,6 +363,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
         let _=k.join()
         let _=l.join()
         let _=m.join()
+        let _=n.join()
         let _=one.join()
         let _=two.join()
         let _=viewer.join()
