@@ -193,7 +193,7 @@ test "rendered thumbnails remain clickable, scroll with the file and survive a g
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
         scene.prefer(.Instant)
         press(mut s,sh,mut scene,50,1)
-        let g=Gallery {}
+        let g=Gallery {scale:1}
         g.prepare(s,grid_signature(s))
         for i in 0..g.order.len() {
             let key=g.order[i].key.clone()
@@ -305,5 +305,62 @@ test "shutting down with all heavy decoder slots and reply queues occupied unblo
         let q=Pipeline.new(false,2)
         close_media_queue(q,q.thumbs,q.pictures,q.generation,q.heavy)
         q.release()
+    }
+}
+
+test "the grid matches its physical surface and downscales early tiles only when needed" {
+    let full=ui.PixelSize {w:1200,h:750}
+    assert backing_scale(full,1200.0,750.0)==1
+    assert backing_scale(ui.PixelSize {w:1500,h:938},1200.0,750.0)==2
+    assert backing_scale(ui.PixelSize {w:0,h:0},1200.0,750.0)==2
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(48),false)
+    act(mut s,.Grid)
+    for scale in [1u64,2u64] {
+        let g=Gallery {scale}
+        g.prepare(s,grid_signature(s))
+        assert g.order[0].scale==scale && g.rows[0][0].height==56*scale
+        let key=g.order[0].key.clone()
+        let frame=Raster {w:192,h:112,pixels:Vec.filled<u8>(192*112*4,255)}
+        g.receive(Produced {key,frame})
+        assert g.slots[0].frame.w==96*scale && g.slots[0].frame.h==56*scale
+        assert g.memory==96*56*4*scale*scale
+        let band=g.rows[0][0]
+        let bytes=strip_pixels(g,band)
+        assert bytes.len()==band.width*band.height*4
+        assert bytes[band.width*band.height*2+band.width*2/band.keys.len()]==255
+    }
+}
+
+test "a double-density grid draws the correct pixels after a scale transition" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixtures")
+        assert s.tabs[0].panes[0].finish(1,mock_pictures(48),false)
+        let sh=ui.Window.open(s.width,s.height,"Grid",.Dark,.Headless {scale:.Retina2x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        press(mut s,sh,mut scene,50,1)
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let g=Gallery {scale:1}
+        g.prepare(s,grid_signature(s))
+        let previous=g.order[1].key.clone()
+        s.gallery=move g
+        let _=thumbnails(mut s,mut sh,q)
+        assert s.gallery.scale==2 && !s.gallery.wanted.contains(previous)
+        let plan=std.mem.replace(mut s.gallery,Gallery {})
+        for i in 1..plan.order.len() {
+            plan.receive(Produced {key:plan.order[i].key.clone(),frame:green_picture()})
+        }
+        let _=compose(mut plan,mut sh)
+        s.gallery=move plan
+        paint(mut s,mut sh,mut scene)
+        verify_green(sh,692,230)
+        free_strips(s.gallery,mut sh)
     }
 }

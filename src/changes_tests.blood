@@ -10,7 +10,7 @@ test "copy names retain extensions and do not duplicate descendants" {
     assert list.len()==2 && list[0]==root
 }
 test "real filesystem operations are exclusive and reversible" {
-    provide { Native, std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
         let temp=std.r#test.TempDir.with_prefix("vena")?
         let dir=temp.path()
         defer temp.close_quiet()
@@ -64,7 +64,7 @@ test "bounded previews handle binary data and a truncated UTF-8 suffix" {
     assert partial.lines.len()==2 && partial.lines[1]=="B"
 }
 test "a trash confirmation or rename skips items changed since the prompt opened" {
-    provide { Native, std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
         let temp=std.r#test.TempDir.with_prefix("vena-stale")?
         defer temp.close_quiet()
         let root=temp.path()
@@ -134,7 +134,7 @@ test "small file copies preserve names, identity checks, progress and undo order
 }
 
 test "collision lookup still checks aliases and chooses the first unoccupied slot" {
-    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
         let temp=std.r#test.TempDir.with_prefix("vena-names")?
         defer temp.close_quiet()
         let root=temp.path()
@@ -191,5 +191,33 @@ test "the file worker can finish and join after a nested batch of small copies" 
             assert std.sys.Fs.read_text(join(target,"$i.bin"))?=="sample $i"
             assert std.sys.Fs.read_text(join(source,"$i.bin"))?=="sample $i"
         }
+    }
+}
+
+test "copying a folder records every nested file and refuses to undo later edits" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-tree")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let from=join(root,"Source")
+        let dir=join(from,"Work")
+        let dest=join(root,"Copies")
+        assert Native.create(from,1)==0 && Native.create(dir,1)==0 && Native.create(dest,1)==0
+        for i in 0..21u64 {std.sys.write_text(join(dir,"$i.txt"),"text $i")?}
+        Native.start()
+        let result=execute_batch(Job {kind:.Copy,paths:[from.clone()],dest:dest.clone()})
+        assert result.completed==1 && result.undo.items.len()==1 && result.skipped==0
+        let out=join(dest,"Source")
+        assert result.undo.items[0].contents.len()==23
+        assert check_tree(out,result.undo.items[0].contents,false)==""
+        for i in 0..21u64 {
+            assert std.sys.Fs.read_text(join(join(out,"Work"),"$i.txt"))?=="text $i"
+        }
+        let changed=join(join(out,"Work"),"8.txt")
+        std.sys.write_text(changed,"different")?
+        let undone=execute(Job {kind:.Undo,undo:move result.undo})
+        assert undone.completed==0 && undone.skipped==1
+        assert std.sys.Fs.read_text(changed)?=="different"
+        assert std.sys.Fs.read_text(join(dir,"8.txt"))?=="text 8"
     }
 }

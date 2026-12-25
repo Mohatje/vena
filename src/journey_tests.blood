@@ -159,7 +159,7 @@ test "pointer drag between two panes freezes the selection and observes Shift" {
 }
 
 test "case only renames and their undo keep file identity" {
-    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
         let temp=std.r#test.TempDir.with_prefix("vena")?
         let dir=temp.path()
         defer temp.close_quiet()

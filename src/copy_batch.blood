@@ -1,7 +1,34 @@
 namespace vena
 
+// Individual files are created exclusively on every platform. Keep both
+// identity checks even when siblings within one new folder are in flight.
+fn copy_leaf(source:str,dest:str,before:FileStatus) -> (FileStatus,str) needs {Native} {
+    let code=Native.copy_file(source,dest)
+    if code!=0 {return (FileStatus {},os_error(code))}
+    if !status_of(source).unchanged(before) {
+        return (FileStatus {},"Source changed while copying · ${leaf(source)}")
+    }
+    let created=status_of(dest)
+    if created.error!=0 {return (FileStatus {},os_error(created.error))}
+    if before.bytes!=created.bytes {return (FileStatus {},"Size mismatch · ${leaf(source)}")}
+    (created,"")
+}
+
+fn copy_width() -> u64 needs {std.tasks.Tasks} {
+    let width=std.tasks.Tasks.width()
+    if width<4 || std.tasks.Tasks.carrier_limit()<24 {1u64} else {std.num.min(6u64,width/2)}
+}
+
+fn copy_group(source:str,dest:str,group:[Snapshot]) -> Vec<(FileStatus,str)> needs {Native,std.tasks.Tasks} {
+    Native.file_progress(1)
+    defer Native.file_progress(0)
+    std.tasks.par_map(group) {piece=>
+        copy_leaf(path_in(source,piece.rel),path_in(dest,piece.rel),piece.source)
+    }
+}
+
 // Only direct, regular small files with captured metadata are candidates.
-// A tree, a move, an external drop or an overlapping selection follows the
+// A move, an external drop or an overlapping selection follows the
 // ordinary serial path. Limit concurrency even on machines with many cores.
 fn small_copies(job:Job) -> bool {
     if !(job.kind is .Copy) || job.paths.len()<8 || job.listed.len()!=job.paths.len() {return false}
@@ -13,7 +40,7 @@ fn small_copies(job:Job) -> bool {
     true
 }
 
-fn copy_part(job:Job) -> Outcome needs {Native} {
+fn copy_part(job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
     let r=Outcome {kind:.Copy}
     if Native.stopped()!=0 {return r}
     let path=job.paths[0]
@@ -24,14 +51,13 @@ fn copy_part(job:Job) -> Outcome needs {Native} {
 }
 
 fn execute_batch(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
-    let width=std.tasks.Tasks.width()
-    if width<4 || std.tasks.Tasks.carrier_limit()<24 || !small_copies(job) {return execute(move job)}
+    let count=copy_width()
+    if count==1 || !small_copies(job) {return execute(move job)}
     if !job.local_siblings {
         // A clipboard payload can contain duplicates even when its sequence
         // belongs to Vena. Always deduplicate it before issuing any writes.
         job.paths=selected_roots(job.paths)
     }
-    let count=std.num.min(6u64,width/2)
     let r=Outcome {kind:.Copy,sequence:job.sequence}
     Native.file_progress(1)
     defer Native.file_progress(0)

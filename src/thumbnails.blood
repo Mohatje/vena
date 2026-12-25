@@ -14,6 +14,7 @@ struct Thumbnail {
     stamp:u64
     kind:Media
     epoch:u64
+    scale:u64 = 2
 }
 struct Produced {
     key:str
@@ -30,12 +31,14 @@ struct TileSlot {
 struct Strip {
     keys:Vec<str> = []
     texture:ui.ImageId = ui.ImageId.none()
-    cell:u64 = 0
+    width:u64 = 0
+    height:u64 = TILE_H_PX
     drawn:u64 = 0
     since:u64 = 0
     painted:Vec<bool> = []
 }
 struct Gallery {
+    scale:u64 = 2
     epoch:u64 = 0
     refresh:u64 = 0
     signature:str = ""
@@ -85,16 +88,18 @@ fn leave_heavy(heavy:std.sync.Channel<u64>) {
 }
 
 fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Raster needs {Native} {
+    let bounds_w=(TILE_W_PX/2)*task.scale
+    let bounds_h=(TILE_H_PX/2)*task.scale
     if std.os.windows() && task.kind is .Video {
         // Media Foundation limits live decoders by the stream resolution.
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
-        return poster(task.path,TILE_W_PX,TILE_H_PX,false)
+        return poster(task.path,bounds_w,bounds_h,false)
     }
     if task.kind is .Video | .SystemImage {
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
-        return poster(task.path,TILE_W_PX,TILE_H_PX,task.kind is .SystemImage)
+        return poster(task.path,bounds_w,bounds_h,task.kind is .SystemImage)
     }
     if task.bytes==0 || task.bytes>IMAGE_BYTES {return Raster {}}
     let bytes=std.buf.filled<u8>(task.bytes,0)
@@ -110,15 +115,15 @@ fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.syn
         // On failure the full portable decode still needs a heavy slot.
         let streaming=std.os.windows() && head.format is .Png
         if streaming {
-            let frame=decode_checked(data,head,TILE_W_PX,TILE_H_PX,.Auto,true) ?? Raster {}
+            let frame=decode_checked(data,head,bounds_w,bounds_h,.Auto,true) ?? Raster {}
             if !frame.pixels.is_empty() {return frame}
         }
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
-        return decode_checked(data,head,TILE_W_PX,TILE_H_PX,if streaming {.Portable}else{.Auto}) ?? Raster {}
+        return decode_checked(data,head,bounds_w,bounds_h,if streaming {.Portable}else{.Auto}) ?? Raster {}
     }
-    decode_checked(data,head,TILE_W_PX,TILE_H_PX) ?? Raster {}
+    decode_checked(data,head,bounds_w,bounds_h) ?? Raster {}
 }
 fn produce(move task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Produced needs {Native} {
     if task.epoch!=generation.load(.Acquire) {return Produced {key:move task.key,skipped:true}}
@@ -155,6 +160,17 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
     if reply.kind is .Video {g.videos+=1;g.video_us+=reply.elapsed}
     if reply.frame.pixels.is_empty() {g.misses+=1}
     if !g.wanted.contains(reply.key) || g.cache.contains(reply.key) {g.dropped+=1;return}
+    // Prefetch runs before the window reports its scale. A 2x result can
+    // supply a 1x cell too without reopening or decoding the original.
+    if g.scale==1 && (reply.frame.w>TILE_W_PX/2 || reply.frame.h>TILE_H_PX/2) {
+        let w=reply.frame.w
+        let h=reply.frame.h
+        let (tw,th)=fit(w,h,TILE_W_PX/2,TILE_H_PX/2)
+        let full=image.Image {w:w.to_u32(),h:h.to_u32(),pixels:std.mem.replace(mut reply.frame.pixels,[])}
+        reply.frame.pixels=shrink(move full,tw,th) ?? []
+        reply.frame.w=tw
+        reply.frame.h=th
+    }
     let index=g.slots.len()
     let limit=std.num.max(TILE_CACHE,g.order.len())
     if index>=limit {
@@ -190,7 +206,7 @@ fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool) -> str {
             g.slots[index].touch=g.epoch
             if visible && !g.slots[index].frame.pixels.is_empty() {g.hits+=1}
         }
-        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch})
+        g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch,scale:g.scale})
     }
     key
 }
@@ -239,7 +255,7 @@ fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
         g.direction=0
         let bytes=0u64
         for sheet in g.rows {
-            for band in sheet {bytes+=band.keys.len()*band.cell*TILE_H_PX*4}
+            for band in sheet {bytes+=band.width*band.height*4}
         }
         if bytes<=100663296 {
             if bytes>12582912 {g.parked_until=std.perf.now_ns()+3000000000}
@@ -253,18 +269,19 @@ fn Gallery.prepare(mut g:Gallery,s:State,move signature:str) {
         let p=s.tabs[s.tab].panes[side]
         if (side==0 || s.split()) && p.grid {
             let m=layout(s,true)
-            let cell=((m.pane-14.0)*2.0/m.cols.to_f32()+0.5).to_u64()
+            let width=((m.pane-14.0)*g.scale.to_f32()+0.5).to_u64()
+            let height=TILE_H_PX/2*g.scale
             for line in 0..m.lines {
                 let start=p.top+line*m.cols
                 if start>=p.rows.len() {break}
-                let band=Strip {cell}
+                let band=Strip {width,height}
                 for col in 0..m.cols {
                     let key=g.enqueue(p,start+col,true)
                     band.keys.push(move key)
                 }
                 // A one-row scroll reuses every strip that stayed visible.
                 for old in mut previous {
-                    if !old.texture.is_none() && old.cell==cell && old.keys.len()==band.keys.len() &&
+                    if !old.texture.is_none() && old.width==width && old.height==height && old.keys.len()==band.keys.len() &&
                         (old.keys.is_empty() || old.keys[0]==band.keys[0]) && old.keys==band.keys {
                         band.texture=old.texture
                         band.drawn=old.drawn
@@ -336,16 +353,16 @@ fn grid_signature(s:State) -> str {
 }
 
 fn strip_pixels(g:Gallery,band:Strip) -> Vec<u8> {
-    let width=band.cell*band.keys.len()
-    let pixels=Vec.filled<u8>(width*TILE_H_PX*4,0)
+    let width=band.width
+    let pixels=Vec.filled<u8>(width*band.height*4,0)
     for col in 0..band.keys.len() {
         let key=band.keys[col]
         if key=="" {continue}
         if g.cache.lookup(key) is .Some(i) {
             let r=g.slots[i].frame
-            if r.w>band.cell || r.h>TILE_H_PX || r.pixels.len()!=r.w*r.h*4 {continue}
-            let x=col*band.cell+(band.cell-r.w)/2
-            let y=(TILE_H_PX-r.h)/2
+            if r.w>width/band.keys.len() || r.h>band.height || r.pixels.len()!=r.w*r.h*4 {continue}
+            let x=((col*2+1)*width/band.keys.len()-r.w)/2
+            let y=(band.height-r.h)/2
             for line in 0..r.h {
                 std.buf.copy_from_slice(mut pixels.items,((line+y)*width+x)*4,r.pixels.view_of(),line*r.w*4,r.w*4)
             }
@@ -392,11 +409,11 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
                     continue
                 }
                 if changed && missing && std.perf.now_ns()-start>3000000 {g.dirty=true;continue}
-                let width=band.cell*band.keys.len()
+                let width=band.width
                 let old=band.texture
                 let pixels=strip_pixels(g,band)
                 let reuse=if old.is_none() {g.spare.pop() ?? ui.ImageId.none()}else{old}
-                let id=sh.replace_image(reuse,pixels.view_of(),width,TILE_H_PX)
+                let id=sh.replace_image(reuse,pixels.view_of(),width,band.height)
                 if id.is_none() {
                     if old.is_none() && !reuse.is_none() {g.spare.push(reuse)}
                     g.failed+=count
@@ -423,11 +440,19 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
     while g.spare.len()>4 {sh.release_image(g.spare.pop() ?? ui.ImageId.none())}
     changed
 }
+// Mac Retina and fractional scaling keep a 2x source. On a 1x display,
+// match the backing pixels so a row needs one quarter of the upload bytes.
+fn backing_scale(px:ui.PixelSize,w:f32,h:f32) -> u64 {
+    if px.w>0 && px.h>0 && px.w.to_f32()<=w+1.0 && px.h.to_f32()<=h+1.0 {1u64} else {2u64}
+}
 fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.WindowHost} {
     let signature=grid_signature(s)
     let changed=false
-    if signature!=s.gallery.signature {
+    let scale=if signature=="" {s.gallery.scale} else {backing_scale(sh.pixel_size(),s.width,s.height)}
+    if signature!=s.gallery.signature || scale!=s.gallery.scale {
         let plan=std.mem.replace(mut s.gallery,Gallery {})
+        if scale!=plan.scale && plan.epoch!=0 {plan.refresh+=1}
+        plan.scale=scale
         plan.prepare(s,move signature)
         // A prefetched row is often the next visible row. Keep those
         // decodes alive when every outstanding key is still wanted.

@@ -213,6 +213,7 @@ fn Pane.file_job(p:Pane,kind:Change,move dest:str="") -> Job {
         if p.cursor<p.rows.len() {job.add_row(p.path,p.row(p.cursor))}
     } else {
         job.paths.reserve(p.marked.len())
+        job.listed.reserve(p.marked.len())
         for id in p.ordered_marks() {job.add_row(p.path,p.files[id])}
     }
     job

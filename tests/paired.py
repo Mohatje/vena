@@ -39,7 +39,7 @@ CASES = {
     "open1": ("--bench-navigation", 1000), "open100": ("--bench-navigation", 100000),
 }
 EXTRA = ("scroll1","scroll100","scroll4k","scroll_warp","idle1","idle100")
-DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "keys":"-keys", "operations":"-ops"}
+DIAGNOSTIC = {"model1":"", "model100":"", "model_media":"", "tree":"", "listing":"-listing", "keys":"-keys", "operations":"-ops"}
 DEFAULT = [*CASES,"scroll100","mixed"]
 
 
@@ -119,12 +119,15 @@ def record(exe, case):
         from operations import exercise
         return exercise(exe,run),[]
     n=1000 if case.endswith("1") else 100000
-    if case.startswith("model") or case=="tree":
+    if case.startswith("model") or case in ("tree","listing"):
         args=[FIXTURES/str(n),str(n)]
         required={"search_ns","open_ns","complete_ns","sort_kind_ns","batch_roots_ns"}
         if case=="model_media":
             args=[FIXTURES/MIXED,"50000"]
             required={"open_ns","sort_kind_ns","sort_size_ns","sort_modified_ns","sort_name_ns"}
+        elif case=="listing":
+            required={"native_names_ns","read_entries_ns","directory_ns","already_sorted_ns","numbered_ns",
+                      "common_prefix_ns","nested_ns","unicode_ns","mixed_ns"}
         elif case=="tree":
             args=[FIXTURES/"project-tree","tree"]
             required={"many_ns","specific_ns","none_ns"}

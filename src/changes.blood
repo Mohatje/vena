@@ -144,7 +144,8 @@ fn check_tree(path:str,contents:Vec<Snapshot>,source:bool) -> str needs {Native}
 
 // All writes use CREATE_NEW or an equivalent no-replace OS primitive. A failed
 // copy leaves the source untouched. Never recursively delete a partial tree.
-fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record) -> str needs {Native} {
+fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record,parallel:bool) -> str needs {Native,std.tasks.Tasks} {
+    let width=if parallel && info.directory() {copy_width()} else {1u64}
     record.contents.push(Snapshot {rel:"",source:info})
     let i=0u64
     while i<record.contents.len() {
@@ -168,15 +169,31 @@ fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record) -> str needs
                 let before=status_of(join(source,name))
                 record.contents.push(Snapshot {rel:name,source:before})
             }
+            let created=status_of(b)
+            if created.error!=0 {return os_error(created.error)}
+            record.contents[i].dest=created
         } else {
-            let code=Native.copy_file(a,b)
-            if code!=0 {return os_error(code)}
-            if !status_of(a).unchanged(st) {return "Source changed while copying · ${leaf(a)}"}
+            // Only independent regular files in an exclusive new tree can
+            // overlap. Links, moves and large files keep their serial path.
+            let end=i
+            while end<record.contents.len() && end<i+width {
+                let item=record.contents[end].source
+                if item.error!=0 || (item.flags&13)!=0 || item.bytes>4194304 {break}
+                end+=1
+            }
+            if end>i+1 {
+                let batch=copy_group(source,dest,record.contents.view_of()[i..end])
+                for (created,issue) in move batch {
+                    if issue!="" {return issue}
+                    record.contents[i].dest=created
+                    i+=1
+                }
+                continue
+            }
+            let (created,issue)=copy_leaf(a,b,st)
+            if issue!="" {return issue}
+            record.contents[i].dest=created
         }
-        let created=status_of(b)
-        if created.error!=0 {return os_error(created.error)}
-        if !st.directory() && st.bytes!=created.bytes {return "Size mismatch · ${leaf(a)}"}
-        record.contents[i].dest=created
         i+=1
     }
     // A folder's modified time changes as its children arrive.
@@ -244,7 +261,7 @@ fn occupied_names(dir:str) -> Set<str> needs {Native} {
     names
 }
 
-fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native} {
+fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native,std.tasks.Tasks} {
     let kind=job.kind
     let dest=job.dest
     if kind is .NewFile | .NewFolder {
@@ -307,7 +324,7 @@ fn apply_one(job:Job,source:str,mut r:Outcome) -> str needs {Native} {
     }
     if (before.flags&4)!=0 {return "Cannot copy a link safely"}
     let item=Record {how:.Remove,current:to.clone(),original:source.clone()}
-    let why=copy_tree(source,to,before,mut item)
+    let why=copy_tree(source,to,before,mut item,kind is .Copy)
     if why!="" {return "$why · the original was kept"}
     if index>1 {r.kept+=1}
     r.file=to.clone()
@@ -342,14 +359,17 @@ fn direct_siblings(paths:Vec<str>) -> bool {
 fn selected_roots(paths:Vec<str>) -> Vec<str> {
     let all:Set<str>=Set.new()
     let roots:Vec<str>=[]
-    let seen:Set<str>=Set.new()
+    let seen=Set.with_capacity<str>(paths.len())
     roots.reserve(paths.len())
     if direct_siblings(paths) {
+        if paths.is_empty() {return roots}
+        let base=join(parent(paths[0]),"").len()
         for path in paths {
-            if seen.insert(path.clone()) {roots.push(path.clone())}
+            if seen.insert(path[base..path.len()].clone()) {roots.push(path.clone())}
         }
         return roots
     }
+    all.reserve(paths.len())
     for path in paths {let _=all.insert(path.clone())}
     for path in paths {
         if !seen.insert(path.clone()) {continue}
@@ -366,7 +386,7 @@ fn selected_roots(paths:Vec<str>) -> Vec<str> {
     roots
 }
 
-fn execute(move job:Job) -> Outcome needs {Native} {
+fn execute(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
     let r=Outcome {kind:job.kind,sequence:job.sequence,undo:Batch {kind:job.kind}}
     if job.kind is .Undo {
         r.undo.kind=job.undo.kind
