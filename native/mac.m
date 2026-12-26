@@ -41,12 +41,14 @@ uint64_t vena_mac_bar(uint32_t state,uint32_t zoom) {
     return lights?lights:((uint64_t)80<<32)|28;
 }
 
+static NSURL *diskSettingsURL(void) {
+    return [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"];
+}
 uint32_t vena_disk_settings(void) {
     // macOS owns both the choice and its authentication. Never probe a
     // protected file, claim authorization or try to change a TCC grant.
     @autoreleasepool {
-        NSURL *url=[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"];
-        return [NSWorkspace.sharedWorkspace openURL:url]?0:ENOTSUP;
+        return [NSWorkspace.sharedWorkspace openURL:diskSettingsURL()]?0:ENOTSUP;
     }
 }
 

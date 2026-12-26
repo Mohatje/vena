@@ -142,6 +142,9 @@ fn zoom_window(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) needs {ui.W
         s.say("Zoom is unavailable on this display",true)
         return
     }
+    // Blood zooms AppKit document windows in place. Reapply the logical
+    // minimum so a subsequent resize can't clip the right or bottom edge.
+    if std.os.macos() {let _=sh.set_min_size(590.0,360.0)}
     s.window.applied=s.zoom
     let e=ui.engine.HostEvent {kind:ui.engine.EV_RESIZE,mods:0,a:(w*16).to_i32(),b:(h*16).to_i32(),t_ns:std.perf.now_ns()}
     route(mut s,sh,mut scene,e)

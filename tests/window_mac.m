@@ -54,9 +54,8 @@ static void checkTransfer(int step,int retries) {
     NSString *action=@[@"Move Copied Items Here",@"Undo",@"Paste"][step];
     NSInteger index=[edit indexOfItemWithTitle:action];
     checkWindow(edit && index>=0,action);
-    [edit update];
+    [edit update]; // Refresh validation as AppKit would when opening Edit.
     checkWindow([edit itemAtIndex:index].enabled,[@"Disabled menu command: " stringByAppendingString:action]);
-    fprintf(stderr,"File check %s, state %d, pasteboard size %lu\n",action.UTF8String,menuState,(unsigned long)payload(probeBoard).length);
     [edit performActionForItemAtIndex:index];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         checkTransfer(step+1,25);
@@ -74,13 +73,11 @@ static void openZoomedFolder(void) {
     trackingObserver=[NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
         object:nil queue:nil usingBlock:^(NSNotification *notification) {
         NSMenu *menu=notification.object;
-        fprintf(stderr,"Tracking %s (%ld commands)\n",menu.itemArray.firstObject.title.UTF8String,(long)menu.numberOfItems);
         if (menu.itemArray.firstObject.target!=venaMenus || menu.itemArray.firstObject.tag<32768) return;
         NSInteger open=[menu indexOfItemWithTitle:@"Open in new tab"];
         checkWindow(open>=0,@"Expected folder commands at the zoomed pointer");
         [NSRunLoop.currentRunLoop performInModes:@[NSEventTrackingRunLoopMode,NSDefaultRunLoopMode] block:^{
             [menu performActionForItemAtIndex:open];
-            fprintf(stderr,"Chose context item %ld\n",(long)venaMenus.choice);
             [menu cancelTracking];
         }];
     }];
@@ -143,6 +140,9 @@ static void captureStage(int index) {
     fprintf(stderr,"AppKit stage %s, zoom %.2f, state %u, frame %s\n",name.UTF8String,uiZoom,
             menuState,NSStringFromRect(owner.frame).UTF8String);
     checkWindow(fabs(uiZoom*100-expectedZoom[index])<0.01,@"Zoom command did not reach Vena");
+    NSSize minimum=owner.contentMinSize;
+    checkWindow(fabs(minimum.width-590*uiZoom)<1 && fabs(minimum.height-360*uiZoom)<1,
+                [@"Window minimum does not follow zoom: " stringByAppendingString:NSStringFromSize(minimum)]);
     checkWindow(((menuState&2)!=0)==(index!=1 && index!=2),@"Unexpected sidebar state");
     if (index!=6) checkWindow(((menuState&1)!=0)==(index!=5 && index!=7),@"Unexpected mode");
     checkWindow(venaMenus!=nil,@"Native menus not installed");
@@ -198,6 +198,11 @@ static void captureStage(int index) {
 }
 
 static void startWindowTest(void) {
+    // Ask Launch Services which app handles this link. Never open Settings
+    // or change permissions on a developer's Mac.
+    NSURL *handler=[NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:diskSettingsURL()];
+    checkWindow(handler!=nil,@"System Settings link has no handler");
+    fprintf(stderr,"Full Disk Access URL opens with %s\n",handler.lastPathComponent.UTF8String);
     probeBoard=[NSPasteboard pasteboardWithUniqueName];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         captureStage(0);
