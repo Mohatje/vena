@@ -43,13 +43,23 @@ static void openZoomedFolder(void) {
             [menu cancelTracking];
         }];
     }];
-    NSEvent *event=[NSEvent mouseEventWithType:NSEventTypeRightMouseDown
-        location:[view convertPoint:location toView:nil] modifierFlags:0
-        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:owner.windowNumber
-        context:nil eventNumber:1 clickCount:1 pressure:1];
-    fprintf(stderr,"Posting right click at %s on window %ld (owner %ld)\n",NSStringFromPoint(event.locationInWindow).UTF8String,
-            (long)event.windowNumber,(long)owner.windowNumber);
-    [NSApp postEvent:event atStart:NO];
+    // AppKit checks the global Quartz point for menu-bar clicks before
+    // offering mouse events to local monitors. A bare NSEvent with just
+    // window coordinates can land at the menu bar's origin.
+    NSPoint inWindow=[view convertPoint:location toView:nil];
+    NSPoint screen=[owner convertPointToScreen:inWindow];
+    CGPoint global=CGPointMake(screen.x,CGRectGetHeight(CGDisplayBounds(CGMainDisplayID()))-screen.y);
+    for (int down=1;down>=0;--down) {
+        CGEventRef cg=CGEventCreateMouseEvent(NULL,down?kCGEventRightMouseDown:kCGEventRightMouseUp,global,kCGMouseButtonRight);
+        CGEventSetIntegerValueField(cg,kCGMouseEventWindowUnderMousePointer,owner.windowNumber);
+        CGEventSetIntegerValueField(cg,kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent,owner.windowNumber);
+        NSEvent *event=[NSEvent eventWithCGEvent:cg];
+        CFRelease(cg);
+        fprintf(stderr,"Mouse %s at %s on window %ld (owner %ld)\n",down?"down":"up",NSStringFromPoint(event.locationInWindow).UTF8String,
+                (long)event.windowNumber,(long)owner.windowNumber);
+        // Only this test process ever receives these events.
+        [NSApp postEvent:event atStart:NO];
+    }
 }
 
 static void nextStage(int index) {
