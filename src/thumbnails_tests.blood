@@ -160,6 +160,49 @@ test "only sequential page turns prefetch a bounded set behind visible requests"
     s.watches[0].handle=0
 }
 
+test "a late page turn can finish overlapping work without extending a stale prediction" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(1024),false)
+    act(mut s,.Grid)
+    // The test token never leaves the planner.
+    for reverse in [false,true] {
+        for scenario in 0..6u64 {
+            let g=Gallery {}
+            s.watches[0].handle=1
+            for page in 0..3u64 {
+                s.tabs[0].panes[0].top=if reverse {480-page*48} else {page*48}
+                g.drawn=g.visible
+                g.dirty=false
+                g.prepare_at(s,grid_signature(s),1000000000+page*50000000)
+            }
+            assert g.order.len()==150
+            // This item was two pages ahead and won't fit in a one-row margin.
+            let i=if reverse {304u64} else {226u64}
+            let key=""
+            for item in g.order {if item.stamp==i {key=item.key.clone()}}
+            assert key!=""
+            if scenario!=1 {let _=g.inflight.insert(key.clone())}
+            if scenario==2 {s.watches[0].handle=0}
+            if scenario==3 {s.tabs[0].panes[0].revision+=1}
+            if scenario==4 {s.tabs[0].panes[0].snapshot+=1}
+            let back=reverse!=(scenario==5)
+            if back {s.tabs[0].panes[0].top-=48} else {s.tabs[0].panes[0].top+=48}
+            g.drawn=g.visible
+            g.dirty=false
+            g.prepare_at(s,grid_signature(s),1500000000)
+            assert g.foreground==48
+            if scenario==0 {
+                assert g.wanted.contains(key) && g.order.len()==102
+                assert g.direction==(if reverse {-1} else {1})
+            } else {
+                assert !g.wanted.contains(key) && g.order.len()==60 && g.direction==0
+            }
+        }
+    }
+    s.watches[0].handle=0
+}
+
 test "batched file glyphs fit the native canvas limits" {
     let c=ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,3500.0,80.0),0)
     for name in ["folder","picture","music","video","zip","code","document","file","check","app","terminal","shortcut","package","data","binary","config","font","disk"] {
