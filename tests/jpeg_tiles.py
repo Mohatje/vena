@@ -22,39 +22,48 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def examples():
     # Odd dimensions leave the bottom/right MCU only partly occupied.
-    for index, (width, height) in enumerate(((491, 369), (641, 481), (835, 601),
-                                             (1081, 1920), (2049, 1375), (3839, 1081))):
+    # The larger boxes exercise both sides of the four/six term cutoff.
+    sizes = [(491, 369, 96), (641, 481, 96), (835, 601, 96), (1081, 1920, 96),
+             (2049, 1375, 96), (3839, 1081, 96), (641, 481, 256), (845, 479, 256),
+             (1023, 682, 256), (1025, 685, 256), (1643, 1081, 384), (1917, 1037, 384)]
+    for index, (width, height, edge) in enumerate(sizes):
         rng = random.Random(9715+index)
         texture = Image.frombytes("RGB", (95, 55), rng.randbytes(95*55*3))
         texture = texture.resize((width, height), Image.Resampling.BICUBIC)
         for sub in range(4):
             photo = texture.convert("L") if sub == 3 else texture
-            for progressive in (False, True):
+            for progressive in ((False, True) if edge == 96 else (False,)):
                 file = BytesIO()
-                photo.save(file, "JPEG", quality=78+index*3, subsampling=sub % 3,
+                photo.save(file, "JPEG", quality=78+(index % 6)*3, subsampling=sub % 3,
                            optimize=bool(index % 2), progressive=progressive,
                            restart_marker_blocks=23 if index % 3 == 2 else 0)
                 data = file.getvalue()
                 with Image.open(BytesIO(data)) as original:
                     reference = original.convert("RGB")
-                    reference.thumbnail((96, 96), Image.Resampling.LANCZOS, reducing_gap=None)
+                    reference.thumbnail((edge, edge), Image.Resampling.LANCZOS, reducing_gap=None)
                 yield (data, photo.size, reference, (index, sub, progressive))
 
 
-def test(library):
+def load_decoder(library):
     api = ctypes.CDLL(str(library))
     decode = api.vena_jpeg_tile
     decode.restype = ctypes.c_uint32
     decode.argtypes = [ctypes.c_char_p, ctypes.c_size_t, *[ctypes.c_uint32]*4,
                        ctypes.c_void_p, ctypes.c_size_t]
 
-    def render(item):
+    return decode
+
+
+def test(library, portable=None):
+    decode = load_decoder(library)
+
+    def render(item, decoder=decode):
         data, dimensions, reference, label = item
         size = reference.size
         cap = 4*size[0]*size[1]
         pixels = ctypes.create_string_buffer(cap+1)
         pixels[cap] = b"!"
-        assert decode(data, len(data), *dimensions, *size, pixels, cap) == 1, label
+        assert decoder(data, len(data), *dimensions, *size, pixels, cap) == 1, label
         assert pixels[cap] == b"!"
         assert pixels.raw[3:cap:4] == b"\xff"*(cap//4), label
         actual = Image.frombytes("RGBA", size, pixels.raw[:cap]).convert("RGB")
@@ -65,6 +74,10 @@ def test(library):
 
     items = list(examples())
     expected = list(map(render, items))
+    if portable:
+        fallback = load_decoder(portable)
+        assert [render(item, fallback) for item in items] == expected
+        print(f"Checked {len(items)} JPEGs against the portable reconstruction path.")
     # Concurrent workers use independent Huffman tables and share only
     # geometry. Mixing rotations of this list also exercises slot collisions.
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -72,9 +85,15 @@ def test(library):
             assert list(pool.map(render, items[i:]+items[:i])) == expected[i:]+expected[:i]
     # Close to original scale, the full decoder keeps more fine detail.
     data, (w, h), _, _ = items[0]
-    target = (w//3, h//3)
+    target = (w//2, h//2)
     cap = 4*target[0]*target[1]
     assert decode(data, len(data), w, h, *target, ctypes.create_string_buffer(cap), cap) == 0
+    # At a 3x reduction only the sequential path has enough detail.
+    target = (w//3, h//3)
+    cap = 4*target[0]*target[1]
+    for i, accepted in [(0, 1), (1, 0)]:
+        data, dimensions, _, _ = items[i]
+        assert decode(data, len(data), *dimensions, *target, ctypes.create_string_buffer(cap), cap) == accepted
     errors = [x[1] for x in expected]
     assert statistics.median(errors) < 1.5, errors
     for data, dimensions, reference, label in items:
@@ -94,12 +113,15 @@ def build_and_test():
         "-dynamiclib" if sys.platform == "darwin" else "-shared", "-fPIC"]
     (ROOT/"out").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"out") as tmp:
-        library = Path(tmp)/("tiles.dll" if windows else "tiles.so")
-        subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-O3", "-std=c23", "-Wall",
-                        "-Wextra", "-Werror", *flags, ROOT/"native/jpeg_tile.c",
-                        "-o", library], cwd=tmp, check=True)
-        # Keep the DLL's lifetime inside the child on Windows.
-        subprocess.run([sys.executable, Path(__file__).resolve(), library], check=True)
+        libraries = []
+        for name, options in [("tiles", []), ("portable", ["-DVENA_JPEG_PORTABLE"])]:
+            library = Path(tmp)/(name + (".dll" if windows else ".so"))
+            subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-O3", "-std=c23", "-Wall",
+                            "-Wextra", "-Werror", *options, *flags, ROOT/"native/jpeg_tile.c",
+                            "-o", library], cwd=tmp, check=True)
+            libraries.append(library)
+        # Keep both DLLs' lifetimes inside the child on Windows.
+        subprocess.run([sys.executable, Path(__file__).resolve(), *libraries], check=True)
 
 
 def sanitize():
@@ -128,7 +150,7 @@ def sanitize():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--sanitize"]:
         sanitize()
-    elif len(sys.argv) == 2:
-        test(Path(sys.argv[1]))
+    elif len(sys.argv) in (2, 3):
+        test(*map(Path, sys.argv[1:]))
     else:
         build_and_test()

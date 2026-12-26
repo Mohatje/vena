@@ -727,8 +727,21 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
 fn backing_scale(px:ui.PixelSize,w:f32,h:f32) -> u64 {
     if px.w>0 && px.h>0 && px.w.to_f32()<=w+1.0 && px.h.to_f32()<=h+1.0 {1u64} else {2u64}
 }
+// On first entry to a photo grid, measure the labels while the readers
+// start. If a thumbnail is ready, it can share the very first frame.
+fn Gallery.first_grid(g:Gallery,previous:u64,readers:u64) -> bool {
+    std.os.windows() && readers>=4 && g.last_snapshot!=previous && g.last_scroll==0 &&
+        g.hits==0 && g.visible>0 && g.foreground>=4 && g.order[0].kind is .Picture
+}
+fn Gallery.collect_tiles(mut g:Gallery,results:std.sync.Channel<Produced>) {
+    for _i in 0..TILE_RESTORE {
+        if results.try_recv() is .Ok(reply) {g.receive(move reply)}
+        else {break}
+    }
+}
 fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.WindowHost} {
     let signature=artwork_signature(mut s)
+    let first=false
     let changed=false
     let scale=if signature=="" {s.gallery.scale} else {backing_scale(sh.pixel_size(),s.width,s.height)}
     if signature!=s.gallery.signature || scale!=s.gallery.scale {
@@ -736,8 +749,10 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         if scale!=plan.scale && plan.epoch!=0 {plan.refresh+=1;plan.captions.clear()}
         plan.scale=scale
         if q.readers<8 {plan.restored_run=0}
+        let previous=plan.last_snapshot
         plan.prepare(s,move signature)
-        plan.prepare_labels(s,sh)
+        first=plan.first_grid(previous,q.readers)
+        if !first {plan.prepare_labels(s,sh)}
         // A short wheel step can leave one old decode behind a full queue
         // of useful work. Retire the epoch on a real jump. A result always
         // has to match this plan's exact path and version before insertion.
@@ -773,11 +788,9 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         s.gallery.parked_until=0
     }
     if !s.gallery.busy() {return changed}
-    for _i in 0..TILE_RESTORE {
-        if q.pictures.try_recv() is .Ok(reply) {s.gallery.receive(move reply)}
-        else {break}
-    }
-    let limit=s.gallery.dispatch_limit(q.readers,std.perf.now_ns())
+    s.gallery.collect_tiles(q.pictures)
+    let dispatch=std.perf.now_ns()
+    let limit=s.gallery.dispatch_limit(q.readers,dispatch)
     while s.gallery.next<s.gallery.order.len() && s.gallery.inflight.len()<limit {
         let order=s.gallery.order[s.gallery.next]
         if s.gallery.cache.contains(order.key) || s.gallery.inflight.contains(order.key) {
@@ -793,6 +806,19 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         if q.thumbs.try_send(order.clone()) is .Err(_) {break}
         let _=s.gallery.inflight.insert(order.key.clone())
         s.gallery.next+=1
+    }
+    if first {
+        let plan=std.mem.replace(mut s.gallery,Gallery {})
+        plan.prepare_labels(s,sh)
+        // One short wait on a new listing can avoid presenting an empty
+        // grid. Count dispatch and label measurement against that millisecond.
+        // Scrolling, paging and resizing the current grid never wait.
+        let left=(dispatch+1000000).saturating_sub(std.perf.now_ns())
+        if left>0 && !plan.inflight.is_empty() {
+            if q.pictures.recv_timeout(left) is .Ok(reply) {plan.receive(move reply)}
+        }
+        plan.collect_tiles(q.pictures)
+        s.gallery=move plan
     }
     if compose(mut s.gallery,mut sh) {changed=true}
     changed

@@ -32,6 +32,10 @@ With a separate private cache and one population run, the next seven new process
 
 ## Changes since the film
 
+When you open a photo grid on Windows, Vena can start loading pictures while it measures the filenames. With four or more readers and no visible tiles already in memory, it gives the first picture a chance to appear in the first frame. The requested wait fits in a one millisecond budget that includes dispatch and label measurement. Scrolling, paging and resizing the current grid skip that wait.
+
+For larger JPEG tiles, Vena keeps more color information. It can use the reduced decoder at reductions of 2.5× or more on supported baseline scans, and 5× or more on supported progressive scans. It checks for AVX2 when available on Windows and Linux x64 and keeps a portable implementation. Earlier saved thumbnails get regenerated on first use because the image calculation changed. The inspector still uses its full preview path.
+
 A 3840 × 2160 Windows Tiles view with the inspector open has 675 cells. Two consecutive page turns in a watched folder can prepare up to 256 additional pictures in the same direction. Visible pictures come first. Reversing, jumping, sorting or switching folders breaks that prediction.
 
 On dense Windows displays at 100% scale, 64 consecutive reads from the optional thumbnail store let Vena queue more saved pictures at once. With eight or more readers, up to one page of saved tiles can be requested ahead, capped at 768. A miss restores the normal queue limit. This cuts the number of partial screens drawn on a return visit. The limit for wheel scrolling stays small.

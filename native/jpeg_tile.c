@@ -12,6 +12,21 @@
 #include <math.h>
 #include <stdatomic.h>
 
+// Keep a portable path for older processors and for non-x86 builds.
+#if defined(__x86_64__) && defined(__clang__) && !defined(VENA_JPEG_PORTABLE)
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifdef PF_AVX2_INSTRUCTIONS_AVAILABLE
+#define VENA_USE_AVX2() IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)
+#endif
+#else
+#define VENA_USE_AVX2() __builtin_cpu_supports("avx2")
+#endif
+#endif
+
 #define LOOK 12
 #define SYM_BITS 10
 #define EOB 128
@@ -179,6 +194,9 @@ typedef struct {
     unsigned sx, sy, width, height, quant;
     const Table *dc, *ac;
     int16_t *blocks;
+    // Quantizer and destination for a baseline AC coefficient. The last
+    // retained zigzag index is 51 and a run can skip at most 15 entries.
+    uint16_t places[52+15];
     unsigned terms;
     uint64_t spectral;
     int previous;
@@ -198,6 +216,9 @@ static unsigned word(const uint8_t *p) {
 static int header(Frame *f, const uint8_t *p,size_t n) {
     if (f->n || n<6 || p[0]!=8 || word(p+1)!=f->sh || word(p+3)!=f->sw ||
         (p[5]!=1 && p[5]!=3) || n!=6+3*p[5]) return 0;
+    // At small reductions we need the progressive refinement bits. Leave
+    // these scans to the regular decoder instead of softening fine detail.
+    if (f->progressive && (5*f->w>f->sw || 5*f->h>f->sh)) return 0;
     f->n=p[5];
     p+=6;
     size_t cells=0;
@@ -215,12 +236,12 @@ static int header(Frame *f, const uint8_t *p,size_t n) {
         }
         c->width=f->cols*c->sx;
         c->height=f->rows*c->sy;
-        // Keep four, two or one term per axis according to the actual
-        // reduction of this component. Chroma can need more than luma.
+        // Select terms per axis by this component's actual reduction.
+        // Subsampled color needs a wider band than luma on large tiles.
         unsigned u=f->sw/(f->w*(f->c[0].sx/c->sx));
         unsigned v=f->sh/(f->h*(f->c[0].sy/c->sy));
         unsigned level=u<v?u:v;
-        c->terms=level>=19?1:level>=8?2:4;
+        c->terms=level>=19?1:level>=8?2:level>=2?4:6;
         cells+=c->width*c->height*c->terms*c->terms;
     }
     if (cells>4500000) return 0;
@@ -249,36 +270,52 @@ static const uint8_t *past_entropy(const uint8_t *p,const uint8_t *end) {
 
 // First entries of the JPEG zigzag, in transposed order so the horizontal
 // pass can work on all vertical components at once.
+static const int8_t zig6[52]={
+    0,6,1,2,7,12,18,13,8,3,4,9,14,19,24,30,25,20,15,10,5,-1,11,16,21,26,
+    31,-1,-1,-1,32,27,22,17,-1,-1,-1,-1,23,28,33,-1,-1,-1,-1,34,29,-1,-1,-1,-1,35
+};
 static const int8_t zig4[25]={
     0,4,1,2,5,8,12,9,6,3,-1,7,10,13,-1,-1,-1,14,11,-1,-1,-1,-1,-1,15
 };
 static const int8_t zig2[5]={0,2,1,-1,3};
 
+static unsigned last_ac(unsigned terms) {
+    return terms==2?4:terms==4?24:51;
+}
+static int ac_slot(unsigned terms,unsigned k) {
+    return terms==2?zig2[k]:terms==4?zig4[k]:zig6[k];
+}
+
 FORCE_INLINE int read_low(Reader *r,Component *c,const uint8_t *q,int16_t *block,unsigned m) {
     if (m==1) return skip_ac(r,c->ac,1);
     int base=*block*q[0];
     if (base<INT16_MIN || base>INT16_MAX) return 0;
-    *block=(int16_t)base;
-    unsigned k=1, last=m==2?4:24;
+    unsigned k=1, last=last_ac(m);
     while (k<=last) {
-        uint64_t word=peek(r);
+        // Most codes fit in the table lookahead. Refill and retry when
+        // either a longer prefix or its amplitude needs more bits.
+        uint64_t word=r->count<SYM_BITS?peek(r):r->bits;
         unsigned code=symbol(c->ac,word);
         int n=(int)(code&31);
+        if (__builtin_expect(!n || n>r->count,0)) {
+            word=peek(r);
+            code=symbol(c->ac,word);
+            n=(int)(code&31);
+        }
         if (!n || (r->count-=n)<0) return 0;
         r->bits=word<<n;
-        if (!(code>>5)) return 1;
+        if (!(code>>5)) {k=EOB;break;}
         k+=code>>9;
-        if (k<=last) {
-            int idx=m==2?zig2[k]:zig4[k];
-            if (idx>=0) {
-                int value=q[k]*signed_bits(word,code);
-                if (value<INT16_MIN || value>INT16_MAX) return 0;
-                block[idx]=(int16_t)value;
-            }
-        }
+        // Unused entries are zero. They write zero into the DC slot,
+        // which we fill just once after all retained AC values are known.
+        unsigned place=c->places[k];
+        int value=(int)(place>>8)*signed_bits(word,code);
+        if (value<INT16_MIN || value>INT16_MAX) return 0;
+        block[place&255]=(int16_t)value;
         k++;
     }
-    return skip_ac(r,c->ac,k);
+    *block=(int16_t)base;
+    return k==EOB || skip_ac(r,c->ac,k);
 }
 
 // Non-interleaved progressive AC scans omit the padded MCU blocks. Keep
@@ -290,7 +327,7 @@ static int first_ac(Frame *f,Component *c,Reader *r,const Table *t,
     unsigned nx=(f->sw+8*sx-1)/(8*sx),ny=(f->sh+8*sy-1)/(8*sy);
     unsigned until=f->interval, restart=0, remaining=0, m=c->terms;
     const uint8_t *q=f->q[c->quant];
-    unsigned last=m==2?4:24;
+    unsigned last=last_ac(m);
     for (unsigned y=0;y<ny;y++) for (unsigned x=0;x<nx;x++) {
         if (f->interval && !until) {
             if (remaining || r->count>7 || r->end-r->at<2 ||
@@ -327,7 +364,7 @@ static int first_ac(Frame *f,Component *c,Reader *r,const Table *t,
             k+=run;
             if (k>se) return 0;
             if (k<=last) {
-                int slot=m==2?zig2[k]:zig4[k];
+                int slot=ac_slot(m,k);
                 if (slot>=0) {
                     int value=signed_bits(word,code);
                     int mid=(1<<al)/2;
@@ -413,7 +450,7 @@ static int scan(Frame *f,const uint8_t *p,unsigned n,Reader *r) {
             uint64_t band=(UINT64_MAX<<ss)&(UINT64_MAX>>(63-se));
             if (c->spectral&band) return 0;
             c->spectral|=band;
-            if (c->terms>1 && ss<=(c->terms==2?4u:24u))
+            if (c->terms>1 && ss<=last_ac(c->terms))
                 return first_ac(f,c,r,&tables[1][id],ss,se,al);
         }
         r->at=past_entropy(r->at,r->end);
@@ -431,6 +468,13 @@ static int scan(Frame *f,const uint8_t *p,unsigned n,Reader *r) {
             (!f->progressive && !(f->defined[1]&(1u<<a)))) return 0;
         c->dc=&tables[0][d];
         c->ac=&tables[1][a];
+        if (c->terms>1 && !f->progressive) {
+            unsigned last=last_ac(c->terms);
+            for(unsigned k=1;k<=last;k++) {
+                int slot=ac_slot(c->terms,k);
+                if (slot>=0) c->places[k]=(f->q[c->quant][k]<<8)|slot;
+            }
+        }
         c->previous=0;
     }
     if (!f->progressive && f->n==3 && f->c[0].sx==2) {
@@ -462,8 +506,7 @@ static int scan(Frame *f,const uint8_t *p,unsigned n,Reader *r) {
                             if (!read_dc(r,c->dc,&c->previous)) return 0;
                             int dc=c->previous*(1<<al);
                             if (dc< -2048 || dc>2047) return 0;
-                            if (stride==4) memset(v,0,4*sizeof(int16_t));
-                            if (stride==16) memset(v,0,16*sizeof(int16_t));
+                            if (stride>1) memset(v,0,stride*sizeof(int16_t));
                             *v=dc;
                             if (!f->progressive && !read_low(r,c,f->q[c->quant],v,c->terms)) return 0;
                         }
@@ -547,16 +590,16 @@ static float kernel(float x) {
     if(x>=3) return 0;
     x-=2;return (((((.07738771f*x-.42700670f)*x+.71476434f)*x-.25291759f)*x-.31802506f)*x+.20576738f)*x+.00001696f;
 }
-// Row n is 1, then sqrt(2)*cos(pi*(n+0.5)*k/8) for k = 1..3.
-static const float basis[8][4]={
-    {1,1.387039845f,1.306562965f,1.175875602f},
-    {1,1.175875602f,.5411961f,-.275899379f},
-    {1,.785694958f,-.5411961f,-1.387039845f},
-    {1,.275899379f,-1.306562965f,-.785694958f},
-    {1,-.275899379f,-1.306562965f,.785694958f},
-    {1,-.785694958f,-.5411961f,1.387039845f},
-    {1,-1.175875602f,.5411961f,.275899379f},
-    {1,-1.387039845f,1.306562965f,-1.175875602f}
+// Row n is 1, then sqrt(2)*cos(pi*(n+0.5)*k/8) for k = 1..5.
+static const float basis[8][6]={
+    {1,1.387039845f,1.306562965f,1.175875602f,1,.785694958f},
+    {1,1.175875602f,.5411961f,-.275899379f,-1,-1.387039845f},
+    {1,.785694958f,-.5411961f,-1.387039845f,-1,.275899379f},
+    {1,.275899379f,-1.306562965f,-.785694958f,1,1.175875602f},
+    {1,-.275899379f,-1.306562965f,.785694958f,1,-1.175875602f},
+    {1,-.785694958f,-.5411961f,1.387039845f,-1,-.275899379f},
+    {1,-1.175875602f,.5411961f,.275899379f,-1,1.387039845f},
+    {1,-1.387039845f,1.306562965f,-1.175875602f,1,-.785694958f}
 };
 // Project the normalized reconstruction kernel onto the low-frequency
 // DCT basis. Subsampled components contribute to both adjacent pixels.
@@ -604,13 +647,73 @@ static void filter(Tap *t,float *w,unsigned in,unsigned out,unsigned sub,unsigne
     }
 }
 
+// Adjacent output pixels touch many of the same input blocks. Convert
+// just one row for all of them. Alignment only needs to match float.
+typedef float V4 __attribute__((vector_size(16),aligned(4)));
+typedef int16_t S4 __attribute__((vector_size(8)));
+FORCE_INLINE void convert_row(const int16_t *row,unsigned n,V4 *temp) {
+    for(unsigned j=0;j<n;j++) {
+        S4 a;
+        memcpy(&a,row+4*j,sizeof(a));
+        temp[j]=__builtin_convertvector(a,V4);
+    }
+}
+
+// One vector per horizontal frequency. Keep the four sums separate
+// until the end to preserve the reduction order.
+FORCE_INLINE void horizontal4(Component *c,Tap *tap,float *buf,unsigned w,unsigned ny,float scale,V4 *temp) {
+    for(unsigned y=0;y<ny;y++) {
+        const int16_t *row=c->blocks+c->width*y*16;
+        convert_row(row,c->width*4,temp);
+        for(unsigned x=0;x<w;x++) {
+            Tap t=tap[x];
+            V4 a0={0},a1={0},a2={0},a3={0};
+            const V4 *p=temp+4*t.first;
+            for(unsigned k=0;k<t.n;k+=4) {
+                a0+=p[k+0]*t.weights[k+0];
+                a1+=p[k+1]*t.weights[k+1];
+                a2+=p[k+2]*t.weights[k+2];
+                a3+=p[k+3]*t.weights[k+3];
+            }
+            V4 val=(a0+a1+a2+a3)*scale;
+            for(unsigned i=0;i<4;i++) buf[(y*4+i)*w+x]=val[i];
+        }
+    }
+}
+
+// A pair of six-term columns fits in three vectors. The middle vector
+// holds the last two values from one column and the first two of the next.
+FORCE_INLINE void horizontal6(Component *c,Tap *tap,float *buf,unsigned w,unsigned ny,float scale,V4 *temp) {
+    for(unsigned y=0;y<ny;y++) {
+        const int16_t *row=c->blocks+c->width*y*36;
+        convert_row(row,c->width*9,temp);
+        for(unsigned x=0;x<w;x++) {
+            Tap t=tap[x];
+            V4 a={0},b={0},d={0};
+            const V4 *p=temp+9*t.first;
+            for(unsigned k=0;k<t.n;k+=2,p+=3) {
+                float u=t.weights[k], v=t.weights[k+1];
+                a+=p[0]*u;
+                b+=p[1]*(V4){u,u,v,v};
+                d+=p[2]*v;
+            }
+            buf[(y*6+0)*w+x]=(a[0]+b[2])*scale;
+            buf[(y*6+1)*w+x]=(a[1]+b[3])*scale;
+            buf[(y*6+2)*w+x]=(a[2]+d[0])*scale;
+            buf[(y*6+3)*w+x]=(a[3]+d[1])*scale;
+            buf[(y*6+4)*w+x]=(b[0]+d[2])*scale;
+            buf[(y*6+5)*w+x]=(b[1]+d[3])*scale;
+        }
+    }
+}
+
 FORCE_INLINE void horizontal(Component *c,Tap *tap,float *buf,unsigned w,unsigned ny,unsigned m,float scale) {
     for(unsigned y=0;y<ny;y++) {
         const int16_t *row=c->blocks+c->width*y*m*m;
         for(unsigned x=0;x<w;x++) {
             Tap t=tap[x];
             const int16_t *p=row+t.first*m*m;
-            float acc[4]={0};
+            float acc[2]={0};
 #ifdef __clang__
 #if !__has_feature(address_sanitizer)
 #pragma clang loop vectorize(enable) vectorize_width(4) interleave_count(1)
@@ -663,19 +766,23 @@ static void release_axis(Axis a) {
     if (a.slot) atomic_fetch_sub_explicit(&a.slot->access,1,memory_order_release);
 }
 
-static int resample(Frame *f,unsigned j,unsigned w,unsigned h,float *plane) {
+FORCE_INLINE int resample(Frame *f,unsigned j,unsigned w,unsigned h,float *plane) {
     Component *c=f->c+j;
     unsigned dx=f->c[0].sx/c->sx,dy=f->c[0].sy/c->sy, m=c->terms;
     unsigned nx=(f->sw+dx*8-1)/(dx*8),ny=(f->sh+dy*8-1)/(dy*8);
-    // Temporary vertical frequencies, followed by scratch for either axis.
-    float *buf=malloc((w*ny+7*(nx+ny+w+h))*m*sizeof(float));
+    // Temporary vertical frequencies, scratch for either axis and, when
+    // keeping four or six terms, one converted row including padded blocks.
+    size_t scratch=(w*ny+7*(nx+ny+w+h))*m;
+    size_t extra=m>=4?c->width*m*m:0;
+    float *buf=malloc((scratch+extra)*sizeof(float));
     if(!buf) return 0;
     Tap taps[384];
     float q=.125f*(m==1?f->q[c->quant][0]:1);
     Axis xaxis=get_axis(f->sw,w,dx,m,taps,buf+w*ny*m);
     if (m==1) horizontal(c,xaxis.taps,buf,w,ny,1,q);
     if (m==2) horizontal(c,xaxis.taps,buf,w,ny,2,q);
-    if (m==4) horizontal(c,xaxis.taps,buf,w,ny,4,q);
+    if (m==4) horizontal4(c,xaxis.taps,buf,w,ny,q,(V4*)(buf+scratch));
+    if (m==6) horizontal6(c,xaxis.taps,buf,w,ny,q,(V4*)(buf+scratch));
     release_axis(xaxis);
     Axis yaxis=get_axis(f->sh,h,dy,m,taps,buf+w*ny*m);
     for(unsigned y=0;y<h;y++) {
@@ -692,7 +799,7 @@ static int resample(Frame *f,unsigned j,unsigned w,unsigned h,float *plane) {
     return 1;
 }
 static uint8_t clamp(float x) {return (uint8_t)(x>255?255:x<0?0:x);}
-static int render(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
+FORCE_INLINE int render_pixels(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
     unsigned area=w*h;
     float *p=calloc(3*area,sizeof(float));
     if(!p) return 0;
@@ -712,11 +819,26 @@ static int render(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
     free(p);
     return 1;
 }
+// Only vectorize reconstruction more widely. Keep the entropy reader
+// shared, and keep the same math and reduction order for both paths.
+#ifdef VENA_USE_AVX2
+__attribute__((target("avx2"), noinline))
+static int render_wide(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
+    return render_pixels(f,w,h,rgba);
+}
+#endif
+static int render(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
+#ifdef VENA_USE_AVX2
+    if (VENA_USE_AVX2()) return render_wide(f,w,h,rgba);
+#endif
+    return render_pixels(f,w,h,rgba);
+}
+
 uint32_t vena_jpeg_tile(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
                         uint32_t w,uint32_t h,uint8_t *out,size_t cap) {
     if (!data || len<8 || len>24u*1024*1024 || !out || !w || !h ||
         !sw || !sh || sw>32768 || sh>32768 || (uint64_t)sw*sh>32000000 ||
-        w>384 || h>384 || 5*w>sw || 5*h>sh || cap<4u*w*h) return 0;
+        w>384 || h>384 || 5*w>2*sw || 5*h>2*sh || cap<4u*w*h) return 0;
     if (abs((int)(w*sh)-(int)(h*sw))>(int)(sw>sh?sw:sh)) return 0;
     Frame f={.sw=sw,.sh=sh,.w=w,.h=h};
     int ok=parse(&f,data,data+len);

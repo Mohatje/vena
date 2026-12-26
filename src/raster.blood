@@ -83,8 +83,8 @@ fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.A
     let (w,h)=if code>=5 {fit(width,height,by,bx)}else{fit(width,height,bx,by)}
     let r=Raster {w,h,sw:if code>=5 {height}else{width},sh:if code>=5 {width}else{height}}
     // The small JPEG path never changes the inspector. Use the existing
-    // system and portable decoders for unusual scans or modest reductions.
-    let tile=jpeg && codec is .Tile && w*5<=width && h*5<=height && w<=384 && h<=384
+    // system and portable decoders for unusual scans and near-size tiles.
+    let tile=jpeg && codec is .Tile && w*5<=width*2 && h*5<=height*2 && w<=384 && h<=384
     // A reduced-only JPEG pass must stay in the bounded tile decoder.
     // The caller acquires a large-decode slot before a system fallback.
     let wic_ok=std.os.windows() && ((jpeg && !reduced_only && !(codec is .Portable)) ||

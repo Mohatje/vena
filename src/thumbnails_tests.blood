@@ -301,6 +301,37 @@ test "dense pages keep visible jobs first and stop reading ahead on jumps and re
     assert !g.wide_pages && g.dispatch_limit(14,t)<=TILE_BOOT
 }
 
+test "only a new photo grid can share the navigation budget and queued replies keep their keys" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(256),false)
+    act(mut s,.Grid)
+    let g=Gallery {scale:1}
+    g.prepare(s,grid_signature(s))
+    assert g.last_snapshot!=0 && g.first_grid(0,14)==std.os.windows()
+    assert !g.first_grid(g.last_snapshot,14) && !g.first_grid(0,1)
+    g.last_scroll=1
+    assert !g.first_grid(0,14)
+    g.last_scroll=0
+    g.order[0].kind=.Video
+    assert !g.first_grid(0,14)
+    g.order[0].kind=.Picture
+    let received=std.sync.Channel.new<Produced>(4)
+    assert received.try_send(Produced {key:"stale",frame:green_picture()}) is .Ok(_)
+    for i in [3u64,1u64,0u64] {
+        let key=g.order[i].key.clone()
+        let _=g.inflight.insert(key.clone())
+        assert received.try_send(Produced {key:move key,frame:green_picture()}) is .Ok(_)
+    }
+    g.collect_tiles(received)
+    assert g.inflight.is_empty() && g.dropped==1 && g.cache.len()==3
+    assert g.cache.contains(g.order[1].key) && !g.cache.contains(g.order[2].key)
+    g.prepare(s,grid_signature(s))
+    assert g.hits==3 && !g.first_grid(0,14)
+    received.close()
+    received.release()
+}
+
 test "only current saved tiles unlock the dense restore queue and one page of lookahead" {
     let s=State {width:3840.0,height:2160.0,peek:false}
     s.visit("fixtures")
