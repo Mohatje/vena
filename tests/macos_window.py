@@ -48,7 +48,11 @@ def main():
     with tempfile.TemporaryDirectory(dir=ROOT / "out") as tmp:
         folder = Path(tmp)
         app = folder / "Vena.app"
-        shutil.copytree(ROOT / "dist/Vena.app", app)
+        if (ROOT / "dist/Vena.app").is_dir():
+            shutil.copytree(ROOT / "dist/Vena.app", app)
+        else:
+            (app / "Contents/MacOS").mkdir(parents=True)
+            shutil.copyfile(ROOT / "scripts/Info.plist", app / "Contents/Info.plist")
         exe = app / "Contents/MacOS/Vena"
         build(ROOT, "mac-window", exe)
         subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
@@ -67,7 +71,7 @@ def main():
             for path in frames.glob("*.png"):
                 shutil.copyfile(path, out / path.name)
         images = {name: verify(frames / name)
-                  for name in ("normal", "collapsed", "small", "narrow", "large", "settings")}
+                  for name in ("normal", "collapsed", "small", "narrow", "large", "settings", "folder", "path")}
         assert images["narrow"].width < images["normal"].width
         for a, b in (("normal", "collapsed"), ("large", "settings")):
             delta = ImageChops.difference(images[a], images[b]).convert("L")

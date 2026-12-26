@@ -151,10 +151,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  mac-window-26:
+    name: AppKit on macOS 26
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      GIT_TERMINAL_PROMPT: 0
+      BLOOD_THREADS: 8
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Download and verify toolchain
+        run: python scripts/ci_tools.py
+      - name: Check window layout and input with the newer AppKit controls
+        run: |
+          python -m pip install --disable-pip-version-check Pillow==12.3.0
+          python tests/macos_window.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-window-26
+          path: out/mac-window/*.png
+          retention-days: 3
+          if-no-files-found: warn
+
   release:
     name: Publish verified packages
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, mac-window-26]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
