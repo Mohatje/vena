@@ -15,7 +15,7 @@ struct Settings {
     views: Vec<FolderView> = []
     details: DetailPrefs = DetailPrefs {}
     app_icons: bool = true
-    save_thumbnails: bool = false
+    save_thumbnails: bool = true
     type_select: bool = false
     zoom: u64 = 100
     width: u64 = 1200
@@ -64,21 +64,34 @@ fn apply_settings(mut s:State,p:Settings) {
         s.places.push(Place {name:leaf(path),path:path.clone(),pinned:true,icon:"pin"})
     }
 }
-fn load_settings(mut s:State,base:str) needs {Native} {
-    if base=="" {return}
-    let path=join(join(base,"Vena"),"settings.json")
-    let info=status_of(path)
-    if missing(info.error) {s.settings_file=move path;return}
+fn read_preferences(path:str,info:FileStatus) -> Settings needs {Native} {
     if info.flags==0 && info.error==0 && info.bytes>0 && info.bytes<=1048576 {
         let data=std.buf.filled<u8>(info.bytes,0)
         let meta=Meta {}
         let n=Native.read(path,mut std.buf.slice_u8_mut(mut data,0,info.bytes),mut meta)
-        let prefs:Settings=std.json.decode_bytes(std.buf.slice_u8(data,0,n)) ?? Settings {version:0}
-        if meta.error==0 && prefs.version==1 {
-            s.settings_file=move path
-            apply_settings(mut s,prefs)
-            return
+        if meta.error==0 && n==info.bytes {
+            return std.json.decode_bytes<Settings>(std.buf.slice_u8(data,0,n)) ?? Settings {version:0}
         }
+    }
+    Settings {version:0}
+}
+fn load_settings(mut s:State,base:str) needs {Native} {
+    if base=="" {return}
+    let path=join(join(base,"Vena"),"settings.json")
+    let info=status_of(path)
+    if missing(info.error) {
+        // A fresh profile gets the same default as a pre-cache settings file.
+        // Leave the caller's window geometry and other initial state alone.
+        s.settings_file=move path
+        s.saved_tiles.enabled=Settings {}.save_thumbnails
+        return
+    }
+    let prefs=read_preferences(path,info)
+    if prefs.version==1 {
+        s.settings_file=move path
+        s.saved_tiles.source=info
+        apply_settings(mut s,prefs)
+        return
     }
     s.now_ms=std.perf.now_ns()/1000000
     s.say("Could not read settings · leaving the existing file untouched",true)
@@ -91,11 +104,15 @@ fn save_settings(s:State) needs {std.sys.Fs} fails {std.sys.IoError} {
 fn schedule_save(mut s:State) {
     if s.settings_file!="" {s.save_at=s.now_ms+550}
 }
-fn persist(mut s:State,closing:bool) -> bool needs {std.sys.Fs} {
-    if s.save_at==0 || (!closing && s.now_ms<s.save_at) {return false}
+fn persist(mut s:State,closing:bool) -> bool needs {Native,std.sys.Fs} {
+    if s.save_at==0 || (!closing && !s.saved_tiles.changed && s.now_ms<s.save_at) {return false}
     s.save_at=0
+    // Saving a resize in an older window must not undo a cache opt-out.
+    let changed=refresh_tile_choice(mut s)
     try { save_settings(s)? } catch {
         std.sys.IoError {..} => { s.say("Could not save preferences",true);return true }
     }
-    false
+    s.saved_tiles.changed=false
+    s.saved_tiles.source=status_of(s.settings_file)
+    changed
 }

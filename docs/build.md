@@ -94,7 +94,7 @@ The native window loop and frame tests take design cues from Anomaly’s [Crypt 
 | `src/find.blood`, `jump.blood` | In-place matching, next and previous navigation and type-to-select |
 | `src/commands.blood`, `keys.blood`, `pointer.blood`, `menu.blood`, `context.blood` | Shared actions for keyboard, mouse, command and context menus |
 | `src/inspect.blood`, `preview.blood`, `raster.blood`, `camera.blood`, `raw.blood` | Bounded reads, camera previews, scaled decoding, orientation and drawing |
-| `native/jpeg_tile.c`, `src/saved_tiles.blood`, `native/tile_store.c` | Reduced JPEG decoder and opt-in thumbnail storage |
+| `native/jpeg_tile.c`, `src/saved_tiles.blood`, `native/tile_store.c` | Reduced JPEG decoder and bounded thumbnail cache |
 | `native/upload_win.h`, `opaque_win.h`, `launch_win.h` | D3D12 texture transfers, solid fills and device handover |
 | `src/thumbnails.blood`, `row_pack.blood`, `app_icons.blood`, `preload.blood`, `media_timing.blood` | Visible tiles, worker admission, cancellation, cache, GPU strips and benchmarks |
 | `native/frame_win.h`, `native/desktop_win.c` | Window frame, shell context menus, clipboard, drops and mouse events on Windows |

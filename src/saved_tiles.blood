@@ -1,32 +1,38 @@
 namespace vena
 
-// Saving pictures on disk is an explicit preference. A busy, missing or
-// unwritable cache must never prevent browsing. Never use it for the inspector.
+// Only a valid settings profile supplies the preference. Benchmarks, captures
+// and --no-settings start in memory and never borrow the user's cache.
 struct TilePreference {
     enabled:bool = false
+    changed:bool = false
+    source:FileStatus = FileStatus {}
     toggle:bool = false
     clear:bool = false
     forget:str = ""
-    file:str = ""
+    dir:str = ""
     release_at:u64 = 0
     retry_at:u64 = 0
 }
 
-fn cache_root(home:str) -> str needs {Native} {
+fn cache_root(s:State) -> str needs {Native} {
+    if s.settings_file=="" {return ""}
+    if std.os.windows() {return parent(s.settings_file)}
     let base=""
-    if std.os.windows() {base=sys_path(7)}
-    else if std.os.macos() {base=join(home,"Library/Caches")}
+    if std.os.macos() {base=join(s.home,"Library/Caches")}
     else {
         base=sys_path(11,"XDG_CACHE_HOME")
-        if root_len(base)==0 {base=join(home,".cache")}
+        if root_len(base)==0 {base=join(s.home,".cache")}
     }
     if root_len(base)==0 {return ""}
     join(base,"Vena")
 }
 fn prepare_tile_file(dir:str) -> str needs {Native,std.sys.Fs} {
     if root_len(dir)==0 || dir.starts_with("\\\\") {return ""}
-    try {std.sys.Fs.make_dir_all(dir)?} catch {std.sys.IoError {..}=>return ""}
     let info=status_of(dir)
+    if missing(info.error) {
+        try {std.sys.Fs.make_dir_all(dir)?} catch {std.sys.IoError {..}=>return ""}
+        info=status_of(dir)
+    }
     if info.error!=0 || info.flags!=1 {return ""}
     join(dir,"thumbnails-v1.bin")
 }
@@ -35,13 +41,36 @@ fn open_saved_tiles(dir:str) -> u64 needs {Native,std.sys.Fs} {
     if path=="" {0u64} else {Native.tiles_open(path)}
 }
 
+// Other windows own their layout. Share only the thumbnail preference, and
+// never replace a local choice before it has made it to disk.
+fn refresh_tile_choice(mut s:State) -> bool needs {Native} {
+    if s.settings_file=="" || s.saved_tiles.changed {return false}
+    let info=status_of(s.settings_file)
+    if info.error!=0 || s.saved_tiles.source.unchanged(info) {return false}
+    let prefs=read_preferences(s.settings_file,info)
+    if prefs.version!=1 {return false}
+    s.saved_tiles.source=info
+    if prefs.save_thumbnails==s.saved_tiles.enabled {return false}
+    if !prefs.save_thumbnails && s.gallery.disk!=0 {
+        // The other window could not clear the file while we owned it.
+        let _=Native.tiles_close(s.gallery.disk,1)
+        s.gallery.disk=0
+    }
+    s.saved_tiles.enabled=prefs.save_thumbnails
+    s.saved_tiles.retry_at=0
+    s.saved_tiles.forget=""
+    true
+}
+
 // Claim the writer only when a grid needs files. A second window can retry on
 // the next scroll. Never turn a busy cache into a pause in the input loop.
-fn resume_saved_tiles(mut s:State) needs {Native} {
-    if !s.saved_tiles.enabled || s.saved_tiles.file=="" {return}
+fn resume_saved_tiles(mut s:State) needs {Native,std.sys.Fs} {
+    if !s.saved_tiles.enabled || s.saved_tiles.dir=="" {return}
     if s.gallery.disk==0 {
         if s.now_ms<s.saved_tiles.retry_at {return}
-        s.gallery.disk=Native.tiles_open(s.saved_tiles.file)
+        let _=refresh_tile_choice(mut s)
+        if !s.saved_tiles.enabled {return}
+        s.gallery.disk=open_saved_tiles(s.saved_tiles.dir)
         if s.gallery.disk==0 {s.saved_tiles.retry_at=s.now_ms+500;return}
     }
     s.saved_tiles.release_at=0
@@ -51,34 +80,38 @@ fn resume_saved_tiles(mut s:State) needs {Native} {
     }
 }
 fn service_saved_tiles(mut s:State) -> bool needs {Native,std.sys.Fs} {
+    let changed=s.on_focus && refresh_tile_choice(mut s)
     if !s.saved_tiles.toggle && !s.saved_tiles.clear {
-        if !s.saved_tiles.enabled {return false}
-        if s.saved_tiles.forget!="" {resume_saved_tiles(mut s)}
+        if !s.saved_tiles.enabled {return changed}
+        if s.saved_tiles.forget!="" {
+            // F5 in a list should not create a cache just to invalidate it.
+            if s.gallery.disk==0 && (s.saved_tiles.dir=="" ||
+               missing(status_of(join(s.saved_tiles.dir,"thumbnails-v1.bin")).error)) {
+                s.saved_tiles.forget=""
+            } else {resume_saved_tiles(mut s)}
+        }
         // Commit the index and give the handle and its memory back after a
         // burst of browsing. Visible pictures stay in the in-memory cache.
         if s.gallery.disk!=0 {
             if s.gallery.busy() || s.saved_tiles.release_at==0 {
                 s.saved_tiles.release_at=s.now_ms+1500
             } else if s.now_ms>=s.saved_tiles.release_at {
+                if refresh_tile_choice(mut s) {return true}
                 let _=Native.tiles_close(s.gallery.disk,0)
                 s.gallery.disk=0
             }
         }
-        return false
+        return changed
     }
     let clear=s.saved_tiles.clear
     s.saved_tiles.clear=false
     s.saved_tiles.toggle=false
     if s.settings_file=="" {s.say("Thumbnail storage needs writable settings",true);return true}
-    let dir=cache_root(s.home)
+    let dir=s.saved_tiles.dir
     if !s.saved_tiles.enabled && !clear {
-        s.saved_tiles.file=prepare_tile_file(dir)
-        if s.saved_tiles.file!="" {s.gallery.disk=Native.tiles_open(s.saved_tiles.file)}
-        if s.gallery.disk==0 {
-            s.say("Could not open the cache · another window may be using it",true)
-            return true
-        }
         s.saved_tiles.enabled=true
+        s.saved_tiles.changed=true
+        s.saved_tiles.retry_at=0
         s.gallery.refresh+=1
         s.gallery.signature=""
         schedule_save(mut s)
@@ -92,7 +125,8 @@ fn service_saved_tiles(mut s:State) -> bool needs {Native,std.sys.Fs} {
     s.gallery.disk=0
     s.saved_tiles.forget=""
     if !clear {
-        s.saved_tiles=TilePreference {}
+        s.saved_tiles.enabled=false
+        s.saved_tiles.changed=true
         schedule_save(mut s)
     }
     if !removed {s.say("Could not clear thumbnails · close other Vena windows and try again",true)}

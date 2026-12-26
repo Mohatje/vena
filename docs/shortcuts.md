@@ -51,7 +51,7 @@ For example, type **/report**, press **Enter**, then use **n** and **N** to move
 | Keys | Action |
 | --- | --- |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 | Details / Tiles / Multi-column list / Large gallery |
-| Ctrl+comma | Open Appearance. Choose zoom, theme, row density, sidebar, preview, keyboard behavior and [workspace restore](guide.md#restore-a-workspace). On Windows, manage app icons and the optional Win+E tray control. |
+| Ctrl+comma | Open Appearance. Choose zoom, theme, row density, sidebar, preview, keyboard behavior, [thumbnail caching](guide.md#keep-thumbnails-between-visits) and [workspace restore](guide.md#restore-a-workspace). On Windows, manage app icons and the optional Win+E tray control. |
 | Ctrl+plus / Ctrl+minus / Ctrl+0 | Zoom in / out / reset. Ctrl+wheel also zooms. |
 | Ctrl+Shift+comma | Edit Details columns. Also available by right-clicking a heading. |
 | , n / , t / , m / , s | Sort by name / type / modified / size. Repeat to reverse. Folders stay first. |

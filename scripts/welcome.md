@@ -7,7 +7,7 @@ Welcome to Vena. Start with **Ctrl+P** to see available commands and shortcuts. 
 - **;** followed by one letter jumps to a name. **/** highlights matches, then Enter and **n** or **N** step through them. Press **F8** to switch to typing names directly.
 - **Ctrl+Enter** while finding adds every match to your selection. **Ctrl+S** saves it in this window and **Ctrl+Shift+S** restores it when you return to the folder.
 - **Ctrl+1** through **Ctrl+4** switch views. Click a heading to sort. Each folder remembers your choices.
-- **Ctrl+2** opens Tiles. With **Ctrl+comma → Cache thumbnails on disk**, Vena can save up to 1 GiB of preview images for next time. This is off by default. [Privacy and clearing](docs/guide.md#keep-thumbnails-between-visits)
+- **Ctrl+2** opens Tiles. Vena saves up to 1 GiB of thumbnails by default and respects existing settings. To keep them in memory only, turn off **Ctrl+comma → Cache thumbnails on disk**. [Privacy and clearing](docs/guide.md#keep-thumbnails-between-visits)
 - **Ctrl+D** splits right. **Ctrl+Shift+D** splits down. **Tab** changes panes. **Ctrl+Shift+T** reopens the last pane or tab you closed.
 - **Ctrl+J** reviews file operations. Try a disposable folder before moving important files.
 - **Ctrl+comma** opens appearance settings. Turn on **Restore workspace on launch** to keep your tabs and splits between visits. On Windows this is also where you can choose to open Vena with **Win+E**.

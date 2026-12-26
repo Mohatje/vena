@@ -6,7 +6,7 @@ Vena is a compact graphical file explorer for Windows, Linux and macOS, built in
 
 ![Vena showing the same photo folder in two panes. The list highlights four names containing “light” and the gallery shows previews.](assets/demo/workspace.png)
 
-Vena draws 32 rows in a 1200 × 750 window at the default zoom. Thumbnails load as you browse. You can also [save previews between visits](docs/guide.md#keep-thumbnails-between-visits) for folders you reopen often.
+Vena draws 32 rows in a 1200 × 750 window at the default zoom. Tiles and Gallery [save thumbnails between visits](docs/guide.md#keep-thumbnails-between-visits) by default. Change or clear the cache in **Ctrl+comma**.
 
 ## Install
 

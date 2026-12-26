@@ -92,12 +92,14 @@ Thumbnails appear as you browse. Vena starts with visible items and looks ahead 
 
 ### Keep thumbnails between visits
 
-Vena keeps its own thumbnails in memory by default. For large folders you open often, turn on **Ctrl+comma → Cache thumbnails on disk**. The first visit generates and saves previews. A later visit can use the saved pixels, even after you quit. This only saves the small grid images. It does not import your library or scan other folders in the background.
+Tiles and Gallery save small previews on disk by default. Vena generates thumbnails as you browse and reuses them when you return, even after you quit. It never imports your library or scans other folders in the background.
+
+Open **Ctrl+comma → Cache thumbnails on disk** to check or change this preference. Turning it off clears saved previews and keeps new ones in memory only. If you upgrade from 0.6.0, Vena respects the stored setting. That version could save “off” even if you never touched the switch. A profile without a saved choice starts with caching on.
 
 - **Limit** — 1 GiB and 65,536 entries shared across folders. Higher zoom and larger displays can fill it sooner. Under pressure Vena favors thumbnails that took more work to produce.
-- **Privacy** — The file contains recognizable image pixels and video frames. It is not encrypted. It uses fingerprints of paths and file metadata for lookups. Leave it off for sensitive material. Operating system preview services may keep their own copies.
+- **Privacy** — The cache contains recognizable images and video frames that may remain after you delete the originals. It is unencrypted. Vena uses fingerprints of paths and file metadata for lookups. Turn caching off before browsing sensitive folders. Operating system preview services may keep their own copies.
 - **Refresh** — Press **F5** if an editor changes an image without changing its size or timestamp. This invalidates Vena’s saved entries for that folder.
-- **Clear** — Choose **Ctrl+P → Clear saved thumbnails** to empty the file. Turning the preference off also clears it. Visible pictures can stay in memory while the window is open. If a second window is using the file, close that window and try again. A busy or unavailable cache leaves browsing in memory.
+- **Clear once** — Choose **Ctrl+P → Clear saved thumbnails** to empty the file without changing your preference. Visible pictures can stay in memory while the window is open. If another window is using the file, close it and try again. A busy or unavailable cache leaves browsing in memory.
 
 Vena uses `thumbnails-v1.bin` under `%LOCALAPPDATA%\Vena` on Windows, `~/Library/Caches/Vena` on macOS and `$XDG_CACHE_HOME/Vena` or `~/.cache/Vena` on Linux. On Windows only paths on fixed drives are eligible. On macOS and Linux Vena skips common removable media paths under `/Volumes`, `/media` and `/run/media`. Other mount points may still be cached. Close Vena before manually removing this file.
 
@@ -138,4 +140,4 @@ Vena starts with 20-point rows, Details, Vim keys and the system theme. Places a
 | Linux | `$XDG_CONFIG_HOME/Vena/settings.json` or `~/.config/Vena/settings.json` |
 | macOS | `~/Library/Application Support/Vena/settings.json` |
 
-Start with `Vena.exe --no-settings` on Windows or `vena --no-settings` on Linux to try the defaults without reading or writing preferences or a workspace. Close Vena and move the settings and workspace files aside to reset both. A damaged or unrecognized file is left untouched.
+Start with `Vena.exe --no-settings` on Windows or `vena --no-settings` on Linux to browse without reading or writing preferences, a workspace or Vena’s disk cache. Close Vena and move the settings and workspace files aside to reset both. A damaged or unrecognized file is left untouched.

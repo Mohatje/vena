@@ -747,7 +747,7 @@ fn Gallery.collect_tiles(mut g:Gallery,results:std.sync.Channel<Produced>) {
         else {break}
     }
 }
-fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.WindowHost} {
+fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.WindowHost,std.sys.Fs} {
     let signature=artwork_signature(mut s)
     let first=false
     let changed=false

@@ -644,7 +644,7 @@ fn verify_green(sh:ui.Window,x:u64,y:u64) needs {ui.WindowHost} {
 }
 
 test "rendered thumbnails remain clickable, scroll with the file and survive a grid toggle" {
-    provide { Native, ui.WindowHost } {
+    provide { Native, ui.WindowHost, std.sys.SystemFs } {
         let s=State {now_ms:1000}
         s.visit("fixtures")
         assert s.tabs[0].panes[0].finish(1,mock_pictures(90),false)
@@ -797,7 +797,7 @@ test "the grid matches its physical surface and downscales early tiles only when
 }
 
 test "a double-density grid draws the correct pixels after a scale transition" {
-    provide { Native,ui.WindowHost } {
+    provide { Native,ui.WindowHost,std.sys.SystemFs } {
         let s=State {now_ms:1000}
         s.visit("fixtures")
         assert s.tabs[0].panes[0].finish(1,mock_pictures(48),false)

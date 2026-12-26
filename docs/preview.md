@@ -5,7 +5,7 @@ The tests here use the standard Windows x64 build and its default decoders. You 
 ## What to try
 
 * Open a photo folder, choose **Ctrl+2** for Tiles or **Ctrl+4** for Gallery, then page through it. The first screen has priority. Vena reads ahead in the direction you move.
-* To keep previews between launches, enable **Ctrl+comma → Cache thumbnails on disk**. The first pass does the work. On later visits Vena can read back the pixels. The cache is off by default. It can use up to 1 GiB and may retain recognizable images after you remove originals. [How to clear it](guide.md#keep-thumbnails-between-visits)
+* Try the same folder after restarting Vena. From 0.6.1, **Ctrl+comma → Cache thumbnails on disk** starts on unless you have a saved choice. The cache can use up to 1 GiB and may retain recognizable images after you remove originals. The fresh-generation benchmarks below bypass it. [How to clear it](guide.md#keep-thumbnails-between-visits)
 * In a folder with many files, try **Ctrl+F**, a name or extension, and **Alt+Enter** to locate a result. Vena can reuse the root listing while its change watch is current. Try another search in the same folder. Windows can reuse a complete traversal for up to 20 seconds if the whole tree is still covered by one uninterrupted watch.
 * Open camera images. The tile can use a small JPEG stored inside a JPEG or RAW file. Embedded previews can reflect the camera's crop, adjustments or rotation. A file without a usable preview can still show an icon. Vena doesn't develop RAW data.
 * **F5** reloads a folder. If you see stale pixels after an external edit, please include the file type, view, zoom level and cache setting when reporting it. Please leave out personal paths and private photos.

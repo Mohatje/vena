@@ -1,16 +1,143 @@
 namespace vena
 
-test "saving thumbnails is opt-in and old preferences remain memory only" {
+test "missing thumbnail preferences enable storage and explicit choices survive a round trip" {
     let old:Settings=std.json.decode("{\"version\":1,\"theme\":\"dark\"}") ?? Settings {version:0}
-    assert old.version==1 && !old.save_thumbnails
+    assert old.version==1 && old.save_thumbnails
     let s=State {}
     apply_settings(mut s,old)
-    assert !s.saved_tiles.enabled && s.gallery.disk==0
-    s.saved_tiles.enabled=true
-    let saved=settings(s)
-    let other=State {}
-    apply_settings(mut other,saved)
-    assert other.saved_tiles.enabled && other.gallery.disk==0
+    assert s.saved_tiles.enabled && s.gallery.disk==0
+    for enabled in [false,true] {
+        s.saved_tiles.enabled=enabled
+        let saved:Settings=std.json.decode(std.json.encode(settings(s))) ?? Settings {version:0}
+        assert saved.version==1
+        let other=State {}
+        apply_settings(mut other,saved)
+        assert other.saved_tiles.enabled==enabled && other.gallery.disk==0
+    }
+}
+
+test "a fresh grid draws from disk on the second visit and regenerates an edited image" {
+    provide { Native,std.sys.Host,ui.WindowHost } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let photos=join(root,"photos")
+        std.sys.Fs.make_dir_all(photos)?
+        let photo=join(photos,"photo.ppm")
+        std.sys.write_text(photo,"P3\n2 1\n255\n255 0 0 0 255 0\n")?
+        let sh=ui.Window.open(1200.0,750.0,"Saved grid",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        for visit in 0..3u64 {
+            if visit==2 {std.sys.write_text(photo,"P3\n1 1\n255\n0 0 255\n")?}
+            let s=State {}
+            load_settings(mut s,root)
+            s.saved_tiles.dir=join(root,"cache")
+            s.visit(photos.clone())
+            assert s.tabs[0].panes[0].finish(1,read_folder(photos,Sort {}),false)
+            act(mut s,.Grid)
+            let q=Pipeline.new(true)
+            for _i in 0..10u64 {
+                let _=thumbnails(mut s,mut sh,q)
+                if s.gallery.ready() {break}
+            }
+            assert s.gallery.ready() && s.gallery.drawn==1 && s.gallery.failed==0
+            assert s.gallery.slots[0].frame.pixels[if visit==2 {2u64} else {0u64}]==255
+            if visit==1 {
+                assert s.gallery.disk_hits==1 && s.gallery.decoded==0 && s.gallery.disk_writes==0
+            } else {
+                assert s.gallery.decoded==1 && s.gallery.disk_hits==0 && s.gallery.disk_writes==1
+            }
+            assert Native.tiles_close(s.gallery.disk,0)==1
+            free_strips(s.gallery,mut sh)
+            q.close()
+            q.release()
+        }
+    }
+}
+
+test "a fresh profile caches on demand, clears, opts out and re-enables after restart" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let dir=join(root,"cache")
+        let file=join(dir,"thumbnails-v1.bin")
+        let path=join(root,"test.png")
+        let pixels:Vec<u8>=[4,8,2,255]
+        let s=State {now_ms:100}
+        load_settings(mut s,root)
+        s.saved_tiles.dir=dir.clone()
+        assert s.saved_tiles.enabled && s.gallery.disk==0
+        s.visit(root.clone())
+        act(mut s,.Reload)
+        let _=service_saved_tiles(mut s)
+        assert missing(status_of(dir).error)
+        resume_saved_tiles(mut s)
+        let id=s.gallery.disk
+        assert id!=0 && Native.tile_put(id,path,6,9,96,56,1,1,pixels.view_of(),200)==1
+        act(mut s,.ClearTiles)
+        assert service_saved_tiles(mut s)
+        assert s.saved_tiles.enabled && s.gallery.disk==0 && status_of(file).bytes==0
+        assert Native.tile_put(id,path,6,9,96,56,1,1,pixels.view_of(),200)==0
+        resume_saved_tiles(mut s)
+        assert s.gallery.disk!=0 && s.gallery.disk!=id
+        assert Native.tile_put(s.gallery.disk,path,6,9,96,56,1,1,pixels.view_of(),200)==1
+        act(mut s,.SaveTiles)
+        assert service_saved_tiles(mut s) && !s.saved_tiles.enabled
+        assert s.gallery.disk==0 && status_of(file).bytes==0
+        let _=persist(mut s,true)
+        let off=State {}
+        load_settings(mut off,root)
+        off.saved_tiles.dir=dir.clone()
+        assert off.settings_file!="" && !off.saved_tiles.enabled
+        resume_saved_tiles(mut off)
+        assert off.gallery.disk==0 && status_of(file).bytes==0
+        act(mut off,.SaveTiles)
+        assert service_saved_tiles(mut off) && off.saved_tiles.enabled
+        let _=persist(mut off,true)
+        let on=State {}
+        load_settings(mut on,root)
+        assert on.saved_tiles.enabled && on.settings_file!=""
+    }
+}
+
+test "a stale window cannot re-enable another window's opt-out when it saves a resize" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let dir=join(root,"cache")
+        let owner=State {}
+        load_settings(mut owner,root)
+        owner.saved_tiles.dir=dir.clone()
+        schedule_save(mut owner)
+        let _=persist(mut owner,true)
+        resume_saved_tiles(mut owner)
+        let id=owner.gallery.disk
+        assert id!=0
+        let second=State {}
+        load_settings(mut second,root)
+        second.saved_tiles.dir=dir.clone()
+        act(mut second,.SaveTiles)
+        assert service_saved_tiles(mut second) && !second.saved_tiles.enabled
+        // A privacy change takes effect without waiting for the resize debounce.
+        let _=persist(mut second,false)
+        owner.width=962.0
+        schedule_save(mut owner)
+        let _=persist(mut owner,true)
+        assert !owner.saved_tiles.enabled && owner.gallery.disk==0
+        assert status_of(join(dir,"thumbnails-v1.bin")).bytes==0
+        let reopened=State {}
+        load_settings(mut reopened,root)
+        assert !reopened.saved_tiles.enabled && reopened.width==962.0
+        act(mut second,.SaveTiles)
+        assert service_saved_tiles(mut second)
+        let _=persist(mut second,true)
+        owner.on_focus=true
+        assert service_saved_tiles(mut owner) && owner.saved_tiles.enabled
+        assert owner.width==962.0
+    }
 }
 
 test "persisted tiles round trip both alpha layouts, check versions and reject retired jobs" {
@@ -64,7 +191,7 @@ test "idle storage gives another window a turn and rejects late completions" {
         let dir=temp.path()
         defer temp.close_quiet()
         let s=State {now_ms:1}
-        s.saved_tiles=TilePreference {enabled:true,file:join(dir,"thumbnails-v1.bin")}
+        s.saved_tiles=TilePreference {enabled:true,dir:dir.clone()}
         resume_saved_tiles(mut s)
         let token=s.gallery.disk
         assert token!=0

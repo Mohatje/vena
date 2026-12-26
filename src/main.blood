@@ -309,8 +309,8 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     configure(mut s,o)
     if o.profile {std.sys.Stdio.eprintln("config_us=${(std.perf.now_ns()-o.start)/1000}")}
     if o.bench { return measure(s.launch) }
-    if s.saved_tiles.enabled {
-        s.saved_tiles.file=prepare_tile_file(cache_root(s.home))
+    if s.settings_file!="" && o.shot=="" {
+        s.saved_tiles.dir=cache_root(s)
         if s.active().grid() {resume_saved_tiles(mut s)}
     }
     if o.profile && o.media {
@@ -335,6 +335,7 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     let status=run_workers(mut s,o,q,q.jobs,q.results,q.looks,q.looked,q.writes,q.done,q.scans,q.thumbs,q.pictures,q.generation,q.host,q.heavy)
     q.release()
     release_workspace(mut s.resume)
+    if s.gallery.disk!=0 {let _=refresh_tile_choice(mut s)}
     if s.gallery.disk!=0 {let _=Native.tiles_close(s.gallery.disk,0)}
     status
 }

@@ -7,9 +7,20 @@ test "portable trial can ignore preferences without saving them" {
         let s=State {}
         configure(mut s,o)
         assert s.settings_file=="" && s.dark && s.width==1000.0
+        assert !s.saved_tiles.enabled && cache_root(s)==""
         schedule_save(mut s)
         assert s.save_at==0
         assert !options(["."]).no_settings
+    }
+}
+
+test "captures and benchmarks never use the profile cache" {
+    provide { Native } {
+        for o in [Options {shot:"frame.png"},Options {bench:true},Options {profile:true,media:true}] {
+            let s=State {}
+            configure(mut s,o)
+            assert s.settings_file=="" && !s.saved_tiles.enabled && cache_root(s)==""
+        }
     }
 }
 
@@ -39,7 +50,7 @@ test "settings round-trip explicit preferences and pins with no navigation histo
         std.sys.write_text(s.settings_file,"damaged")?
         let bad=State {}
         load_settings(mut bad,dir)
-        assert bad.settings_file=="" && bad.problem
+        assert bad.settings_file=="" && bad.problem && !bad.saved_tiles.enabled
         schedule_save(mut bad)
         assert !persist(mut bad,true)
         assert std.sys.Fs.read_text(s.settings_file)?=="damaged"
