@@ -262,10 +262,14 @@ fn number_width(p:Pane) -> f32 { std.num.max(22.0f32,"${p.rows.len()}".len().to_
 fn row_style(p:Pane,i:u64,active:bool,k:Ink) -> ui.Style {
     let selected=p.marked.contains(p.rows[i])
     let here=p.cursor==i
+    // The pane already paints the sheet. Ordinary cells only need a
+    // background on hover or press, even when their edges are fractional.
+    let hit=p.highlighted(i)
     let bg=if selected {k.selected}
-        else if p.highlighted(i) {if here && active {k.hit_cursor} else {k.hit}}
-        else if here { if active {k.cursor} else {k.tool} } else {k.sheet}
-    ui.Style {bg:.Some(bg),hover_bg:.Some(if selected||here { bg } else {k.hover}),pressed_bg:.Some(k.cursor),
+        else if hit {if here && active {k.hit_cursor} else {k.hit}}
+        else if active {k.cursor} else {k.tool}
+    ui.Style {bg:if selected||here||hit {.Some(bg)}else{.None},
+        hover_bg:.Some(if selected||here { bg } else {k.hover}),pressed_bg:.Some(k.cursor),
         radius:0.0,clip_children:true}
 }
 fn detail(s:State,p:Pane,side:u64,i:u64,mut v:ui.View<Msg>,k:Ink,m:Layout,plan:DetailPlan) {
