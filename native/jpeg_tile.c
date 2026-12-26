@@ -251,7 +251,11 @@ static int header(Frame *f, const uint8_t *p,size_t n) {
     for (unsigned j=0;j<f->n;j++) {
         Component *c=f->c+j;
         c->blocks=at;
-        at+=c->width*c->height*c->terms*c->terms;
+        // For each component the DC scan writes every block once. Zero
+        // unfilled AC slots together instead of a dynamic clear per block.
+        const size_t count=c->width*c->height*c->terms*c->terms;
+        if (c->terms>1) memset(at,0,count*sizeof(*at));
+        at+=count;
     }
     return 1;
 }
@@ -385,7 +389,6 @@ static int first_ac(Frame *f,Component *c,Reader *r,const Table *t,
 // removing sampling, restart and progressive checks from the inner loop.
 FORCE_INLINE int baseline_block(Reader *r,Component *c,int16_t *v,const uint8_t *q,unsigned m) {
     if (!read_dc(r,c->dc,&c->previous)) return 0;
-    if (m>1) memset(v,0,m*m*sizeof(int16_t));
     *v=c->previous;
     return m==1 ? skip_ac(r,c->ac,1) : read_low(r,c,q,v,m);
 }
@@ -438,6 +441,29 @@ static __attribute__((noinline)) int scan_camera(Frame *f,Reader *input) {
     return scan_subsampled(f,input,f->c[0].sy,f->interval);
 }
 
+// No chroma subsampling. All three components advance exactly one
+// block per MCU and use the same coefficient width. Restart each
+// interleaved chunk at its own boundary, including the common row interval.
+static __attribute__((noinline)) int scan_444(Frame *f,Reader *input) {
+    Reader reader=*input;
+    const unsigned m=f->c[0].terms;
+    Component *l=f->c,*u=l+1,*v=l+2;
+    const uint8_t *lq=f->q[l->quant],*uq=f->q[u->quant],*vq=f->q[v->quant];
+    unsigned stride=m*m,count=f->rows*f->cols*stride;
+    unsigned restart=0,chunk=f->interval?f->interval*stride:count;
+    for (unsigned start=0;start<count;start+=chunk) {
+        if (start && !resume_scan(f,&reader,&restart)) return 0;
+        unsigned limit=count-start>chunk?start+chunk:count;
+        for (unsigned k=start;k<limit;k+=stride) {
+            if (!baseline_block(&reader,l,l->blocks+k,lq,m) ||
+                !baseline_block(&reader,u,u->blocks+k,uq,m) ||
+                !baseline_block(&reader,v,v->blocks+k,vq,m)) return 0;
+        }
+    }
+    *input=reader;
+    return reader.count<=7;
+}
+
 static int scan(Frame *f,const uint8_t *p,unsigned n,Reader *r) {
     if (!f->n || n<6 || n!=4+2*p[0] || p[0]<1 || p[0]>f->n) return 0;
     unsigned ss=p[n-3], se=p[n-2], ah=p[n-1]>>4, al=p[n-1]&15;
@@ -477,6 +503,8 @@ static int scan(Frame *f,const uint8_t *p,unsigned n,Reader *r) {
         }
         c->previous=0;
     }
+    if (!f->progressive && f->n==3 && f->c[0].sx==1 && f->c[0].sy==1)
+        return scan_444(f,r);
     if (!f->progressive && f->n==3 && f->c[0].sx==2) {
         if (!f->interval && f->c[0].sy==2) return scan_420(f,r);
         return scan_camera(f,r);
@@ -506,7 +534,6 @@ static int scan(Frame *f,const uint8_t *p,unsigned n,Reader *r) {
                             if (!read_dc(r,c->dc,&c->previous)) return 0;
                             int dc=c->previous*(1<<al);
                             if (dc< -2048 || dc>2047) return 0;
-                            if (stride>1) memset(v,0,stride*sizeof(int16_t));
                             *v=dc;
                             if (!f->progressive && !read_low(r,c,f->q[c->quant],v,c->terms)) return 0;
                         }
@@ -659,6 +686,45 @@ FORCE_INLINE void convert_row(const int16_t *row,unsigned n,V4 *temp) {
     }
 }
 
+typedef float V8 __attribute__((vector_size(32),aligned(4)));
+typedef int16_t S8 __attribute__((vector_size(16)));
+// A one- or two-term block leaves most of a vector empty. Pack independent
+// scanlines into the same vector, repeating a valid line at the lower edge.
+// Reduce in the same four groups for both the portable and AVX2 builds.
+FORCE_INLINE void horizontal_small(Component *c,Tap *tap,float *buf,unsigned w,unsigned ny,
+                                   unsigned m,float scale,V8 *temp) {
+    const unsigned lines=8/m,stride=c->width*m*m;
+    for (unsigned y=0;y<ny;y+=lines) {
+        const int16_t *src[8];
+        for (unsigned i=0;i<lines;i++) src[i]=c->blocks+stride*(y+i<ny?y+i:y);
+        for (unsigned k=0;k<c->width*m;k++) {
+            S8 p;
+            for (unsigned i=0;i<lines;i++) {
+                for (unsigned j=0;j<m;j++) p[i*m+j]=src[i][k*m+j];
+            }
+            temp[k]=__builtin_convertvector(p,V8);
+        }
+        for (unsigned x=0;x<w;x++) {
+            Tap t=tap[x];
+            const V8 *p=temp+t.first*m;
+            unsigned k=0;
+            V8 a0={0},a1={0},a2={0},a3={0};
+            for (;k+4<=t.n;k+=4) {
+                a0+=t.weights[k]*p[k];
+                a1+=t.weights[k+1]*p[k+1];
+                a2+=t.weights[k+2]*p[k+2];
+                a3+=t.weights[k+3]*p[k+3];
+            }
+            V8 a=a0+a1+a2+a3;
+            for(;k<t.n;k++) a+=t.weights[k]*p[k];
+            a*=scale;
+            for (unsigned i=0;i<8;i++) {
+                if (y+i/m<ny) buf[(y*m+i)*w+x]=a[i];
+            }
+        }
+    }
+}
+
 // One vector per horizontal frequency. Keep the four sums separate
 // until the end to preserve the reduction order.
 FORCE_INLINE void horizontal4(Component *c,Tap *tap,float *buf,unsigned w,unsigned ny,float scale,V4 *temp) {
@@ -707,26 +773,6 @@ FORCE_INLINE void horizontal6(Component *c,Tap *tap,float *buf,unsigned w,unsign
     }
 }
 
-FORCE_INLINE void horizontal(Component *c,Tap *tap,float *buf,unsigned w,unsigned ny,unsigned m,float scale) {
-    for(unsigned y=0;y<ny;y++) {
-        const int16_t *row=c->blocks+c->width*y*m*m;
-        for(unsigned x=0;x<w;x++) {
-            Tap t=tap[x];
-            const int16_t *p=row+t.first*m*m;
-            float acc[2]={0};
-#ifdef __clang__
-#if !__has_feature(address_sanitizer)
-#pragma clang loop vectorize(enable) vectorize_width(4) interleave_count(1)
-#endif
-#endif
-            for(unsigned k=0;k<t.n;k++) {
-                for(unsigned i=0;i<m;i++) acc[i]+=p[k*m+i]*t.weights[k];
-            }
-            for(unsigned i=0;i<m;i++) buf[(y*m+i)*w+x]=acc[i]*scale;
-        }
-    }
-}
-
 // Filter weights depend only on image geometry. Common aspect ratios recur
 // across hundreds of tiles. Bound memory, and never wait for another reader.
 typedef struct {
@@ -770,17 +816,17 @@ FORCE_INLINE int resample(Frame *f,unsigned j,unsigned w,unsigned h,float *plane
     Component *c=f->c+j;
     unsigned dx=f->c[0].sx/c->sx,dy=f->c[0].sy/c->sy, m=c->terms;
     unsigned nx=(f->sw+dx*8-1)/(dx*8),ny=(f->sh+dy*8-1)/(dy*8);
-    // Temporary vertical frequencies, scratch for either axis and, when
-    // keeping four or six terms, one converted row including padded blocks.
+    // Temporary vertical frequencies, scratch for either axis, and
+    // converted coefficients for one group of rows including padding.
     size_t scratch=(w*ny+7*(nx+ny+w+h))*m;
-    size_t extra=m>=4?c->width*m*m:0;
+    size_t extra=m>=4?c->width*m*m:8*c->width*m;
     float *buf=malloc((scratch+extra)*sizeof(float));
     if(!buf) return 0;
     Tap taps[384];
     float q=.125f*(m==1?f->q[c->quant][0]:1);
     Axis xaxis=get_axis(f->sw,w,dx,m,taps,buf+w*ny*m);
-    if (m==1) horizontal(c,xaxis.taps,buf,w,ny,1,q);
-    if (m==2) horizontal(c,xaxis.taps,buf,w,ny,2,q);
+    if (m==1) horizontal_small(c,xaxis.taps,buf,w,ny,1,q,(V8*)(buf+scratch));
+    if (m==2) horizontal_small(c,xaxis.taps,buf,w,ny,2,q,(V8*)(buf+scratch));
     if (m==4) horizontal4(c,xaxis.taps,buf,w,ny,q,(V4*)(buf+scratch));
     if (m==6) horizontal6(c,xaxis.taps,buf,w,ny,q,(V4*)(buf+scratch));
     release_axis(xaxis);

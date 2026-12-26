@@ -54,8 +54,35 @@ def load_decoder(library):
     return decode
 
 
+def restarts(decode):
+    # A full-color camera JPEG can restart its three DC predictors at
+    # every row. Vary that interval without changing any coefficients.
+    rng = random.Random(1471)
+    photo = Image.frombytes("RGB", (81, 57), rng.randbytes(81*57*3))
+    photo = photo.resize((1031, 773), Image.Resampling.BICUBIC)
+    row = (photo.width+7)//8
+    for target in ((48, 36), (96, 72), (256, 192)):
+        expected = None
+        cap = 4*target[0]*target[1]
+        pixels = ctypes.create_string_buffer(cap)
+        for period in (0, 1, 23, row, row*2, 65535):
+            stream = BytesIO()
+            photo.save(stream, "JPEG", quality=89, subsampling=0, optimize=True,
+                       restart_marker_blocks=period)
+            data = stream.getvalue()
+            assert decode(data, len(data), *photo.size, *target, pixels, cap)
+            if expected is None:
+                expected = pixels.raw
+            assert pixels.raw == expected, (period, target)
+            if 0 < period <= row*2:
+                at = data.index(b"\xff\xd0", data.index(b"\xff\xda"))
+                for damaged in (data[:at+1], data[:at+1]+b"\xd1"+data[at+2:]):
+                    assert not decode(damaged, len(damaged), *photo.size, *target, pixels, cap)
+
+
 def test(library, portable=None):
     decode = load_decoder(library)
+    restarts(decode)
 
     def render(item, decoder=decode):
         data, dimensions, reference, label = item
@@ -76,6 +103,7 @@ def test(library, portable=None):
     expected = list(map(render, items))
     if portable:
         fallback = load_decoder(portable)
+        restarts(fallback)
         assert [render(item, fallback) for item in items] == expected
         print(f"Checked {len(items)} JPEGs against the portable reconstruction path.")
     # Concurrent workers use independent Huffman tables and share only

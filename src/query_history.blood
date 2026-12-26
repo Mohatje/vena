@@ -3,9 +3,13 @@ namespace vena
 // A short-lived record of the last complete search. A single subscription
 // covers the whole subtree, from before the first read through the next query.
 // No persistent index, speculative I/O, or watchers per directory.
+struct WatchedName {
+    file:Entry
+    mask:u64
+}
 struct SearchBlock {
     rel:str = ""
-    entries:Vec<Entry> = []
+    entries:Vec<WatchedName> = []
     bytes:u64 = 0
     mask:u64 = 0
 }
@@ -72,12 +76,14 @@ priv fn byte_mask(value:str) -> u64 {
     mask
 }
 
-fn SearchBlock.keep(mut block:SearchBlock,name:str,key:str,meta:Meta) {
+fn SearchBlock.keep(mut block:SearchBlock,move name:str,move key:str,meta:Meta) {
     // Bound a worker's transient storage as well as the completed tree.
     if block.bytes>131072 {return}
-    block.bytes+=96+name.len()+key.len()
-    block.mask|=byte_mask(key)
-    block.entries.push(Entry {name:name.clone(),key:key.clone(),flags:meta.flags,bytes:meta.bytes,stamp:meta.stamp})
+    block.bytes+=104+name.len()+key.len()
+    let mask=byte_mask(key)
+    block.mask|=mask
+    let file=Entry {name,key,flags:meta.flags,bytes:meta.bytes,stamp:meta.stamp}
+    block.entries.push(WatchedName {mask,file})
 }
 
 fn SearchTree.append(mut tree:SearchTree,move block:SearchBlock,rel:str) -> bool {
@@ -105,10 +111,14 @@ fn recent_search(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
     for block in job.tree.blocks {
         if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return reply}
         if (mask&block.mask)!=mask {continue}
-        for e in block.entries {
+        // Reject names without touching their string buffers. Distinct bytes
+        // can set the same bit, so a candidate still needs the exact check.
+        for candidate in block.entries {
+            if (mask&candidate.mask)!=mask {continue}
+            let e=candidate.file
             if !matches_query(terms,e.key) {continue}
-            let entry=e.clone()
-            if block.rel!="" {entry.name=join(block.rel,e.name)}
+            let entry=Entry {name:join(block.rel,e.name),key:e.key.clone(),
+                bytes:e.bytes,stamp:e.stamp,flags:e.flags}
             reply.listing.files.push(move entry)
             if job.early && reply.listing.files.len()==64 {
                 send_early(job,reply.listing.files,output,host.load(.Acquire))

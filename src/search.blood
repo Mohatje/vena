@@ -36,8 +36,13 @@ fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
         if name=="" {page.invalid+=1;continue}
         if (m.flags&13)==1 {page.folders.push(join(rel,name))}
         let key=lower(name)
-        if save {page.block.keep(name,key,m)}
-        if !matches_query(terms,key) {continue}
+        // Most entries miss a narrow query. Move their names straight into
+        // the watched listing. Only results also need a copy for display.
+        if !matches_query(terms,key) {
+            if save {page.block.keep(move name,move key,m)}
+            continue
+        }
+        if save {page.block.keep(name.clone(),key.clone(),m)}
         // Sort and find by the displayed filename. Keep the path on the entry.
         if rel!="" {name=join(rel,name)}
         page.found.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})

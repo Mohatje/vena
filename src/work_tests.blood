@@ -344,6 +344,43 @@ test "follow-up searches cover descendants, Unicode and renames only while the w
     }
 }
 
+test "a repeated search verifies colliding masks, suffixes and original paths" {
+    provide { Native } {
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let tree=SearchTree {folders:2}
+        let here=SearchBlock {}
+        let below=SearchBlock {}
+        // '1' and 'q' use the same bit. The masks also ignore order
+        // and multiplicity, so these must pass through the real matcher.
+        here.keep("1É.PNG","1é.png",Meta {bytes:13,stamp:17})
+        here.keep("qé.png.bak","qé.png.bak",Meta {})
+        here.keep("éq.png","éq.png",Meta {})
+        below.keep("QÉ.png","qé.png",Meta {bytes:29,stamp:31,flags:4})
+        below.keep("QÉ.md","qé.md",Meta {})
+        assert here.entries[0].mask==below.entries[0].mask
+        assert tree.append(move here,"")
+        assert tree.append(move below,"Data")
+        q.scans.left.store(1,.Release)
+        for word in ["qé *.PNG","1é *.png","qéqé","*.gif"] {
+            let job=Work {id:1,path:"",search:word.clone(),order:Sort {},tree:move tree}
+            let hit=recent_search(job,q.scans.left,q.scans,q.results,q.host)
+            tree=move job.tree
+            if word=="qé *.PNG" {
+                assert hit.listing.files.len()==1
+                let e=hit.listing.files[0]
+                assert e.name==join("Data","QÉ.png") && e.key=="qé.png"
+                assert e.bytes==29 && e.stamp==31 && e.link()
+            } else if word=="1é *.png" {
+                assert hit.listing.files.len()==1
+                let e=hit.listing.files[0]
+                assert e.name=="1É.PNG" && e.bytes==13 && e.stamp==17 && !e.link()
+            } else {assert hit.listing.files.is_empty()}
+        }
+    }
+}
+
 test "over-budget searches immediately discard the partial record" {
     for cap in [0u64,1u64,2u64] {
         let tree=SearchTree {}
