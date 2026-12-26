@@ -1,6 +1,6 @@
-# Performance preview
+# Performance in Vena 0.6.0
 
-This is a development build based on 0.5.0. The comparison below uses the ordinary Windows x64 executable with the default decoders. You do not need the optional Media build to try it.
+The tests here use the standard Windows x64 build and its default decoders. You can [time your own folder](#time-a-folder-on-your-own-pc) with the installed app.
 
 ## What to try
 
@@ -12,9 +12,32 @@ This is a development build based on 0.5.0. The comparison below uses the ordina
 
 ## What the timer measured
 
-On one Windows 11 PC, the preview used for the film (commit `811a3c7`) generated and drew **50,000 fresh thumbnails in 6.89 seconds**. The same test took **20.20 seconds** on 0.5.0. Each result is the median of seven measured visits in alternating order after one uncounted visit per build. All fourteen visits finished 1,042 pages and covered 50,000 distinct files with zero missing cells and zero icon fallbacks.
+A Windows development build for 0.6.0 generated and drew **50,000 fresh thumbnails in 6.11 seconds** on a Ryzen 7 7800X3D with an RTX 3090 and 64 GB of RAM. The same test took **19.49 seconds** on 0.5.0. These timings come from commit [`1daf087`](https://github.com/Mohatje/vena/commit/1daf087c514fb0f6faefaa899229e9a6f0b5fceb), before the final fixes to overlapping page turns and repeat searches. The [raw trials](https://github.com/Mohatje/vena/blob/v0.6.0/tests/results/0.6.0-windows.csv) include executable hashes. Performance varies with hardware, file sizes, codecs and storage.
 
-| Windows 11 on Ryzen 7 7800X3D, RTX 3090, 64 GB RAM | 0.5.0 | Preview |
+| Windows 11 · warm OS file cache · saved thumbnails off | 0.5.0 | 378f95d | 1daf087 |
+| --- | ---: | ---: | ---: |
+| 1200 × 750 · first picture | 11.21 ms | 16.80 ms | 13.81 ms |
+| First 48 filled | 65.91 ms | 58.40 ms | 49.35 ms |
+| All 1,042 pages | 19.491 s | 6.295 s | 6.114 s |
+| 3840 × 2160 · first picture | 41.58 ms | 16.95 ms | 17.18 ms |
+| First 675 filled | 257.71 ms | 118.13 ms | 104.00 ms |
+| All 75 pages | 18.316 s | 6.649 s | 6.438 s |
+| 1200 × 750 · scroll frame p95 | 3.04 ms | 8.63 ms | 5.78 ms |
+| 3840 × 2160 · scroll frame p95 | 13.74 ms | 11.28 ms | 11.15 ms |
+
+Each column shows medians of six visits per size and workload after one warm-up per build. Every visit started a new process. For all 36 timed full visits, the app decoded every file once with zero missing cells, fallbacks or discarded replies. The first picture and some early scroll frames took longer in the small window while Vena could still be drawing in software. A complete screen arrived sooner at both sizes. The last two rows come from a separate 120-step wheel test. A step ends after drawing and readback, even if some thumbnails are still loading.
+
+The clock for a full visit starts when an open window navigates to the folder. It includes listing, sorting, decoding and drawing, and stops when the last complete page is read back from the graphics device. The hidden 1200 × 750 window had an inspector and 48 tiles with 96 × 56 pixel thumbnail bounds. The 4K run used a fixed offscreen surface. In the smaller window 0.5.0 used 13 readers and both newer builds used 14. At 4K all three used 14. The last page overlaps a few cells of the previous one. Startup, process teardown and the monitor refresh interval are outside the clock.
+
+The library contains about 12.55 GB of generated media on local storage. All 50,000 SHA-256 digests are different. The files are 40,000 JPEGs, 7,000 PNGs, 2,500 WebP images and 500 short H.264 clips.
+
+In the CSV, `r05` is 0.5.0, `c21` is `378f95d` and `c22` is `1daf087`. Trial zero is the warm-up. `walk_mixed` and `walk_grid4k` are full visits. `mixed` and `grid4k` are the wheel tests. The two other cases use a separate 64-image folder. Run `python tests/check_report.py` to verify coverage and recompute the table.
+
+## Earlier seven-run comparison
+
+In an earlier session on the same PC, commit `811a3c7` generated and drew **50,000 fresh thumbnails in 6.89 seconds**. The same test took **20.20 seconds** on 0.5.0. Each result is the median of seven measured visits in alternating order after one uncounted visit per build. All fourteen visits finished 1,042 pages and covered 50,000 distinct files with zero missing cells and zero icon fallbacks.
+
+| Windows 11 on Ryzen 7 7800X3D, RTX 3090, 64 GB RAM | 0.5.0 | 811a3c7 |
 | --- | ---: | ---: |
 | Complete visit with saved thumbnails disabled | 20.204 s | 6.893 s |
 | Slowest of the seven complete visits | 20.518 s | 7.654 s |
@@ -24,13 +47,11 @@ On one Windows 11 PC, the preview used for the film (commit `811a3c7`) generated
 | First rows from app startup with 1,000 entries, nine runs | 263.4 ms | 73.8 ms |
 | 4K gallery scroll p95, median of seven runs | 15.05 ms | 12.97 ms |
 
-The library has 40,000 JPEGs, 7,000 PNGs, 2,500 WebP images and 500 short H.264 clips. It contains about 12.55 GB of generated media on local storage. All 50,000 SHA-256 digests are different. The OS file cache was warm. A cold drive, network share, different image sizes, other encodings or a different computer can give very different results.
-
-The clock starts at navigation in an open app and stops after the last complete page is read back from the graphics device. The test uses a hidden 1200 × 750 window, 48 visible tiles, 96 × 56 pixel bounding boxes, an inspector and the app's normal workers. It waits for real thumbnails before advancing the viewport. On the test PC, 0.5.0 used 13 thumbnail readers and the film build used 14. With both builds limited to 13 readers in a separate check, the medians were 19.96 and 7.14 seconds. The last page overlaps a few cells of the previous one. There is no artificial display delay. This measures a full traversal, independent of how fast someone can press Page Down. Startup, process teardown and a monitor's refresh interval are outside this clock.
+This comparison used the same folder and 1200 × 750 layout, with a warm OS file cache. A separate check limited both builds to 13 thumbnail readers and produced medians of 19.96 and 7.14 seconds.
 
 With a separate private cache and one population run, the next seven new processes took a median of **2.02 seconds** per complete visit. All 50,000 thumbnails came from that cache each time. This mode uses additional disk space and is optional. Only compare fresh generation times when saved pixels are disabled on both sides.
 
-## Changes since the film
+## Changes after the first measurement
 
 When you open a photo grid on Windows, Vena can start loading pictures while it measures the filenames. With four or more readers and no visible tiles already in memory, it gives the first picture a chance to appear in the first frame. The requested wait fits in a one millisecond budget that includes dispatch and label measurement. Scrolling, paging and resizing the current grid skip that wait.
 
@@ -65,10 +86,10 @@ The older [release measurements](validation.md#thumbnails) used a different sess
 
 ## Time a folder on your own PC
 
-On Windows you can use the PowerShell helper in the source checkout. Pass your preview executable and a flat folder of local files. The helper does one warm-up, then runs the requested number of measured visits. Each visit opens a new process with saved thumbnails disabled. No Python modules are required.
+On Windows you can use the PowerShell helper in the source checkout. Pass the path to your installed or portable executable and a flat folder of local files. The helper does one warm-up, then runs the requested number of measured visits. Each visit opens a new process with saved thumbnails disabled. No Python modules are required.
 
 ```powershell
-.\scripts\Measure-Vena.ps1 -Folder "D:\Pictures\Album" -App .\out\preview\Vena.exe -Runs 5 -Csv .\album.csv
+.\scripts\Measure-Vena.ps1 -Folder "D:\Pictures\Album" -App "$env:LOCALAPPDATA\Vena\Vena.exe" -Runs 5 -Csv .\album.csv
 ```
 
 Add `-FourK` for a 3840 × 2160 offscreen target. The regular 1200 × 750 mode needs a desktop large enough for that window. Omit `-Csv` for console output only. An existing CSV is never overwritten. The CSV includes a hash of the executable and no paths. The operating system or a codec may maintain its own cache.
@@ -86,7 +107,7 @@ powershell.exe -NoProfile -File scripts/build.ps1 -Output out/preview/Vena.exe
 python tests/measure_media.py out/preview/Vena.exe .local/fixtures/media-50000/Library --walk --strict --trace --runs 7 --csv out/preview/visit.csv
 ```
 
-For a paired comparison, put the [0.5.0 release](https://github.com/Mohatje/vena/releases/tag/v0.5.0) executable in `out/release/Vena.exe`. The driver records executable hashes, trial order, raw counters and each warm-up. It rejects missing or unsupported cells.
+For a paired comparison, put the [0.5.0 release](https://github.com/Mohatje/vena/releases/tag/v0.5.0) executable in `out/release/Vena.exe`. The driver records executable hashes, trial order, raw counters and each warm-up. It rejects missing or unsupported cells. For the six-run comparison above, use `--rounds 6` for both window sizes. For a third build, add another `--build label=path`.
 
 ```powershell
 python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Vena.exe --cases walk_mixed --warmup 1 --rounds 7 --output out/preview/paired.csv

@@ -206,9 +206,56 @@ def verify_windows_trials(version, check_guide=True):
     return results
 
 
+def verify_gallery_trials():
+    """Recompute the Windows table for 0.6.0 from the three measured builds."""
+    labels = ("r05", "c21", "c22")
+    samples, binaries = {}, {}
+    with (HERE/"results/0.6.0-windows.csv").open(newline="", encoding="utf-8") as file:
+        for record in csv.DictReader(file):
+            case, label = record["case"], record["label"]
+            digest = record["sha256"]
+            assert label in labels and len(digest) == 64
+            assert binaries.setdefault(label, digest) == digest
+            trial = int(record["trial"])
+            runs = samples.setdefault((case, label), {})
+            assert trial not in runs
+            v = runs[trial] = json.loads(record["values"])
+            grid = case.removeprefix("walk_")
+            visible = 675 if grid == "grid4k" else 48
+            count = 64 if grid == "screens" else 50000
+            assert v["entries"] == count and v["visible"] == v["shown"] == visible
+            assert v["failed"] == v["fallback"] == v.get("disk_hits", 0) == v.get("disk_writes", 0) == 0
+            if case.startswith("walk_"):
+                assert v["covered"] == v["decoded"] == count
+                assert v["pages"] == (count + visible - 1) // visible
+                assert v["videos"] == (0 if grid == "screens" else 500)
+                assert v["missing_cells"] == v["discarded"] == 0
+            else:
+                frames = json.loads(record["frames"])
+                assert v["end_failed"] == 0 and v["frames"] == len(frames) == 120
+                assert v["scroll_p95_us"] == sorted(frames)[113]
+    assert len(set(binaries.values())) == len(labels)
+    cases = {"mixed", "grid4k", "screens", "walk_mixed", "walk_grid4k", "walk_screens"}
+    assert set(samples) == {(case, label) for case in cases for label in labels}
+    assert all(set(runs) == set(range(7)) for runs in samples.values())
+
+    metrics = [(case, key, digits) for case in ("walk_mixed", "walk_grid4k")
+               for key, digits in (("first_picture_us", 2), ("viewport_us", 2), ("elapsed_us", 3))]
+    metrics.extend((case, "scroll_p95_us", 2) for case in ("mixed", "grid4k"))
+    guide = (HERE.parent/"docs/preview.md").read_text(encoding="utf-8")
+    table = guide.split("## What the timer measured", 1)[1].split("\n## ", 1)[0]
+    rows = [line for line in table.splitlines() if line.startswith("| ")][2:]
+    for row, (case, key, digits) in zip(rows, metrics, strict=True):
+        expected = [display(key, median(samples[case, label][i][key] for i in range(1, 7)), digits)
+                    for label in labels]
+        assert row.endswith("| " + " | ".join(expected) + " |"), (row, expected)
+    print("Verified Windows 0.6.0 gallery coverage, frame times and published medians")
+
+
 if __name__=="__main__":
     verify_windows_trials("0.4.0")
     verify_windows_trials("0.5.0")
+    verify_gallery_trials()
     version = (HERE.parent/"VERSION").read_text(encoding="ascii").strip()
     report = HERE.parent/"benchmarks"/(version+".zip")
     if not report.is_file():

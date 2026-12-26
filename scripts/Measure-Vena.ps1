@@ -83,7 +83,7 @@ function Invoke-VenaVisit {
     }
     foreach ($key in 'entries','pages','covered','last','view_width','view_height','shown_cells','missing_cells',
                       'decoded','fallback','elapsed_us','viewport_us','first_picture_us','disk_hits','disk_writes') {
-        if (!$values.ContainsKey($key)) { throw "Missing $key. Use the supplied preview build." }
+        if (!$values.ContainsKey($key)) { throw "Missing $key. Use Vena 0.6.0 or later." }
     }
     if ($values.view_width -ne $width -or $values.view_height -ne $height) {
         throw 'The desktop changed the window size. Try -FourK for a fixed offscreen surface.'

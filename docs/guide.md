@@ -105,7 +105,7 @@ Vena uses `thumbnails-v1.bin` under `%LOCALAPPDATA%\Vena` on Windows, `~/Library
 
 For a 4K JPEG, a grid cell may need only the average of each 8 × 8 block. Vena uses more detail for smaller reductions. It can also use camera previews inside JPEG, DNG, NEF, NRW, ARW, SR2, CR2, CR3, RAF, RW2 and ORF files. A RAW tile shows how the camera rendered the scene. The camera, its settings and the embedded preview determine whether one is available. The file stays untouched.
 
-The standard Windows build uses Windows media services. The optional **Media** preview adds a local decoder for H.264 clips in supported containers. Extract its entire ZIP before opening `Vena.exe`. The `VenaVideo` folder must stay beside it to use the extra decoder. Long runs of similar HD clips can use an NVIDIA GPU and extra memory. To use the adapter on the CPU only, set `VENA_VIDEO_CPU=1` before starting Vena. [Build details](build.md#optional-windows-media-build) · [Earlier format limits](performance.md#media-support)
+The standard Windows build uses Windows media services. The optional **Media** build is available from source and adds a local decoder for H.264 clips in supported containers. Extract its entire ZIP before opening `Vena.exe`. The `VenaVideo` folder must stay beside it to use the extra decoder. Long runs of similar HD clips can use an NVIDIA GPU and extra memory. To use the adapter on the CPU only, set `VENA_VIDEO_CPU=1` before starting Vena. [Build details](build.md#optional-windows-media-build) · [Earlier format limits](performance.md#media-support)
 
 ## Transfer history
 

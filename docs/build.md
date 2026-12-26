@@ -110,7 +110,7 @@ Use `--fixed-viewport` with `--bench-library` to request an offscreen surface at
 
 Run `python tests/navigation.py` to replay path selection, drag edits, error recovery, folder switching, marked items, restart scenarios and dense thumbnail scrolling. The driver uses its own temporary folders and settings. Add `--frames out/gallery` for four sample screenshots. For Windows software rendering set `$env:BLOOD_UI_FORCE_WARP='1'` before the run. On Windows, use `python tests/desktop.py` to check native resizing, hover transitions and Windows shortcuts through the real window message loop.
 
-For the preview's benchmark commands see [performance preview](preview.md). For released trials and diagnostic builds see [validation](validation.md#repeat-the-checks). For the earlier paired measurements, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
+To benchmark 0.6.0, see [gallery performance](preview.md). For earlier trials and diagnostic builds see [validation](validation.md#repeat-the-checks). For the earlier paired measurements, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
 
 ## Packaging
 
