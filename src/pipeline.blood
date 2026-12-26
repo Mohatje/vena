@@ -19,7 +19,7 @@ linear struct Pipeline {
     serial:bool
 }
 fn tile_capacity(readers:u64) -> u64 {
-    if std.os.windows() && readers>=8 {TILE_DENSE}else{TILE_BOOT}
+    if std.os.windows() && readers>=8 {TILE_RESTORE}else{TILE_BOOT}
 }
 fn Pipeline.new(serial:bool,readers:u64=0) -> Pipeline {
     let capacity=tile_capacity(readers)

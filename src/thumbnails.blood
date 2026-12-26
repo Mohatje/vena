@@ -8,6 +8,9 @@ const TILE_BOOT:u64 = 64
 // A single 4K screen can show 750 small thumbnails. Let decoders keep
 // working during a GPU upload without queuing an entire page.
 const TILE_DENSE:u64 = 192
+// Only a run of successful disk restores can open the larger queue.
+// A 1x tile is at most 96 × 56 RGBA pixels, or under 16 MiB per 768.
+const TILE_RESTORE:u64 = 768
 const TILE_HEAVY:u64 = 4
 
 struct Thumbnail {
@@ -75,6 +78,7 @@ struct Gallery {
     extra:Vec<Strip> = []
     pack:bool = false
     wide_pages:bool = false
+    restored_run:u64 = 0
     parked_until:u64 = 0
     order:Vec<Thumbnail> = []
     wanted:Set<str> = Set.new()
@@ -242,6 +246,8 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
     if reply.kind is .Video {g.videos+=1;g.video_us+=reply.elapsed}
     if reply.frame.pixels.is_empty() {g.misses+=1}
     if !g.wanted.contains(reply.key) || g.cache.contains(reply.key) {g.dropped+=1;return}
+    if reply.restored {g.restored_run=std.num.min(TILE_BOOT,g.restored_run+1)}
+    else {g.restored_run=0}
     // Prefetch runs before the window reports its scale. A 2x result can
     // supply a 1x cell too without reopening or decoding the original.
     let limit_w=TILE_W_PX/2*reply.factor
@@ -359,6 +365,9 @@ fn Gallery.lead_row(mut g:Gallery,first:u64,last:u64,cols:u64) {
     g.reverse_prefix(count)
 }
 
+fn Gallery.restoring(g:Gallery) -> bool {
+    g.disk!=0 && g.restored_run>=TILE_BOOT
+}
 fn Gallery.dispatch_limit(g:Gallery,readers:u64,now:u64) -> u64 {
     // Limit stale work while moving. Clear the limit even when the last
     // wheel event is the final input, so the remaining files fill normally.
@@ -367,7 +376,10 @@ fn Gallery.dispatch_limit(g:Gallery,readers:u64,now:u64) -> u64 {
     // video grid. The first video reply (including a miss) lifts this limit.
     if std.os.windows() && readers>=8 && g.foreground>=4 && g.videos==0 &&
         g.order[0].kind is .Video && g.order[1].kind is .Video {return 8}
-    if g.wide_pages && readers>=8 && g.foreground>=80 && g.last_scroll==0 {return TILE_DENSE}
+    if g.wide_pages && readers>=8 && g.foreground>=80 && g.last_scroll==0 {
+        if g.restoring() {return TILE_RESTORE}
+        return TILE_DENSE
+    }
     if g.order.len()>g.foreground+24 && readers>=8 {return TILE_BOOT}
     TILE_QUEUE
 }
@@ -416,6 +428,7 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     g.extra.clear()
     g.pack=false
     g.wide_pages=false
+    if !recent || s.split() || g.signature=="" {g.restored_run=0}
     if g.signature=="" {
         g.last_snapshot=0
         g.direction=0
@@ -527,11 +540,15 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
         // short steps need just a few rows. Keep the opposite margin at
         // one row, and reset on a reversal or when the watch goes away.
         let paging=direction!=0 && direction==g.direction
+        if !g.wide_pages || direction==0 || (g.direction!=0 && !paging) {g.restored_run=0}
         let dense=g.pack && !videos
         let rolling=sweep!=0 && sweep==g.last_scroll && (dense || elapsed<55000000) && s.watches[side].handle!=0
         // A wide grid can overlap the next page with the last rows of
         // this one. Require two same-direction page turns and a live watch.
-        let ahead=if paging && g.wide_pages {256u64}
+        // Saved pixels arrive fast enough to fill a page while the GPU
+        // draws the last one. A miss restores the normal decode budget.
+        let ahead=if paging && g.wide_pages && g.restoring() {std.num.min(page,TILE_RESTORE)}
+        else if paging && g.wide_pages {256u64}
         else if paging {
             if elapsed<100000000 {std.num.min(page*2,96u64)}else{std.num.min(page,64u64)}
         } else if rolling && dense {std.num.min(m.cols*PACK_ROWS,120u64)}
@@ -718,6 +735,7 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         let plan=std.mem.replace(mut s.gallery,Gallery {})
         if scale!=plan.scale && plan.epoch!=0 {plan.refresh+=1;plan.captions.clear()}
         plan.scale=scale
+        if q.readers<8 {plan.restored_run=0}
         plan.prepare(s,move signature)
         plan.prepare_labels(s,sh)
         // A short wheel step can leave one old decode behind a full queue
@@ -755,7 +773,7 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         s.gallery.parked_until=0
     }
     if !s.gallery.busy() {return changed}
-    for _i in 0..TILE_DENSE {
+    for _i in 0..TILE_RESTORE {
         if q.pictures.try_recv() is .Ok(reply) {s.gallery.receive(move reply)}
         else {break}
     }

@@ -301,6 +301,53 @@ test "dense pages keep visible jobs first and stop reading ahead on jumps and re
     assert !g.wide_pages && g.dispatch_limit(14,t)<=TILE_BOOT
 }
 
+test "only current saved tiles unlock the dense restore queue and one page of lookahead" {
+    let s=State {width:3840.0,height:2160.0,peek:false}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(8192),false)
+    act(mut s,.Grid)
+    s.watches[0].handle=1
+    let m=layout(s,true)
+    let page=m.cols*m.lines
+    let g=Gallery {scale:1,disk:9}
+    let t=1000000000u64
+    g.prepare_at(s,grid_signature(s),t)
+    g.receive(Produced {key:"old",restored:true,frame:green_picture()})
+    assert g.restored_run==0
+    for i in 0..TILE_BOOT {
+        assert !g.restoring()
+        g.receive(Produced {key:g.order[i].key.clone(),restored:true,frame:green_picture()})
+    }
+    assert g.restoring()
+    assert g.dispatch_limit(4,t)==TILE_QUEUE
+    if std.os.windows() {assert g.dispatch_limit(14,t)==TILE_RESTORE}
+    g.disk=0
+    assert !g.restoring()
+    g.disk=9
+    for step in 1..3u64 {
+        s.tabs[0].panes[0].top=step*page
+        g.drawn=g.visible
+        g.dirty=false
+        t+=50000000
+        g.prepare_at(s,grid_signature(s),t)
+        for i in 0..page {assert g.order[i].stamp==step*page+i+1}
+    }
+    let ahead=if std.os.windows() {std.num.min(page,TILE_RESTORE)}else{m.cols}
+    assert g.order.len()==page+m.cols+ahead
+    g.receive(Produced {key:g.order[0].key.clone(),frame:green_picture()})
+    assert !g.restoring() && g.dispatch_limit(14,t)<=TILE_DENSE
+    for i in 1..TILE_BOOT+1 {
+        g.receive(Produced {key:g.order[i].key.clone(),restored:true,frame:green_picture()})
+    }
+    assert g.restoring()
+    s.tabs[0].panes[0].top=page
+    g.drawn=g.visible
+    g.dirty=false
+    g.prepare_at(s,grid_signature(s),t+50000000)
+    assert !g.restoring() && g.order.len()==page+2*m.cols
+    s.watches[0].handle=0
+}
+
 fn mock_clips(count:u64) -> Listing {
     let folder=Listing {}
     for i in 0..count {

@@ -1,7 +1,7 @@
 namespace vena
-// Square-output comparison. The production workers return up to 48
-// thumbnails per batch. No GPU or in-memory reuse. The calling script can
-// point the on-disk cache at its own temporary directory between processes.
+// Square-output comparison. Keep at most 48 requests outstanding. In stream
+// mode replace each completed job immediately. Otherwise wait for the page.
+// No GPU or in-memory reuse. The script can provide a private disk cache.
 fn consume_paths(path:str,list:Listing,edge:u64,qa:str,disk:u64,
     input:std.sync.Channel<Thumbnail>,output:std.sync.Channel<Produced>) -> u8 needs {Native,std.sys.Fs,std.sys.Stdio} {
     let count=list.files.len()
@@ -15,16 +15,21 @@ fn consume_paths(path:str,list:Listing,edge:u64,qa:str,disk:u64,
     let total=0u64
     let times:Vec<u64>=[]
     let cursor=0u64
+    let submitted=0u64
+    let stream=sys_path(11,"VENA_BENCH_STREAM")=="1"
+    if stream {std.sys.Stdio.eprintln("stream,1")}
     let start=std.perf.now_ns()
     while cursor<count {
         let end=std.num.min(cursor+48,count)
         for i in cursor..end {
-            let item=list.files[i]
-            let task=Thumbnail {key:"$i",path:join(path,item.name),bytes:item.bytes,stamp:item.stamp,
-                kind:media_type(item.name),epoch:1,scale:edge,disk}
-            if input.send(move task) is .Err(_) {return 4}
-        }
-        for i in cursor..end {
+            let limit=if stream {std.num.min(i+48,count)}else{end}
+            while submitted<limit {
+                let item=list.files[submitted]
+                let task=Thumbnail {key:"$submitted",path:join(path,item.name),bytes:item.bytes,stamp:item.stamp,
+                    kind:media_type(item.name),epoch:1,scale:edge,disk}
+                if input.send(move task) is .Err(_) {return 4}
+                submitted+=1
+            }
             let done=try {output.recv()?} catch {std.sync.ChannelClosed {}=>return 5}
             if done.skipped || done.frame.pixels.is_empty() {missed+=1;continue}
             if ok==0 {first=(std.perf.now_ns()-start)/1000}

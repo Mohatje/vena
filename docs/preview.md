@@ -32,7 +32,9 @@ With a separate private cache and one population run, the next seven new process
 
 ## Changes since the film
 
-The current build keeps additional work available for the decoders on dense Windows screens. A 3840 × 2160 Tiles view with the inspector open has 675 cells. Two consecutive page turns in a watched folder can prepare up to 256 additional pictures in the same direction. Visible pictures come first. Reversing, jumping, sorting or switching folders breaks that prediction.
+A 3840 × 2160 Windows Tiles view with the inspector open has 675 cells. Two consecutive page turns in a watched folder can prepare up to 256 additional pictures in the same direction. Visible pictures come first. Reversing, jumping, sorting or switching folders breaks that prediction.
+
+On dense Windows displays at 100% scale, 64 consecutive reads from the optional thumbnail store let Vena queue more saved pictures at once. With eight or more readers, up to one page of saved tiles can be requested ahead, capped at 768. A miss restores the normal queue limit. This cuts the number of partial screens drawn on a return visit. The limit for wheel scrolling stays small.
 
 On Windows, a second search can reuse the previous traversal on a local fixed drive. Vena remembers one complete traversal in memory for up to 20 seconds, with a budget of 8 MiB for estimated entry and path data. It discards the snapshot if a file changes, the folder is replaced, a subscription fails, you change the hidden-file setting, you switch tabs, or the window regains focus. A skipped directory, invalid name or truncated first search prevents reuse. A manual refresh reads the folder again. This feature never writes a search index to disk.
 
@@ -46,6 +48,18 @@ When copying a tree, Vena can overlap small files from different branches. It st
 * On eligible Windows systems the app can draw before the hardware device is ready. This brings the first rows forward. Some immediate navigation and scroll frames take longer, particularly in the first few tenths of a second. Set `VENA_DIRECT_GPU=1` for the older startup policy. Hardware selection and prerequisites are in the [build guide](build.md#windows-x64).
 
 The older [release measurements](validation.md#thumbnails) used a different session and sample count. Compare builds within a run. A worker-only test that never draws to a window measures another part of the system.
+
+## Time a folder on your own PC
+
+On Windows you can use the PowerShell helper in the source checkout. Pass your preview executable and a flat folder of local files. The helper does one warm-up, then runs the requested number of measured visits. Each visit opens a new process with saved thumbnails disabled. No Python modules are required.
+
+```powershell
+.\scripts\Measure-Vena.ps1 -Folder "D:\Pictures\Album" -App .\out\preview\Vena.exe -Runs 5 -Csv .\album.csv
+```
+
+Add `-FourK` for a 3840 × 2160 offscreen target. The regular 1200 × 750 mode needs a desktop large enough for that window. Omit `-Csv` for console output only. An existing CSV is never overwritten. The CSV includes a hash of the executable and no paths. The operating system or a codec may maintain its own cache.
+
+Use an unchanged, flat folder of supported media for thumbnail counts. Vena lists directories and other file types too. Thumbnails drawn on two overlapping pages count twice as drawn cells. A missing thumbnail or icon fallback makes this a measure of a folder visit with incomplete media coverage.
 
 ## Repeat the 50,000-file visit
 
@@ -89,6 +103,8 @@ python tests/measure_tiles.py out/preview/tiles.exe .local/fixtures/media-50000/
 ```
 
 The last command starts with an empty temporary store and reuses it across the remaining five runs. It does not read or overwrite the user's saved thumbnails.
+
+To compare continuous throughput, add `--stream` to a worker measurement and use a new CSV. The probe refills one of 48 slots after each completion. Groups of 48 results can finish in any order. They do not measure a page becoming visible. Use the same scheduling policy for the other engines.
 
 ## Check correctness
 

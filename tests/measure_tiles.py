@@ -1,7 +1,9 @@
 """Time the square-output worker probe. No UI, initial listing or GPU readback.
 
 Each run starts a separate process. --save uses a fresh temporary directory
-for run 1 and shares only that directory with subsequent runs.
+for run 1 and shares only that directory with subsequent runs. --stream
+keeps up to 48 requests outstanding and records groups of completions.
+Those groups can be out of order and do not describe visible pages.
 """
 import argparse
 import csv
@@ -15,17 +17,20 @@ import tempfile
 import time
 
 
-def measure(app, folder, size, workers, cache):
+def measure(app, folder, size, workers, cache, stream=False):
     start = time.perf_counter_ns()
     run = subprocess.run(
         [app, folder, str(size), str(workers)], capture_output=True,
-        env={**os.environ, "VENA_BENCH_CACHE": str(cache) if cache else "off"},
+        env={**os.environ, "VENA_BENCH_CACHE": str(cache) if cache else "off",
+             "VENA_BENCH_STREAM": "1" if stream else "0"},
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=3600,
     )
     wall = (time.perf_counter_ns() - start) // 1000
     text = (run.stdout + run.stderr).decode("utf-8", "replace")
     if run.returncode:
         raise RuntimeError(f"Tiles probe exited with {run.returncode}\n{text[-1000:]}")
+    if ("stream,1" in text.splitlines()) != stream:
+        raise ValueError("Rebuild the tiles probe for the requested queue mode")
     previous = 0
     pages = []
     fields = {}
@@ -47,11 +52,16 @@ def measure(app, folder, size, workers, cache):
         raise ValueError("Incomplete or inconsistent worker results")
     full = sorted(pages[:count // 48])
     disk = sum(p.stat().st_size for p in cache.iterdir()) if cache else 0
-    return dict(count=count, ok=ok, missing=misses, offsize=offsize, pixels=pixels,
-                hits=hits, written=written, bytes_on_disk=disk, first_us=first,
-                first_page_us=pages[0], p95_full_page_us=full[math.ceil(.95*len(full))-1] if full else "",
-                max_page_us=max(pages), pages=len(pages), elapsed_us=total,
-                open_index_us=setup, close_index_us=close, process_us=wall)
+    results = dict(
+        count=count, ok=ok, missing=misses, offsize=offsize, pixels=pixels,
+        hits=hits, written=written, bytes_on_disk=disk, first_us=first,
+        first_page_us=pages[0], p95_full_page_us=full[math.ceil(.95*len(full))-1] if full else "",
+        max_page_us=max(pages), pages=len(pages), elapsed_us=total,
+        open_index_us=setup, close_index_us=close, process_us=wall,
+    )
+    if stream:
+        return {key.replace("page", "group"): value for key, value in results.items()}
+    return results
 
 
 def main():
@@ -62,6 +72,7 @@ def main():
     parser.add_argument("--size", type=int, default=96, help="Bounding box edge in pixels")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--save", action="store_true", help="Save generated thumbnails between runs")
+    parser.add_argument("--stream", action="store_true", help="Refill a slot after each result instead of waiting for a full page")
     parser.add_argument("--strict", action="store_true", help="Require a full set at the requested edge")
     parser.add_argument("--csv", required=True, type=Path)
     args = parser.parse_args()
@@ -76,11 +87,12 @@ def main():
     groups = {}
     with args.csv.open("x", newline="") as out, tempfile.TemporaryDirectory(prefix="vena-tiles-") as tmp:
         for index in range(1, args.runs+1):
-            values = measure(app, folder, args.size, args.workers, Path(tmp) if args.save else None)
+            values = measure(app, folder, args.size, args.workers, Path(tmp) if args.save else None, args.stream)
             mode = "off" if not args.save else ("empty" if index == 1 else "repeat")
             if index == 1 and values["hits"]:
                 raise RuntimeError("Unexpected cache hit on first visit")
-            record = dict(run=index, mode=mode, sha256=digest, workers=args.workers, edge=args.size, **values)
+            record = dict(run=index, mode=mode, schedule="stream" if args.stream else "pages",
+                          sha256=digest, workers=args.workers, edge=args.size, **values)
             if index == 1:
                 table = csv.DictWriter(out, fieldnames=list(record))
                 table.writeheader()
