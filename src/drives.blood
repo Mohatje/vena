@@ -1,0 +1,80 @@
+namespace vena
+
+// mountinfo paths are escaped by the kernel. Decode backslashes last so
+// a literal "\040" in a filename does not turn into a space.
+priv fn mount_path(raw:str) -> str {
+    raw.replace("\\040"," ").replace("\\011","\t").replace("\\012","\n").replace("\\134","\\")
+}
+
+priv fn mount_place(line:str) -> Option<Place> {
+    let fields=line.split(" ")
+    if fields.len()<10 {return .None}
+    let id=std.num.parse_u64(fields[0]) ?? return .None
+    let path=mount_path(fields[4])
+    if id==0 || !path.starts_with("/") || path.contains("\0") {return .None}
+    let fs=fields[fields.len()-3]
+    let source=fields[fields.len()-2]
+    let media=path.starts_with("/mnt/") || path.starts_with("/media/") || path.starts_with("/run/media/")
+    let demand=fs=="autofs"
+    let remote=fs=="nfs" || fs=="nfs4" || fs=="cifs" || fs=="smb3" || fs=="9p" ||
+        fs=="davfs" || fs=="fuse" || fs.starts_with("fuse.")
+    if path!="/" {
+        if path=="/boot" || path.starts_with("/boot/") || path.starts_with("/sys/") ||
+           path.starts_with("/proc/") || path.starts_with("/dev/") || path.starts_with("/var/lib/") ||
+           fs=="fuse.portal" || fs=="fuse.gvfsd-fuse" {return .None}
+        // Ignore bind mounts of system directories, including the Nix store.
+        let disk=source.starts_with("/dev/") && !source.starts_with("/dev/loop") &&
+            (fields[3]=="/" || media)
+        if !disk && !remote && !(demand && media) {return .None}
+    }
+    let name=if path=="/" {"Filesystem"} else {leaf(path)}
+    .Some(Place {name,path,icon:"drive",mount_id:id,on_demand:demand})
+}
+
+// Keep pins and standard locations. A real mount can cover an autofs
+// placeholder with the same path. Never open a directory to enumerate it.
+fn mount_places(data:[u8]) -> Vec<Place> {
+    let drives:Vec<Place>=[]
+    let start=0u64
+    for i in 0..data.len() {
+        if data[i]!=10 {continue}
+        let at=start
+        start=i+1
+        let line=std.text.from_utf8_slice(data[at..i]) ?? continue
+        let .Some(p)=mount_place(line) else {continue}
+        let found=for old in mut drives {
+            if old.path!=p.path {continue}
+            if !p.on_demand {old=p.clone()}
+            break true
+        } else {false}
+        if !found {drives.push(move p)}
+    }
+    drives
+}
+
+fn apply_drives(mut s:State,drives:Vec<Place>) -> bool {
+    let next:Vec<Place>=[]
+    for p in s.places {if p.icon!="drive" {next.push(p.clone())}}
+    for drive in drives {
+        let known=for p in next {if p.path==drive.path {break true}} else {false}
+        if !known {next.push(drive.clone())}
+    }
+    if next==s.places {return false}
+    s.places=move next
+    true
+}
+
+fn refresh_drives(mut s:State) -> bool needs {Native,std.sys.Fs} {
+    let data=std.sys.Fs.read("/proc/self/mountinfo") ?? return false
+    let drives=mount_places(data)
+    let root=false
+    for drive in mut drives {
+        if drive.path=="/" {root=true}
+        if drive.on_demand {continue}
+        let space=DriveSpace {}
+        Native.space(drive.path,drive.mount_id,mut space)
+        drive.space=space
+    }
+    if !root {return false}
+    apply_drives(mut s,drives)
+}

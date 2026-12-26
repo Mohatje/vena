@@ -32,6 +32,12 @@ The same controls work from the folder containing `Vena.exe`. Run `.\Vena.exe --
 
 Press **?** or **Ctrl+P** for searchable commands. Point at a toolbar icon to see its action and shortcut in the status bar. [All shortcuts and mouse actions](shortcuts.md) are available offline.
 
+## Drives on Linux
+
+Press **Ctrl+B** to show Places. Under **Drives**, select a mounted disk, network share or cloud folder such as an rclone mount. The list follows Linux mount changes automatically. A bar shows used space and the label shows available space when the filesystem reports it.
+
+**On demand** marks an automount under `/mnt`, `/media` or `/run/media`. Opening it asks Linux to mount it, which can take time if the device is disconnected. Vena leaves mounting and ejecting to the system.
+
 ## Switch folders
 
 Press **Ctrl+E** or, with Vim keys on, **g f**. Type a few letters in order. For example, `frm` finds **Frames**. Add a second word such as `archive frm` to pick the copy under Archive. Vena checks open panes, pins, Places and the last 128 folders visited in this window. It works without indexing your drive.
