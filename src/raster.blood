@@ -82,6 +82,17 @@ fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:RasterDecoder=
     let code=if jpeg {orientation(data)}else{1u64}
     let (w,h)=if code>=5 {fit(width,height,by,bx)}else{fit(width,height,bx,by)}
     let r=Raster {w,h,sw:if code>=5 {height}else{width},sh:if code>=5 {width}else{height}}
+    // Blood exposes the padded VP8 planes, so thumbnail reduction can skip
+    // full-resolution RGBA. Limit this to a single, opaque simple container.
+    if codec is .Tile && head.format is .Webp && data.len()>=30 && data[12..16].eq(b"VP8 ") &&
+            w<=384 && h<=384 && w*2<=width && h*2<=height {
+        let n=std.bytes.load_u32_le(data,16).to_u64()
+        if n>=10 && n+(n&1)+20==data.len() && std.bytes.load_u32_le(data,4).to_u64()+8==data.len() {
+            let frame=image.vp8_decode_container_yuv(data,head,caps)?
+            r.pixels=webp_tile(frame,width,height,w,h)
+            if !r.pixels.is_empty() {return r}
+        }
+    }
     // The small JPEG path never changes the inspector. Use the existing
     // system and portable decoders for unusual scans and near-size tiles.
     let tile=jpeg && codec is .Tile && w*5<=width*2 && h*5<=height*2 && w<=384 && h<=384
