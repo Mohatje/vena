@@ -1,6 +1,13 @@
 #include "bridge.h"
 #include <stdatomic.h>
 
+#ifndef __linux__
+void vena_space(const uint8_t *path,size_t n,uint64_t id,VenaSpace *out) {
+    (void)path;(void)n;(void)id;
+    *out=(VenaSpace){0};
+}
+#endif
+
 // One writer handles file changes. These counters are sampled by the UI and
 // by the OS file-copy callback without borrowing the application state.
 static _Atomic uint64_t completed, bytes, total;

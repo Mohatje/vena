@@ -8,6 +8,9 @@ struct Meta {
     error: u32 = 0
 }
 
+@repr(C, nopad) @derive(Copy,Eq)
+struct DriveSpace { total:u64 = 0, available:u64 = 0 }
+
 // OS adapters perform single native calls. Policy, navigation and worker lifetime live in Blood.
 shareable extern service Native {
     fn path(which: u32, input: [u8], mut out: [u8]) -> u64 = "vena_path"
@@ -15,6 +18,7 @@ shareable extern service Native {
     fn workspace_lock(path:[u8]) -> u64 = "vena_workspace_lock"
     fn workspace_unlock(handle:u64) = "vena_workspace_unlock"
     fn drives() -> u32 = "vena_drives"
+    fn space(path:[u8],mount_id:u64,mut space:DriveSpace) = "vena_space"
     fn dark() -> u32 = "vena_dark"
     fn local(stamp: u64) -> u64 = "vena_local"
     fn dir_open(path: [u8], mut m: Meta) -> u64 = "vena_dir_open"

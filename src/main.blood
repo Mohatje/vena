@@ -185,6 +185,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
     if !o.offscreen() {sync_caption(mut s)}
     let start = std.perf.now_ns()
     let title = ""
+    let next_drives=0u64
     let hints=WatchSignals {}
     defer hints.close()
     let last_dark = s.dark
@@ -217,6 +218,10 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
             let count=0u64
             for pane in panes {count+=pane.files.len()}
             if hints.ready(s.now_ms,count) {s.next_watch=0}
+        }
+        if !std.os.windows() && !std.os.macos() && !shot && !o.profile && s.now_ms>=next_drives {
+            next_drives=s.now_ms+1500
+            if refresh_drives(mut s) {scene.invalidate()}
         }
         if !shot && watch_visible(mut s) {scene.invalidate()}
         if !shot && !o.profile {hints.listen(mut s,sh)}

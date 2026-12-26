@@ -1,0 +1,71 @@
+namespace vena
+
+test "Linux volumes decode names, hide system mounts and include cloud folders" {
+    if std.os.windows() {return}
+    let data=std.bytes.of_str(std.text.join([
+        "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n",
+        "2 1 8:1 /nix/store /nix/store rw - ext4 /dev/sda1 rw\n",
+        "3 1 0:2 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd rw\n",
+        "4 1 8:2 / /boot rw - vfat /dev/sda2 rw\n",
+        "5 1 0:3 / /home/me/My\\040Drive rw shared:1 - fuse.rclone drive: rw\n",
+        "6 1 0:4 / /media/Archive\\134040 rw - cifs //server/share rw\n"],""))
+    let drives=mount_places(data)
+    assert drives.len()==3 && drives[0].name=="Filesystem"
+    assert drives[1].path=="/home/me/My Drive" && drives[1].name=="My Drive"
+    assert drives[2].name=="Archive\\040"
+}
+
+test "mount and unmount replace placeholders and keep pins and the active pane" {
+    let base="1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:1 / /mnt/Work rw - autofs systemd-1 rw\n"
+    let disk="3 2 8:2 / /mnt/Work rw - ntfs3 /dev/sdb1 rw\n4 1 8:3 / /run/media/me/Card rw - exfat /dev/sdc1 rw\n"
+    let s=State {}
+    s.places.push(Place {name:"Pin",path:"/home/me/Documents",pinned:true})
+    let idle=mount_places(std.bytes.of_str(base))
+    assert apply_drives(mut s,idle) && s.places[2].on_demand
+    assert !apply_drives(mut s,idle)
+    let mounted=mount_places(std.bytes.of_str("$base$disk"))
+    assert apply_drives(mut s,mounted)
+    assert s.places.len()==4 && s.places[2].mount_id==3 && !s.places[2].on_demand
+    assert s.places[3].path=="/run/media/me/Card"
+    assert apply_drives(mut s,idle) && s.places.len()==3
+    assert s.places[0].pinned && s.places[2].on_demand && s.active().pending.id==0
+}
+
+test "mount snapshots preserve pinned destinations and skip invalid names independently" {
+    let data=std.bytes.of_str("1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:1 / /mnt/")
+    data.push(255)
+    for b in std.bytes.of_str(" rw - fuse.rclone other: rw\n3 1 0:2 / /mnt/Photos rw - nfs server:/pics rw\n") {
+        data.push(b)
+    }
+    let s=State {}
+    s.places.push(Place {name:"Photos",path:"/mnt/Photos",pinned:true})
+    let drives=mount_places(data)
+    assert drives.len()==2
+    assert apply_drives(mut s,drives)
+    assert s.places.len()==2 && s.places[0].pinned && s.places[1].path=="/"
+    assert settings(s).pins.len()==1
+}
+
+test "drive space changes update the sidebar without moving or opening the selection" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000,peek:false}
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        let drives:Vec<Place>=[Place {name:"Archive",path:"/mnt/Archive",icon:"drive",mount_id:7},
+                    Place {name:"Data",path:"/mnt/Data",icon:"drive",mount_id:8,on_demand:true}]
+        assert apply_drives(mut s,drives)
+        let sh=ui.Window.open(s.width,s.height,"Drives",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut sh,mut scene)
+        drives[0].space=DriveSpace {total:100,available:5}
+        assert apply_drives(mut s,drives)
+        scene.invalidate()
+        paint(mut s,mut sh,mut scene)
+        assert s.active().path=="fixture" && s.active().pending.id==0
+        click(mut s,sh,mut scene,54,89)
+        assert s.active().pending.to.path=="/mnt/Archive"
+    }
+}

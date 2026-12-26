@@ -120,6 +120,22 @@ fn section_label(mut v:ui.View<Msg>,key:str,title:str,k:Ink) {
         txt(mut v,"header",std.text.upper(title),k.quiet,10.5,ui.FACE_MEDIUM)
     }
 }
+// Keep the hit target stable while the capacity probe is pending.
+priv fn drive_label(mut v:ui.View<Msg>,p:Place,k:Ink,active:bool,width:f32) {
+    v.col("volume",ui.Box{w:.Fill,justify:.Center}) { mut v =>
+        line_text(mut v,"name",p.name,.Fill,if active{k.text}else{k.normal},12.5,ui.FACE_MEDIUM)
+        if p.on_demand || p.space.total==0 {
+            line_text(mut v,"state",if p.on_demand {"On demand"}else{p.path.clone()},.Fill,k.quiet,10.5)
+        } else {
+            let used=1.0f32-p.space.available.to_f32()/p.space.total.to_f32()
+            let color=if used>=0.9 {k.accent}else{k.blue}
+            v.row("capacity",ui.Box{w:.Fill,h:.Fixed(2.0),style:v.style(ui.Style{bg:.Some(k.rim)})}) { mut v =>
+                v.rect("used",ui.Box{w:.Fixed(width*used),h:.Fill,style:v.style(ui.Style{bg:.Some(color)})})
+            }
+            line_text(mut v,"free","${human_bytes(p.space.available)} free",.Fill,k.muted,10.5)
+        }
+    }
+}
 fn places(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
     if m.side<=0.0 { return }
     v.col("places",ui.Box{w:.Fixed(m.side-EDGE),h:.Fill,gap:4.0}) { mut v =>
@@ -138,10 +154,12 @@ fn places(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                     let active=s.active().path==p.path
                     let style=ui.Style{bg:if active { .Some(k.tool) } else { .None },
                         hover_bg:.Some(k.hover),pressed_bg:.Some(k.cursor),radius:2.0,clip_children:true}
-                    v.row_ix(i,ui.Box{h:.Fixed(22.0),pad:ui.Insets.xy(10.0,0.0),align:.Center,gap:7.0,style:v.style(style)}) { mut v =>
+                    let volume=p.mount_id!=0
+                    v.row_ix(i,ui.Box{h:.Fixed(if volume {42.0}else{22.0}),pad:ui.Insets.xy(10.0,0.0),align:.Center,gap:7.0,style:v.style(style)}) { mut v =>
                         v.on_click(.Place(i))
                         icon(mut v,"location",p.icon,if active {k.accent} else {k.muted},14.0)
-                        line_text(mut v,"name",p.name,.Fill,if active{k.text}else{k.normal},12.5,if active{ui.FACE_MEDIUM}else{ui.FACE_REGULAR})
+                        if volume {drive_label(mut v,p,k,active,m.side-EDGE-20.0-14.0-7.0)}
+                        else {line_text(mut v,"name",p.name,.Fill,if active{k.text}else{k.normal},12.5,if active{ui.FACE_MEDIUM}else{ui.FACE_REGULAR})}
                         if p.pinned {pin_index+=1}
                         let hint=if p.pinned && pin_index<=9 {"g $pin_index"} else if p.icon=="home" {"g h"} else if p.icon=="download" {"g d"} else if p.icon=="desktop" {"g e"} else {""}
                         if !s.type_select && hint!="" { txt(mut v,"key",hint,k.quiet,11.0,ui.FACE_MONO) }
