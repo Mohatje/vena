@@ -1,0 +1,93 @@
+# Performance preview
+
+This is a development build based on 0.5.0. The comparison below uses the ordinary Windows x64 executable with the default decoders. You do not need the optional Media build to try it.
+
+## What to try
+
+* Open a photo folder, choose **Ctrl+2** for Tiles or **Ctrl+4** for Gallery, then page through it. The first screen has priority. Vena reads ahead in the direction you move.
+* To keep previews between launches, enable **Ctrl+comma → Cache thumbnails on disk**. The first pass does the work. On later visits Vena can read back the pixels. The cache is off by default. It can use up to 1 GiB and may retain recognizable images after you remove originals. [How to clear it](guide.md#keep-thumbnails-between-visits)
+* In a folder with many files, try **Ctrl+F**, a name or extension, and **Alt+Enter** to locate a result. Vena can reuse the root listing while its change watch is current. It reads subfolders live.
+* Open camera images. The tile can use a small JPEG stored inside a JPEG or RAW file. Embedded previews can reflect the camera's crop, adjustments or rotation. A file without a usable preview can still show an icon. Vena doesn't develop RAW data.
+* **F5** reloads a folder. If you see stale pixels after an external edit, please include the file type, view, zoom level and cache setting when reporting it. Please leave out personal paths and private photos.
+
+## What the timer measured
+
+On one Windows 11 PC, the preview generated and drew **50,000 fresh thumbnails in 6.89 seconds**. The same test took **20.20 seconds** on 0.5.0. Each result is the median of seven measured visits in alternating order after one uncounted visit per build. All fourteen visits finished 1,042 pages and covered 50,000 distinct files with zero missing cells and zero icon fallbacks.
+
+| Windows 11 on Ryzen 7 7800X3D, RTX 3090, 64 GB RAM | 0.5.0 | Preview |
+| --- | ---: | ---: |
+| Complete visit with saved thumbnails disabled | 20.204 s | 6.893 s |
+| Slowest of the seven complete visits | 20.518 s | 7.654 s |
+| First thumbnail after entering the folder | 13.4 ms | 27.9 ms |
+| First complete screen after entering the folder | 65.6 ms | 61.4 ms |
+| Sampled peak working set during the visit | 223.8 MiB | 209.9 MiB |
+| First rows from app startup with 1,000 entries, nine runs | 263.4 ms | 73.8 ms |
+| 4K gallery scroll p95, median of seven runs | 15.05 ms | 12.97 ms |
+
+The library has 40,000 JPEGs, 7,000 PNGs, 2,500 WebP images and 500 short H.264 clips. It contains about 12.55 GB of generated media on local storage. All 50,000 SHA-256 digests are different. The OS file cache was warm. A cold drive, network share, different image sizes, other encodings or a different computer can give very different results.
+
+The clock starts at navigation in an open app and stops after the last complete page is read back from the graphics device. The test uses a hidden 1200 × 750 window, 48 visible tiles, 96 × 56 pixel bounding boxes, an inspector and the app's normal workers. It waits for real thumbnails before advancing the viewport. The last page overlaps a few cells of the previous one. There is no artificial display delay. This measures a full traversal, independent of how fast someone can press Page Down. Startup, process teardown and a monitor's refresh interval are outside this clock.
+
+With a separate private cache and one population run, the next seven new processes took a median of **2.02 seconds** per complete visit. All 50,000 thumbnails came from that cache each time. This mode uses additional disk space and is optional. Only compare fresh generation times when saved pixels are disabled on both sides.
+
+## Where the time went
+
+* Tiles can read a reduced set of JPEG coefficients and resample directly from them. At a large reduction the block averages are often sufficient. Smaller reductions need more terms. Unsupported images fall through to the normal path. The file inspector keeps its separate decoding path.
+* Windows can reuse compatible H.264 decoders for nearby videos. The [optional Media build](build.md#optional-windows-media-build) adds FFmpeg and, on compatible hardware, GPU decoding and scaling for bursts of HD video.
+* The Windows renderer can reuse upload buffers while the graphics queue catches up. At 4K the scroll check uses a fixed 3840 × 2160 offscreen surface with 675 visible cells and a readback after every step. The 95th percentile is the 114th fastest of 120 steps in each run. Some individual frames can still miss a refresh.
+* On eligible Windows systems the app can draw before the hardware device is ready. This brings the first rows forward. Some immediate navigation and scroll frames take longer, particularly in the first few tenths of a second. Set `VENA_DIRECT_GPU=1` for the older startup policy. Hardware selection and prerequisites are in the [build guide](build.md#windows-x64).
+
+The older [release measurements](validation.md#thumbnails) used a different session and sample count. Compare builds within a run. A worker-only test that never draws to a window measures another part of the system.
+
+## Repeat the 50,000-file visit
+
+Use a fresh checkout, the toolchain in the [build guide](build.md) and a local disk with at least 20 GB free. The first command installs the Python test dependencies into your active environment. Generating the inputs takes time. Skip generation if you already have this fixture. Use a new output filename on each paired run.
+
+```powershell
+python -m pip install numpy Pillow psutil imageio-ffmpeg
+python tests/media_fixtures.py --count 50000
+powershell.exe -NoProfile -File scripts/build.ps1 -Output out/preview/Vena.exe
+python tests/measure_media.py out/preview/Vena.exe .local/fixtures/media-50000/Library --walk --strict --trace --runs 7 --csv out/preview/visit.csv
+```
+
+For a paired comparison, put the [0.5.0 release](https://github.com/Mohatje/vena/releases/tag/v0.5.0) executable in `out/release/Vena.exe`. The driver records executable hashes, trial order, raw counters and each warm-up. It rejects missing or unsupported cells.
+
+```powershell
+python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Vena.exe --cases walk_mixed --warmup 1 --rounds 7 --output out/preview/paired.csv
+python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Vena.exe --cases mixed grid4k --warmup 1 --rounds 7 --output out/preview/grids.csv
+```
+
+Use a new private cache for the separate saved run. The first process populates it. The CSV records reads and writes for each process. Keep this environment override scoped to this test.
+
+```powershell
+$previous = $env:VENA_BENCH_CACHE
+try {
+    $env:VENA_BENCH_CACHE = Join-Path $PWD ("out/preview/cache-" + [guid]::NewGuid())
+    python tests/measure_media.py out/preview/Vena.exe .local/fixtures/media-50000/Library --walk --strict --runs 8 --csv out/preview/reopen.csv
+} finally {
+    $env:VENA_BENCH_CACHE = $previous
+}
+```
+
+## Measure the thumbnail workers on their own
+
+The following probe lists and sorts the directory before starting the timer. It requests up to fourteen thumbnails at a time in batches of 48, bounds each image by a 96 × 96 square, and excludes window setup and drawing. The real app test above uses a shorter rectangle. For a smaller trial, use the path to any flat directory of supported photos. Drop `--strict` to keep measuring when thumbnails are unavailable.
+
+```powershell
+python tests/build_probe.py tiles out/preview/tiles.exe
+python tests/measure_tiles.py out/preview/tiles.exe .local/fixtures/media-50000/Library --workers 14 --size 96 --runs 3 --strict --csv out/preview/tiles.csv
+python tests/measure_tiles.py out/preview/tiles.exe .local/fixtures/media-50000/Library --workers 14 --size 96 --runs 6 --strict --save --csv out/preview/saved.csv
+```
+
+The last command starts with an empty temporary store and reuses it across the remaining five runs. It does not read or overwrite the user's saved thumbnails.
+
+## Check correctness
+
+```powershell
+python tests/jpeg_tiles.py
+python tests/jpeg_tiles.py --sanitize
+python tests/tile_store.py
+python tests/media_render.py out/preview/Vena.exe --videos --full --formats
+```
+
+The JPEG checks use an independent full decode and compare pixels at the requested size. A reduced decode can differ from a full decode. The store tests cover simultaneous reads, stale entries, wraparound and damaged data. On a PC that supports the accelerated Windows launch path at 100% scaling, run `python tests/build_probe.py startup out/preview/startup.exe` and `python tests/startup.py out/preview/startup.exe` to exercise rendering, resizing, device switching and closing during startup. See [validation](validation.md#repeat-the-checks) for additional workloads.

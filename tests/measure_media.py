@@ -105,7 +105,7 @@ def run(options):
                 assert data["fallback"] == data.get("missing_cells", 0) == 0, data
                 assert data["visible"] == min(data["entries"], 675 if options.uhd else 48), data
                 if options.walk:
-                    assert data["decoded"] >= data["entries"], data
+                    assert data["decoded"] + data.get("disk_hits", 0) >= data["entries"], data
                     assert data["covered"] == data["entries"] and data["shown_cells"] >= data["entries"], data
             if i == 0:
                 writer = csv.DictWriter(out, fieldnames=["run", *data])

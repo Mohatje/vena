@@ -158,12 +158,136 @@ fn sort_prefixes(files:Vec<Entry>,mut keys:[NameKey],mut scratch:[NameKey],start
     }
 }
 
+// Follow each cycle of a permutation without making another copy of the entries.
+priv fn place_entries(mut files:[Entry],mut order:[u64]) {
+    for i in 0..files.len() {
+        let j=i
+        while order[j]!=i {
+            let from=order[j]
+            std.slice.swap(mut files,j,from)
+            order[j]=j
+            j=from
+        }
+        order[j]=j
+    }
+}
+
+// Camera bursts and exports can differ only by a sequence number.
+// A bounded counting pass can order the whole series at once. If
+// two names share a number, normal natural ordering breaks the tie.
+priv fn sequence(mut files:[Entry],start:u64) -> bool {
+    if files.len()<64 {return false}
+    let first=files[0].folder()
+    let values=Vec.with_capacity<u64>(files.len())
+    let low=0u64
+    let high=0u64
+    for i in 0..files.len() {
+        let name=files[i].key
+        if start>=name.len() || !digit(name.byte(start)) || files[i].folder()!=first {return false}
+        let at=start
+        let v=0u64
+        while at<name.len() && digit(name.byte(at)) {
+            if at-start>=18 {return false}
+            v=v*10+(name.byte(at)-'0').to_u64()
+            at+=1
+        }
+        if i==0 {low=v;high=v}
+        else {
+            if v==values[i-1] {return false}
+            low=std.num.min(low,v)
+            high=std.num.max(high,v)
+            if high-low<i || high-low>4*files.len() {return false}
+        }
+        values.push(v)
+    }
+    let count=high-low+1
+    let slots=Vec.filled<u64>(count,0)
+    for i in 0..files.len() {
+        let p=values[i]-low
+        if slots[p]!=0 {return false}
+        slots[p]=i+1
+    }
+    let used=0u64
+    for id in slots {
+        if id!=0 {values[used]=id-1;used+=1}
+    }
+    place_entries(mut files,mut values.view_of_mut())
+    true
+}
+
+// A file system can deliver numbered names in lexical order. Within
+// each magnitude the numbers are already ordered. Check that property
+// before using only a stable scatter, respecting directories and ties.
+priv fn arrange_numbers(mut files:[Entry],start:u64) -> bool {
+    let group=Vec.filled<u8>(files.len(),0)
+    let cursor=[0u64;38]
+    let last=[0u64;38]
+    let index=[0u64;38]
+    for i in 0..files.len() {
+        let name=files[i].key
+        let at=start
+        while at<name.len() && name.byte(at)=='0' {at+=1}
+        let first=at
+        let value=0u64
+        while at<name.len() && digit(name.byte(at)) {
+            if at-first>=18 {return false}
+            value=value*10+(name.byte(at)-'0').to_u64()
+            at+=1
+        }
+        let k=at-first+if files[i].folder() {0u64}else{19u64}
+        if value<last[k] || (value==last[k] && cursor[k]!=0 &&
+            compare_entries(files[index[k]],files[i],Sort {}) is .Greater) {return false}
+        last[k]=value
+        index[k]=i
+        cursor[k]+=1
+        group[i]=k.to_u8()
+    }
+    let count=0u64
+    for i in 0..38u64 {
+        let n=cursor[i]
+        cursor[i]=count
+        count+=n
+    }
+    let order=Vec.filled<u64>(files.len(),0)
+    for i in 0..files.len() {
+        let k=group[i].to_u64()
+        order[cursor[k]]=i
+        cursor[k]+=1
+    }
+    place_entries(mut files,mut order.view_of_mut())
+    true
+}
+
+// A failed check can leave completed runs permuted. The general
+// sorter below works from that full permutation, including on ties.
+priv fn number_groups(mut files:[Entry]) -> bool {
+    let i=0u64
+    while i<files.len() {
+        let start=0u64
+        let first=files[i].key
+        while start<first.len() && !digit(first.byte(start)) {start+=1}
+        if start==first.len() {return false}
+        let prefix=first[0..start]
+        let end=i+1
+        while end<files.len() && files[end].key.len()>start && digit(files[end].key.byte(start)) &&
+            files[end].key.starts_with(prefix) {end+=1}
+        if end-i<64 || !arrange_numbers(mut files[i..end],start) {return false}
+        if i!=0 && compare_entries(files[i-1],files[i],Sort {}) is .Greater {return false}
+        i=end
+    }
+    true
+}
+
 fn arrange_names(mut files:Vec<Entry>) {
     let keys:Vec<NameKey>=[]
-    keys.reserve(files.len())
     // Skip a shared export name before truncating keys. Once the first
     // different name is seen, only the surviving prefix needs checking.
     let start=shared_prefix(files,keys.view_of(),0)
+    let candidate=files[0].key
+    if start<candidate.len() && digit(candidate.byte(start)) {
+        if sequence(mut files.view_of_mut(),start) {return}
+    } else if number_groups(mut files.view_of_mut()) {return}
+    keys.reserve(files.len())
     for i in 0..files.len() {keys.push(name_key(files[i],i,start))}
     let scratch=Vec.filled<NameKey>(keys.len(),keys[0])
     sort_prefixes(files,mut keys.view_of_mut(),mut scratch.view_of_mut(),start,0)

@@ -68,6 +68,7 @@ jobs:
         run: |
           clang --version
           ./scripts/test.ps1 -Release
+          python tests/jpeg_tiles.py --sanitize
       - name: Build Windows
         if: runner.os == 'Windows'
         env:
@@ -93,6 +94,8 @@ jobs:
         env:
           BLOOD_UI_FORCE_WARP: 1
         run: |
+          python tests/jpeg_tiles.py
+          python tests/tile_store.py
           python tests/density.py ${{ matrix.app }}
           python tests/media_render.py ${{ matrix.app }} --full ${{ runner.os != 'Windows' && '--videos' || '' }}
       - name: Check executable and shortcut artwork on Windows

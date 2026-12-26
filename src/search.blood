@@ -12,7 +12,7 @@ struct SearchPage {
 }
 
 fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
-             slot:std.sync.Atomic<u64>,scanners:Scanners) -> SearchPage needs {Native} {
+             slot:std.sync.Atomic<u64>,scanners:Scanners,limit:u64=1024) -> SearchPage needs {Native} {
     let page=SearchPage {handle}
     let m=Meta {}
     if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return page}
@@ -21,7 +21,7 @@ fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
         if page.handle==0 {page.error=m.error;return page}
     }
     let bytes=std.buf.filled<u8>(4096,0)
-    for i in 0..1024u64 {
+    for i in 0..limit {
         if i%128==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {break}
         let n=Native.dir_next(page.handle,mut m,mut std.buf.slice_u8_mut(mut bytes,0,4096))
         if n==0 {
@@ -44,27 +44,70 @@ fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
     page
 }
 
+// Keep the filesystem's original order for the 25,000-result cap and for
+// queuing child folders, even though the view has already sorted its files.
+// A gap (e.g. invalid UTF-8) or an unnumbered row requires a fresh read.
+priv fn search_order(root:Vec<Entry>) -> Vec<u32> {
+    if root.is_empty() || root.len()>HISTORY_FILES {return []}
+    let order=Vec.filled<u32>(root.len(),0)
+    for i in 0..root.len() {
+        let rank=root[i].rank.to_u64()
+        if rank==0 || rank>root.len() || order[rank-1]!=0 {return []}
+        order[rank-1]=(i+1).to_u32()
+    }
+    order
+}
+
 fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
                   output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
     let reply=Reply {id:job.id,listing:Listing {},order:job.order}
     let terms=std.text.split_whitespace(lower(job.search))
     let width=std.tasks.Tasks.width()
-    let count=if width>=4 && std.tasks.Tasks.carrier_limit()>=32 {std.num.min(6u64,width/2)}else{1u64}
+    // Give each worker several small siblings per dispatch. This is a
+    // batch size, not a thread count. Avoid retaining many directory
+    // handles or large pending pages in trees of very large folders.
+    let max_batch=if std.os.macos() {16u64}else{64u64}
+    let wide=if width>=4 && std.tasks.Tasks.carrier_limit()>=32 {std.num.min(max_batch,width*4)}else{1u64}
+    let count=std.num.min(6u64,wide)
     let queue:Vec<str>=[""]
     let index=0u64
     let missed=0u64
     let invalid=0u64
     let capped=false
     let early=job.early
+    // The parent was covered by one uninterrupted directory watch when
+    // this search was submitted. Always read descendants from the device.
+    let order=search_order(job.root)
+    if !order.is_empty() {
+        index=1
+        for i in 0..order.len() {
+            if i%128==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {return reply}
+            let e=job.root[order[i].to_u64()-1]
+            if !job.hidden && e.hidden() {continue}
+            if (e.flags&13)==1 {queue.push(e.name.clone())}
+            if !matches_query(terms,e.key) {continue}
+            reply.listing.files.push(e.clone())
+            if early && reply.listing.files.len()==64 {
+                send_early(job,reply.listing.files,output,host.load(.Acquire))
+                early=false
+            }
+            if reply.listing.files.len()==25000 {capped=true;break}
+        }
+    }
     while index<queue.len() && !capped {
         if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return reply}
         let base=index
         let end=std.num.min(index+count,queue.len())
         let dirs:Vec<str>=[]
         for i in index..end {dirs.push(std.mem.replace(mut queue[i],""))}
-        let pages=std.tasks.par_map(dirs) {dir=>read_page(job,terms,dir,0,slot,scanners)}
+        // Bound speculative names across a wide batch to fewer than
+        // 25,000. A continuation still reads full 1,024-entry pages.
+        let limit=if dirs.len()>24 {384u64}else{1024u64}
+        let pages=std.tasks.par_map(dirs) {dir=>read_page(job,terms,dir,0,slot,scanners,limit)}
+        count=wide
         for page in move pages {
             let rel=dirs[index-base]
+            if rel!="" && page.handle!=0 {count=std.num.min(6u64,wide)}
             while !capped && slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
                 if page.error!=0 {
                     if index==0 {reply.listing.error=os_error(page.error)}

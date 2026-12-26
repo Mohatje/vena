@@ -7,12 +7,13 @@ try {
     Invoke-VenaBuildStep 'blood' @('--frozen','lint','vena')
     $TestArgs = @('--frozen','test','--timeout','90')
     if ($Sanitize -and $Release) { throw 'Choose either -Sanitize or -Release for this run' }
-    if ($Release) { $TestArgs += '--release' }
     $env:BLOOD_NO_VERDICT_CACHE = '1'
     if ($Sanitize) {
         Invoke-VenaBuildStep 'python' @('tests/asan.py')
         $Resource = & $env:BLOOD_CC -print-resource-dir
         $env:Path = "$Resource\lib\windows;$env:Path"
+    } elseif ($Release) {
+        Invoke-VenaBuildStep 'python' @('scripts/direct3d.py','--test')
     } else {
         Invoke-VenaBuildStep 'blood' $TestArgs
     }
@@ -25,7 +26,7 @@ try {
         if ($Case -in @('guard','recycle')) { $Sources += 'native/progress.c' }
         if ($Case -eq 'file_icon') { $Sources += @('native/media_win.c','-lwindowscodecs','-lgdi32') }
         if ($Case -eq 'terminal') { $Sources = @('tests/terminal_win.c') }
-        if ($Case -eq 'decoder') { $Sources = @('tests/decoder_win.c','-lmfuuid','-lstrmiids') }
+        if ($Case -eq 'decoder') { $Sources = @('tests/decoder_win.c','-lmfuuid','-lstrmiids','-lwmcodecdspuuid','-lwinmm') }
         if ($Case -eq 'recycle') { $Sources += @('native/changes_win.c','native/trash_win.c') }
         $Exe = Join-Path $Root "out\$($Case)_test.exe"
         if ($Case -eq 'launch') {

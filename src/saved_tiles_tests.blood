@@ -1,0 +1,94 @@
+namespace vena
+
+test "saving thumbnails is opt-in and old preferences remain memory only" {
+    let old:Settings=std.json.decode("{\"version\":1,\"theme\":\"dark\"}") ?? Settings {version:0}
+    assert old.version==1 && !old.save_thumbnails
+    let s=State {}
+    apply_settings(mut s,old)
+    assert !s.saved_tiles.enabled && s.gallery.disk==0
+    s.saved_tiles.enabled=true
+    let saved=settings(s)
+    let other=State {}
+    apply_settings(mut other,saved)
+    assert other.saved_tiles.enabled && other.gallery.disk==0
+}
+
+test "persisted tiles round trip both alpha layouts, check versions and reject retired jobs" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let store=join(dir,"thumbnails-v1.bin")
+        let path=join(dir,"photo-漢字.png")
+        let other=join(join(dir,"other"),"movie.mp4")
+        let id=open_saved_tiles(dir)
+        assert id!=0
+        assert open_saved_tiles(dir)==0
+        let flat:Vec<u8>=[1,2,3,200,7,8,9,200]
+        let mixed:Vec<u8>=[12,15,99,128,6,55,83,205]
+        let item=Thumbnail {path:path.clone(),key:"",bytes:8754,stamp:143,kind:.Picture,epoch:1,disk:id}
+        assert Native.tile_put(id,path,8754,143,96,56,2,1,flat.view_of(),200)==1
+        assert Native.tile_put(id,other,8754,143,96,56,2,1,mixed.view_of(),200)==1
+        assert read_saved_tile(item,96,56).pixels.view_of().eq(flat.view_of())
+        assert read_saved_tile(item,96,96).pixels.is_empty()
+        item.bytes+=1
+        assert read_saved_tile(item,96,56).pixels.is_empty()
+        item.bytes-=1
+        item.stamp+=1
+        assert read_saved_tile(item,96,56).pixels.is_empty()
+        item.stamp-=1
+        assert Native.tiles_close(id,0)==1
+        let second=open_saved_tiles(dir)
+        assert second!=0 && second!=id && status_of(store).bytes<=1073741824
+        assert read_saved_tile(item,96,56).pixels.is_empty()
+        item.disk=second
+        assert read_saved_tile(item,96,56).pixels.view_of().eq(flat.view_of())
+        let after=Native.tiles_forget(second,dir)
+        assert after!=0 && after!=second
+        assert Native.tile_put(second,path,8754,143,96,56,2,1,flat.view_of(),200)==0
+        item.disk=after
+        assert read_saved_tile(item,96,56).pixels.is_empty()
+        item.path=other.clone()
+        assert read_saved_tile(item,96,56).pixels.view_of().eq(mixed.view_of())
+        assert Native.tiles_close(after,1)==1
+        assert status_of(store).bytes==0
+        std.sys.write_text(store,"unrecognized file")?
+        assert open_saved_tiles(dir)==0
+        assert std.sys.Fs.read_text(store)?=="unrecognized file"
+    }
+}
+
+test "idle storage gives another window a turn and rejects late completions" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let dir=temp.path()
+        defer temp.close_quiet()
+        let s=State {now_ms:1}
+        s.saved_tiles=TilePreference {enabled:true,file:join(dir,"thumbnails-v1.bin")}
+        resume_saved_tiles(mut s)
+        let token=s.gallery.disk
+        assert token!=0
+        assert !service_saved_tiles(mut s)
+        s.now_ms=1501
+        s.gallery.dirty=true
+        assert !service_saved_tiles(mut s)
+        assert s.gallery.disk==token
+        s.gallery.dirty=false
+        s.now_ms=3000
+        assert !service_saved_tiles(mut s)
+        assert s.gallery.disk==token
+        s.now_ms=3001
+        assert !service_saved_tiles(mut s)
+        assert s.gallery.disk==0
+        let other=open_saved_tiles(dir)
+        assert other!=0 && other!=token
+        resume_saved_tiles(mut s)
+        assert s.gallery.disk==0
+        assert Native.tiles_close(other,0)==1
+        s.now_ms+=500
+        resume_saved_tiles(mut s)
+        assert s.gallery.disk!=0 && s.gallery.disk!=other && s.gallery.disk!=token
+        assert Native.tiles_close(token,1)==0
+        assert Native.tiles_close(s.gallery.disk,1)==1
+    }
+}

@@ -223,7 +223,12 @@ test "closing the current tab requests a fresh view of the tab underneath" {
     assert accept(mut s,Reply {id:s.active().pending.id,listing:inbox()})
     s.on_focus=false
     s.close_tab(1)
-    assert s.active().path=="Inbox" && s.on_focus
+    assert s.active().path=="Inbox" && s.switched
+    provide { Native } {
+        defer close_watches(mut s)
+        let _=watch_visible(mut s)
+        assert s.active().pending.how is .Reload && s.active().pending.quiet
+    }
 }
 
 test "Tab cycles the pane picker and keeps the original marked batch" {

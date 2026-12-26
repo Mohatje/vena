@@ -424,6 +424,55 @@ test "F5 refreshes identical metadata and rejects delayed replies from before re
     assert plan.dropped==1 && plan.memory==0
 }
 
+// Replace more images than the queue can hold before presenting. Exercise
+// non-aligned pitches, ring wrap, growth and release immediately after a copy.
+test "the grid displays the last replacement after queued uploads" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixtures")
+        assert s.tabs[0].panes[0].finish(1,mock_pictures(6),false)
+        act(mut s,.Grid)
+        let sh=ui.Window.open(s.width,s.height,"Uploads",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        s.gallery.rows[0].push(Strip {painted:Vec.filled<bool>(6,true)})
+        let id=ui.ImageId.none()
+        for step in 0..6u64 {
+            let w=if step<2 {97u64} else if step<4 {768u64} else {113u64}
+            let pixels=Vec.filled<u8>(w*61*4,0)
+            for i in 0..9u64 {
+                let green=(i+step)%2==0
+                for j in 0..w*61 {
+                    // Green and magenta are identical in BGRA and RGBA readbacks.
+                    pixels[j*4]=if green {0} else {255}
+                    pixels[j*4+1]=if green {255} else {0}
+                    pixels[j*4+2]=if green {0} else {255}
+                    pixels[j*4+3]=255
+                }
+                id=sh.replace_image(id,pixels.view_of(),w,61)
+                assert !id.is_none()
+            }
+            s.gallery.rows[0][0].texture=id
+            scene.invalidate()
+            paint(mut s,mut sh,mut scene)
+            let size=sh.pixel_size()
+            let n=size.w.to_u64()*size.h.to_u64()*4
+            let bytes=std.buf.filled<u8>(n,0)
+            assert sh.read_pixels(mut std.buf.slice_u8_mut(mut bytes,0,n))==n
+            let offset=(115*size.w.to_u64()+346)*4
+            if step%2==0 {assert bytes[offset+1]>230 && bytes[offset+2]<20}
+            else {assert bytes[offset+1]<20 && bytes[offset+2]>230}
+        }
+        let last=green_picture()
+        id=sh.replace_image(id,last.pixels.view_of(),32,32)
+        id=sh.replace_image(id,last.pixels.view_of(),32,32)
+        assert !id.is_none()
+        sh.release_image(id)
+    }
+}
+
 fn verify_green(sh:ui.Window,x:u64,y:u64) needs {ui.WindowHost} {
     let size=sh.pixel_size()
     let n=size.w.to_u64()*size.h.to_u64()*4

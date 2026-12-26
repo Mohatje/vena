@@ -134,3 +134,122 @@ test "recursive results span page boundaries and keep sibling paths distinct" {
         assert scan(work,queue.scans.left,queue.scans,queue.results,queue.host).listing.files.len()==0
     }
 }
+
+test "reusing a searched parent preserves enumeration order, early results and the cap" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-order")?
+        defer temp.close_quiet()
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let work=Work {id:7,path:temp.path().clone(),search:"record *.md",order:Sort {},early:true}
+        q.scans.left.store(7,.Release)
+        let p=scaled_pane(25005,0)
+        for i in 0..p.files.len() {p.files[i].rank=(p.files.len()-i).to_u32()}
+        work.root=move p.files
+        let result=scan(work,q.scans.left,q.scans,q.results,q.host)
+        assert result.listing.files.len()==25000
+        assert result.listing.files[0].name=="record-5.md"
+        assert result.listing.files[24999].name=="record-25004.md"
+        if q.results.try_recv() is .Ok(first) {
+            assert first.early && first.listing.files.len()==64
+            assert first.listing.files[0].name=="record-24941.md"
+        } else {assert false}
+        // No real files exist. A gap or duplicate must force a read.
+        for value in [0u32,25006u32,1u32] {
+            work.root[0].rank=value
+            let check=scan(work,q.scans.left,q.scans,q.results,q.host)
+            assert check.listing.files.is_empty() && check.listing.error==""
+        }
+    }
+}
+
+test "only a covered and unchanged parent can seed search and children are read live" {
+    if std.os.macos() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-watch")?
+        defer temp.close_quiet()
+        let dir=sys_path(9,temp.path())
+        let child=join(dir,"sub")
+        assert Native.create(child,1)==0
+        assert Native.create(join(child,"record-fresh.md"),0)==0
+        for change in 0..5u64 {
+            let q=Pipeline.new(true)
+            defer q.release()
+            defer q.close()
+            let s=State {now_ms:1000,seq:1}
+            defer close_watches(mut s)
+            let p=scaled_pane(2500,1)
+            p.path=dir.clone()
+            p.files[0].name="sub"
+            p.files[0].key="sub"
+            p.files[1].flags=2
+            for i in 0..p.files.len() {p.files[i].rank=(i+1).to_u32()}
+            s.tabs[0].panes[0]=move p
+            let _=watch_visible(mut s)
+            if s.watches[0].cover==0 {return}
+            if change==1 {assert Native.create(join(dir,"record-new.md"),0)==0}
+            if change==2 {s.watches[0].identity.serial+=1}
+            if change==3 {s.on_focus=true}
+            if change==4 {s.watches[0].dirty=true}
+            s.go(Spot {path:dir.clone(),search:"record *.md"})
+            let _=watch_visible(mut s)
+            submit(mut s,q.jobs,q.scans)
+            if q.jobs.try_recv() is .Ok(work) {
+                assert work.root.len()==if change==0 {2500u64}else{0u64}
+                q.scans.left.store(work.id,.Release)
+                let result=scan(work,q.scans.left,q.scans,q.results,q.host)
+                assert result.listing.files.len()==if change==0 {2499u64}else{2u64}
+                let seen=false
+                for item in result.listing.files {
+                    if item.name==join("sub","record-fresh.md") {seen=true}
+                }
+                assert seen
+            } else {assert false}
+        }
+    }
+}
+
+test "replacing a watched directory bypasses the old snapshot and follows the new folder" {
+    if std.os.macos() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-replace")?
+        defer temp.close_quiet()
+        let root=sys_path(9,temp.path())
+        let dir=join(root,"current")
+        let old=join(root,"previous")
+        assert Native.create(dir,1)==0
+        assert Native.create(join(dir,"record-old.md"),0)==0
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let s=State {now_ms:1000,seq:1}
+        defer close_watches(mut s)
+        let p=scaled_pane(2500,0)
+        p.path=dir.clone()
+        for i in 0..p.files.len() {p.files[i].rank=(i+1).to_u32()}
+        s.tabs[0].panes[0]=move p
+        let _=watch_visible(mut s)
+        if s.watches[0].cover==0 {return}
+        assert Native.relocate(dir,old)==0
+        assert Native.create(dir,1)==0
+        assert Native.create(join(dir,"record-new.md"),0)==0
+        s.go(Spot {path:dir.clone(),search:"record *.md"})
+        let _=watch_visible(mut s)
+        submit(mut s,q.jobs,q.scans)
+        if q.jobs.try_recv() is .Ok(work) {
+            assert work.root.is_empty()
+            q.scans.left.store(work.id,.Release)
+            let result=scan(work,q.scans.left,q.scans,q.results,q.host)
+            assert result.listing.files.len()==1 && result.listing.files[0].name=="record-new.md"
+        } else {assert false}
+        // Even a cancelled search must leave this path watched and refreshed.
+        s.tabs[0].panes[0].pending=Request {}
+        let _=watch_visible(mut s)
+        assert s.active().pending.quiet && s.watches[0].handle!=0 && s.watches[0].path==dir
+        assert Native.create(join(dir,"after.md"),0)==0
+        let start=std.perf.now_ns()
+        while !s.active().refresh && std.perf.now_ns()-start<500000000 {poll_watch(mut s,0)}
+        assert s.active().refresh
+    }
+}

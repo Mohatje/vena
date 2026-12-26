@@ -33,8 +33,8 @@ fn copy_group(source:str,dest:str,group:[Snapshot]) -> Vec<(FileStatus,str)> nee
 fn small_copies(job:Job) -> bool {
     if !(job.kind is .Copy) || job.paths.len()<8 || job.listed.len()!=job.paths.len() {return false}
     if !job.local_siblings && !direct_siblings(job.paths) {return false}
-    for path in job.paths {
-        let item=job.listed.get(path) ?? return false
+    for record in job.listed {
+        let item=record ?? return false
         if (item.flags&13)!=0 || item.bytes>4194304 {return false}
     }
     true
@@ -43,18 +43,14 @@ fn small_copies(job:Job) -> bool {
 fn copy_part(job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
     let r=Outcome {kind:.Copy}
     if Native.stopped()!=0 {return r}
-    attempt(job,job.paths[0],mut r)
+    attempt(job,0,mut r)
     r
 }
 
 fn execute_batch(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
     let count=copy_width()
     if count==1 || !small_copies(job) {return execute(move job)}
-    if !job.local_siblings {
-        // A clipboard payload can contain duplicates even when its sequence
-        // belongs to Vena. Always deduplicate it before issuing any writes.
-        job.paths=selected_roots(job.paths)
-    }
+    job.prepare()
     let r=Outcome {kind:.Copy,total:job.paths.len(),sequence:job.sequence}
     Native.file_progress(1)
     defer Native.file_progress(0)
@@ -67,15 +63,15 @@ fn execute_batch(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
             // Numbered destinations can depend on previous siblings. Handle
             // this group in the original order when any name already exists.
             if !missing(status_of(join(job.dest,leaf(from))).error) {break}
-            let entry=job.listed.get(from) ?? break
+            let entry=job.captured(i) ?? break
             let part=Job {kind:.Copy,paths:[from.clone()],dest:job.dest.clone(),policy:job.decision(from)}
-            let _=part.listed.insert(from.clone(),entry)
+            part.listed.push(.Some(entry))
             tasks.push(move part)
         }
         if tasks.len()!=end-start {
             for i in start..end {
                 if Native.stopped()!=0 {break}
-                attempt(job,job.paths[i],mut r)
+                attempt(job,i,mut r)
             }
         } else {
             // par_map preserves input order for undo records and error messages.

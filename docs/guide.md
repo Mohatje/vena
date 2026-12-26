@@ -88,7 +88,24 @@ Right-click a folder, a pin, a drive or a breadcrumb to open a terminal there. O
 
 In Tiles at 1200 × 750 you can see 48 thumbnails with the preview or 64 without it. **F3** gives the grid more room. Use **h/j/k/l** or the arrows to move between tiles, **Space** to mark files and **F5** to retry missing thumbnails.
 
-Vena usually loads the screen and one extra row on either side. In a watched folder it can prepare three rows as you scroll, up to four in a Windows image grid with at least 48 slots, or up to two pages as you page through. If you scroll faster than videos can decode, Vena gives the incoming edge a head start. Thumbnails stay in memory during the session. No library import, thumbnail database or background scan of your drive is needed. See the [latest measurements](validation.md) and [format limits](performance.md#media-support).
+Thumbnails appear as you browse. Vena starts with visible items and looks ahead in the direction you move. To compare two folders side by side, split with **Ctrl+D** and set just one pane to Gallery with **Ctrl+4**.
+
+### Keep thumbnails between visits
+
+Vena keeps its own thumbnails in memory by default. For large folders you open often, turn on **Ctrl+comma → Cache thumbnails on disk**. The first visit generates and saves previews. A later visit can use the saved pixels, even after you quit. This only saves the small grid images. It does not import your library or scan other folders in the background.
+
+- **Limit** — 1 GiB and 65,536 entries shared across folders. Higher zoom and larger displays can fill it sooner. Under pressure Vena favors thumbnails that took more work to produce.
+- **Privacy** — The file contains recognizable image pixels and video frames. It is not encrypted. It uses fingerprints of paths and file metadata for lookups. Leave it off for sensitive material. Operating system preview services may keep their own copies.
+- **Refresh** — Press **F5** if an editor changes an image without changing its size or timestamp. This invalidates Vena’s saved entries for that folder.
+- **Clear** — Choose **Ctrl+P → Clear saved thumbnails** to empty the file. Turning the preference off also clears it. Visible pictures can stay in memory while the window is open. If a second window is using the file, close that window and try again. A busy or unavailable cache leaves browsing in memory.
+
+Vena uses `thumbnails-v1.bin` under `%LOCALAPPDATA%\Vena` on Windows, `~/Library/Caches/Vena` on macOS and `$XDG_CACHE_HOME/Vena` or `~/.cache/Vena` on Linux. On Windows only paths on fixed drives are eligible. On macOS and Linux Vena skips common removable media paths under `/Volumes`, `/media` and `/run/media`. Other mount points may still be cached. Close Vena before manually removing this file.
+
+### Photos and video
+
+For a 4K JPEG, a grid cell may need only the average of each 8 × 8 block. Vena uses more detail for smaller reductions. It can also use camera previews inside JPEG, DNG, NEF, NRW, ARW, SR2, CR2, CR3, RAF, RW2 and ORF files. A RAW tile shows how the camera rendered the scene. The camera, its settings and the embedded preview determine whether one is available. The file stays untouched.
+
+The standard Windows build uses Windows media services. The optional **Media** preview adds a local decoder for H.264 clips in supported containers. Extract its entire ZIP before opening `Vena.exe`. The `VenaVideo` folder must stay beside it to use the extra decoder. Long runs of similar HD clips can use an NVIDIA GPU and extra memory. To use the adapter on the CPU only, set `VENA_VIDEO_CPU=1` before starting Vena. [Build details](build.md#optional-windows-media-build) · [Earlier format limits](performance.md#media-support)
 
 ## Transfer history
 

@@ -84,7 +84,9 @@ fn models(path:str,n:u64) -> u8 needs {Native,std.tasks.Tasks,std.sys.Stdio} {
     timing("all_copy_plan",start,full.paths.len())
     if full.listed.len()!=n || full.paths!=paths {return 36}
     start=std.perf.now_ns()
-    let roots=selected_roots(paths)
+    let normalized=Job {kind:.Copy,paths:paths.clone()}
+    normalized.prepare()
+    let roots=move normalized.paths
     timing("batch_roots",start,roots.len())
     if paths!=roots {return 11}
     start=std.perf.now_ns()

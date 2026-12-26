@@ -19,7 +19,7 @@ struct MediaSample {
 }
 fn report_media(s:State,elapsed:u64) needs {std.sys.Stdio} {
     let g=s.gallery
-    std.sys.Stdio.eprintln("elapsed_us=$elapsed decoded=${g.decoded} fallback=${g.misses} discarded=${g.dropped} evicted=${g.evicted} cached_bytes=${g.memory} slots=${g.slots.len()} uploads=${g.uploads} videos=${g.videos} work_us=${g.decode_us} video_us=${g.video_us}")
+    std.sys.Stdio.eprintln("elapsed_us=$elapsed decoded=${g.decoded} fallback=${g.misses} discarded=${g.dropped} evicted=${g.evicted} cached_bytes=${g.memory} slots=${g.slots.len()} uploads=${g.uploads} videos=${g.videos} work_us=${g.decode_us} video_us=${g.video_us} disk_hits=${g.disk_hits} disk_writes=${g.disk_writes}")
 }
 fn sample_media(mut t:Timing,mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>) -> u8
         needs {ui.WindowHost,std.sys.Stdio} {

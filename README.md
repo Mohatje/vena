@@ -6,7 +6,7 @@ Vena is a compact graphical file explorer for Windows, Linux and macOS, built in
 
 ![Vena showing the same photo folder in two panes. The list highlights four names containing “light” and the gallery shows previews.](assets/demo/workspace.png)
 
-Vena draws 32 rows in a 1200 × 750 window at the default zoom. It loads thumbnails as you browse. There’s no import step, background index, account, telemetry or update prompt.
+Vena draws 32 rows in a 1200 × 750 window at the default zoom. Thumbnails load as you browse. The development build can also [save previews between visits](docs/guide.md#keep-thumbnails-between-visits) for folders you reopen often.
 
 ## Install
 
@@ -75,7 +75,9 @@ For files you haven’t visited yet, use **Ctrl+F**. Search results put the file
 
 ## Performance and development
 
-In our [Windows test](docs/validation.md#thumbnails), Vena visited all 1,042 pages of a 50,000-file photo and video folder in a median of **24.29 seconds**, down from 32.37 seconds in 0.4.0. That’s three runs per version with a warm disk cache. The [4K test](docs/validation.md#a-dense-4k-grid) still missed the frame budget and used more memory. The [earlier paired benchmark](docs/performance.md) includes methods, raw data and an [offline report](https://github.com/Mohatje/vena/releases/download/v0.2.0/Vena-benchmarks.zip).
+The [development preview](docs/preview.md) generated and drew **50,000 fresh thumbnails in 6.89 seconds** on one Windows 11 PC. The same seven-run test took 20.20 seconds on 0.5.0. That’s the median time to visit every page in an open window with a warm OS file cache and saved thumbnails off. [See the setup, tradeoffs and commands to repeat it](docs/preview.md#what-the-timer-measured).
+
+In the [original Windows test](docs/validation.md#thumbnails), Vena 0.5.0 visited all 1,042 pages of a 50,000-file photo and video folder in a median of **24.29 seconds**, down from 32.37 seconds in 0.4.0. That’s three runs per version with a warm disk cache. The [4K test](docs/validation.md#a-dense-4k-grid) still missed the frame budget and used more memory. The [earlier paired benchmark](docs/performance.md) includes methods, raw data and an [offline report](https://github.com/Mohatje/vena/releases/download/v0.2.0/Vena-benchmarks.zip).
 
 Vena uses Blood’s native `ui` and `image` packages. Build instructions and platform checks are in the [developer guide](docs/build.md). To [report a problem](https://github.com/Mohatje/vena/issues/new), include the version, OS, view and steps to reproduce it. Please remove private paths and file contents.
 

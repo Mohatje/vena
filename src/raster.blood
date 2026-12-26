@@ -11,7 +11,7 @@ const STILL_PIXELS:u64 = 12582912
 @derive(Copy,Eq)
 enum Media { Other, Picture, SystemImage, Video }
 @derive(Copy,Eq)
-enum JpegDecoder { Auto, System, Portable }
+enum JpegDecoder { Auto, Tile, System, Portable }
 fn media_type(name:str) -> Media {media_extension(extension(name))}
 fn media_type_key(key:str) -> Media {media_extension(suffix(key))}
 fn media_extension(ext:str) -> Media {
@@ -22,8 +22,7 @@ fn media_extension(ext:str) -> Media {
     if ext == "mp4" || ext == "mov" || ext == "m4v" || ext == "mkv" ||
        ext == "avi" || ext == "webm" || ext == "wmv" { return .Video }
     if ext == "tif" || ext == "tiff" || ext == "heic" || ext == "heif" || ext == "avif" ||
-       ext == "dng" || ext == "nef" || ext == "arw" || ext == "cr2" || ext == "cr3" ||
-       ext == "raf" || ext == "rw2" || ext == "orf" { return .SystemImage }
+       camera_raw(ext) { return .SystemImage }
     .Other
 }
 struct Raster {
@@ -41,54 +40,6 @@ fn fit(w:u64,h:u64,bx:u64,by:u64) -> (u64,u64) {
     else {(std.num.max(1u64,(w*by+h/2)/h),by)}
 }
 
-// Read just Orientation from the first TIFF IFD. Confine every offset to its
-// APP1 segment. Unsupported or incomplete metadata never prevents decoding.
-fn exif_short(d:[u8],i:u64,le:bool) -> u64 {
-    if le {d[i].to_u64()+d[i+1].to_u64()*256}
-    else {d[i].to_u64()*256+d[i+1].to_u64()}
-}
-fn exif_long(d:[u8],i:u64,le:bool) -> u64 {
-    let a=exif_short(d,i,le)
-    let b=exif_short(d,i+2,le)
-    if le {a+b*65536} else {a*65536+b}
-}
-fn tiff_orientation(t:[u8]) -> u64 {
-    if t.len()<10 {return 1}
-    let le=t[0]=='I' && t[1]=='I'
-    if !le && !(t[0]=='M' && t[1]=='M') {return 1}
-    if exif_short(t,2,le)!=42 {return 1}
-    let at=exif_long(t,4,le)
-    if at<8 || at+2>t.len() {return 1}
-    let n=std.num.min(exif_short(t,at,le),512u64)
-    for i in 0..n {
-        let p=at+2+i*12
-        if p+12>t.len() {return 1}
-        if exif_short(t,p,le)==274 && exif_short(t,p+2,le)==3 && exif_long(t,p+4,le)==1 {
-            let code=exif_short(t,p+8,le)
-            if code>=1 && code<=8 {return code}
-        }
-    }
-    1
-}
-fn orientation(d:[u8]) -> u64 {
-    if d.len()<4 || d[0]!=255 || d[1]!=216 {return 1}
-    let at=2u64
-    for _i in 0..256u64 {
-        if at>=d.len() || d[at]!=255 {break}
-        while at<d.len() && d[at]==255 {at+=1}
-        if at+3>d.len() {break}
-        let marker=d[at]
-        at+=1
-        if marker==218 || marker==217 {break}
-        let n=exif_short(d,at,false)
-        if n<2 || at+n>d.len() {break}
-        if marker==225 && n>=18 && d[at+2..at+8].eq(b"Exif\0\0") {
-            return tiff_orientation(d[at+8..at+n])
-        }
-        at+=n
-    }
-    1
-}
 fn orient_small(mut r:Raster,code:u64) {
     if code<=1 || code>8 || r.pixels.is_empty() {return}
     let w=r.w
@@ -131,13 +82,18 @@ fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.A
     let code=if jpeg {orientation(data)}else{1u64}
     let (w,h)=if code>=5 {fit(width,height,by,bx)}else{fit(width,height,bx,by)}
     let r=Raster {w,h,sw:if code>=5 {height}else{width},sh:if code>=5 {width}else{height}}
-    // With a cached WIC factory, Windows JPEG and PNG codecs stream-scale directly
-    // to the thumbnail box faster and with much lower peak memory than full RGBA decode.
-    let wic_ok = (jpeg && !(codec is .Portable)) || (head.format is .Png && codec is .Auto)
-    if wic_ok && std.os.windows() {
+    // The small JPEG path never changes the inspector. Use the existing
+    // system and portable decoders for unusual scans or modest reductions.
+    let tile=jpeg && codec is .Tile && w*5<=width && h*5<=height && w<=384 && h<=384
+    // A reduced-only JPEG pass must stay in the bounded tile decoder.
+    // The caller acquires a large-decode slot before a system fallback.
+    let wic_ok=std.os.windows() && ((jpeg && !reduced_only && !(codec is .Portable)) ||
+        (head.format is .Png && (codec is .Auto | .Tile)))
+    if tile || wic_ok {
         let n=w*h*4
         let rgba=Vec.filled<u8>(n,0)
-        if Native.reduce_image(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0 {
+        if (tile && Native.jpeg_tile(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0) ||
+            (wic_ok && Native.reduce_image(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0) {
             r.pixels=move rgba
             if jpeg { orient_small(mut r,code) }
             return r
@@ -169,7 +125,8 @@ fn poster(path:str,bx:u64,by:u64,still:bool) -> Raster needs {Native} {
     if w==0 || h==0 || w>edge || h>edge {return Raster {}}
     let code=m.flags.to_u64()
     let (tw,th)=if code>=5 {fit(w,h,by,bx)}else{fit(w,h,bx,by)}
-    let source=image.Image {w:w.to_u32(),h:h.to_u32(),pixels:bytes.slice(0,w*h*4)}
+    bytes.truncate(w*h*4)
+    let source=image.Image {w:w.to_u32(),h:h.to_u32(),pixels:move bytes}
     let pix=shrink(move source,tw,th) ?? []
     let r=Raster {w:tw,h:th,pixels:move pix}
     orient_small(mut r,code)

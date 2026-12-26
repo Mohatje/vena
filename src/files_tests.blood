@@ -25,6 +25,24 @@ test "paths stay anchored at roots" {
 }
 
 
+test "short type keys give the same order as full extensions including multibyte prefixes" {
+    let labels=["","a","aa","a1","A","jpg","tar.gz","abcd1234","abcd1230","🚀⭐","🚀","Début"]
+    let files:Vec<Entry>=[]
+    for i in 0..240u64 {
+        let name=if i%17==0 {join("v.2",".hidden-$i")} else {"asset-$i.${labels[i%labels.len()]}"}
+        let flags=if i%23==0 {1u32}else{0u32}
+        files.push(Entry {name:name.clone(),key:lower(name),flags})
+    }
+    arrange(mut files,Sort {})
+    let input=sort_input(files,.Kind)
+    assert input.kinds.is_empty() && input.values.len()==files.len()
+    let ids=input.order()
+    assert ids.len()==files.len()
+    let reference=files.clone()
+    arrange(mut reference,Sort {by:.Kind})
+    for i in 0..ids.len() {assert files[ids[i]].name==reference[i].name}
+}
+
 test "file type ignores dots in parent directories and orders the suffix first" {
     assert extension(join("v1.2","LICENSE"))==""
     assert extension(join("v1.2",".env"))==""

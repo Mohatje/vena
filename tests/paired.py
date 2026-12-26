@@ -136,7 +136,7 @@ def record(exe, case):
         assert raw["entries"]==n and raw["visible"]==min(n,675 if hd else 48),raw
         assert raw["failed"]==raw["fallback"]==raw.get("missing_cells",0)==0,raw
         if walk:
-            assert raw["covered"]==n and raw["shown_cells"]>=n and raw["decoded"]>=n,raw
+            assert raw["covered"]==n and raw["shown_cells"]>=n and raw["decoded"]+raw.get("disk_hits",0)>=n,raw
             raw["cells_per_sec"]=round(n*1e6/raw["elapsed_us"],3)
         return raw,frames
     if case=="keys":

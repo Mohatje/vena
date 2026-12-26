@@ -1,0 +1,164 @@
+namespace vena
+
+// Read orientation from the first TIFF IFD. Confine every offset to its
+// APP1 segment. Unsupported or incomplete metadata never prevents decoding.
+fn exif_short(d:[u8],i:u64,le:bool) -> u64 {
+    if le {d[i].to_u64()+d[i+1].to_u64()*256}
+    else {d[i].to_u64()*256+d[i+1].to_u64()}
+}
+fn exif_long(d:[u8],i:u64,le:bool) -> u64 {
+    let a=exif_short(d,i,le)
+    let b=exif_short(d,i+2,le)
+    if le {a+b*65536} else {a*65536+b}
+}
+fn tiff_orientation(t:[u8]) -> u64 {
+    if t.len()<10 {return 1}
+    let le=t[0]=='I' && t[1]=='I'
+    if !le && !(t[0]=='M' && t[1]=='M') {return 1}
+    if exif_short(t,2,le)!=42 {return 1}
+    let at=exif_long(t,4,le)
+    if at<8 || at+2>t.len() {return 1}
+    let n=std.num.min(exif_short(t,at,le),512u64)
+    for i in 0..n {
+        let p=at+2+i*12
+        if p+12>t.len() {return 1}
+        if exif_short(t,p,le)==274 && exif_short(t,p+2,le)==3 && exif_long(t,p+4,le)==1 {
+            let code=exif_short(t,p+8,le)
+            if code>=1 && code<=8 {return code}
+        }
+    }
+    1
+}
+fn exif_location(d:[u8]) -> (u64,u64) {
+    if d.len()<4 || d[0]!=255 || d[1]!=216 {return (0,0)}
+    let at=2u64
+    for _i in 0..256u64 {
+        if at>=d.len() || d[at]!=255 {break}
+        while at<d.len() && d[at]==255 {at+=1}
+        if at+3>d.len() {break}
+        let marker=d[at]
+        at+=1
+        if marker==218 || marker==217 {break}
+        let n=exif_short(d,at,false)
+        if n<2 || at+n>d.len() {break}
+        if marker==225 && n>=18 && d[at+2..at+8].eq(b"Exif\0\0") {
+            return (at+8,at+n)
+        }
+        at+=n
+    }
+    (0,0)
+}
+fn orientation(d:[u8]) -> u64 {
+    let (a,b)=exif_location(d)
+    if a==0 {1u64} else {tiff_orientation(d[a..b])}
+}
+
+// IFD1 is optional. Offsets are relative to the TIFF header inside a single
+// APP1, not the JPEG or the filesystem. Do not follow another directory.
+@derive(Copy)
+struct Embedded {
+    start:u64 = 0
+    end:u64 = 0
+    orientation:u64 = 0
+}
+fn tiff_preview(t:[u8]) -> Embedded {
+    if t.len()<14 {return Embedded {}}
+    let le=t[0]=='I' && t[1]=='I'
+    if !le && !(t[0]=='M' && t[1]=='M') {return Embedded {}}
+    if exif_short(t,2,le)!=42 {return Embedded {}}
+    let root=exif_long(t,4,le)
+    if root<8 || root+2>t.len() {return Embedded {}}
+    let tail=root+2+exif_short(t,root,le)*12
+    if tail+4>t.len() {return Embedded {}}
+    let dir=exif_long(t,tail,le)
+    if dir<tail+4 || dir+2>t.len() {return Embedded {}}
+    let count=exif_short(t,dir,le)
+    let after=dir+2+count*12+4
+    if count>512 || after>t.len() {return Embedded {}}
+    let offset=0u64
+    let size=0u64
+    let code=0u64
+    for i in 0..count {
+        let p=dir+2+i*12
+        let tag=exif_short(t,p,le)
+        if tag!=259 && tag!=274 && tag!=513 && tag!=514 {continue}
+        if exif_long(t,p+4,le)!=1 {return Embedded {}}
+        let field=exif_short(t,p+2,le)
+        if tag==259 || tag==274 {
+            let value=exif_short(t,p+8,le)
+            if field!=3 {return Embedded {}}
+            if tag==259 && value!=6 {return Embedded {}}
+            if tag==274 {
+                if code!=0 || value<1 || value>8 {return Embedded {}}
+                code=value
+            }
+        } else {
+            if field!=4 {return Embedded {}}
+            let value=exif_long(t,p+8,le)
+            if value==0 {return Embedded {}}
+            if tag==513 {
+                if offset!=0 {return Embedded {}}
+                offset=value
+            } else {
+                if size!=0 {return Embedded {}}
+                size=value
+            }
+        }
+    }
+    let end=offset+size
+    if offset<after || size<4 || end>t.len() || t[offset]!=255 || t[offset+1]!=216 ||
+       t[end-2]!=255 || t[end-1]!=217 {return Embedded {}}
+    Embedded {start:offset,end,orientation:code}
+}
+
+fn upright(w:u64,h:u64,code:u64) -> (u64,u64) {
+    if code>=5 {(h,w)} else {(w,h)}
+}
+
+// Only the tile can use a camera's embedded image. Keep the original display
+// dimensions and require the preview to cover the box without stretching.
+fn embedded_tile(data:[u8],head:image.Header,bx:u64,by:u64) -> Raster needs {Native} {
+    let (a,b)=exif_location(data)
+    if a==0 || head.w>32768 || head.h>32768 {return Raster {}}
+    let t=data[a..b]
+    let span=tiff_preview(t)
+    if span.start==0 {return Raster {}}
+    let photo=t[span.start..span.end]
+    let small=raster_header(photo) ?? return Raster {}
+    if !(small.format is .Jpeg) || small.w>2048 || small.h>2048 ||
+       small.w.to_u64()*small.h.to_u64()>1048576 || orientation(photo)!=1 {return Raster {}}
+    let original=tiff_orientation(t)
+    let code=if span.orientation==0 {original}else{span.orientation}
+    let (sw,sh)=upright(head.w.to_u64(),head.h.to_u64(),original)
+    let (pw,ph)=upright(small.w.to_u64(),small.h.to_u64(),code)
+    let (w,h)=fit(sw,sh,bx,by)
+    if pw<w || ph<h || pw>=sw || ph>=sh {return Raster {}}
+    let tolerance=std.num.max(sw,sh)
+    if pw*sh>ph*sw+tolerance || ph*sw>pw*sh+tolerance {return Raster {}}
+    let (x,y)=upright(w,h,code)
+    let frame=decode_checked(photo,small,x,y,.Tile) ?? return Raster {}
+    if frame.w!=x || frame.h!=y || frame.pixels.is_empty() {return Raster {}}
+    frame.sw=sw
+    frame.sh=sh
+    orient_small(mut frame,code)
+    frame
+}
+
+// A single APP1 fits in 64 KiB. Allow room for the usual JFIF and frame
+// headers. With a much larger source this can save several MiB per photo.
+const CAMERA_PREFIX:u64=98304
+fn camera_prefix(task:Thumbnail,bx:u64,by:u64) -> Raster needs {Native} {
+    let ext=extension(task.path)
+    if ext!="jpg" && ext!="jpeg" && ext!="jfif" && ext!="jpe" {return Raster {}}
+    let bytes=std.buf.filled<u8>(CAMERA_PREFIX,0)
+    let m=Meta {}
+    let n=Native.read(task.path,mut std.buf.slice_u8_mut(mut bytes,0,CAMERA_PREFIX),mut m)
+    if n!=CAMERA_PREFIX || m.error!=0 || m.stamp!=task.stamp || m.bytes!=task.bytes {return Raster {}}
+    let data=std.buf.slice_u8(bytes,0,n)
+    if data[0]!=255 || data[1]!=216 {return Raster {}}
+    // Reading the original dimensions does not allocate the original image.
+    // Even a very large camera JPEG can have a small, safe IFD1 preview.
+    let head=image.inspect(data,image.Caps {max_pixels:268435456,max_chunks:4096}) ?? return Raster {}
+    if !(head.format is .Jpeg) {return Raster {}}
+    embedded_tile(data,head,bx,by)
+}

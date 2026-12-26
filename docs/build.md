@@ -16,6 +16,10 @@ powershell.exe -NoProfile -File scripts/build.ps1
 
 The build produces `out/Vena-console.exe` for diagnostics and `dist/Vena.exe` for everyday use. The Windows packaging step keeps Blood’s long path and per-monitor DPI manifest, adds icon and version resources, and switches the output to the windowed subsystem. The final executable is smoke tested before the build script returns.
 
+The Windows release script runs `scripts/direct3d.py` in a temporary workspace. It checks the package lock and the exact Blood 0.0.22 D3D12 source before adding Vena’s upload ring, opaque fill path and startup behavior. It never writes to the downloaded packages. A development build can run against the original renderer.
+
+On a local Windows session with AC power, at least 12 logical processors available and a window up to 1.5 megapixels, DirectComposition can draw the first frames with WARP while the hardware device initializes. This trades more CPU work and slower individual early frames for an earlier usable window. Set `VENA_DIRECT_GPU=1` to wait for the GPU at launch. Use `--software` to stay on the software adapter.
+
 Use `blood build --dev -o out/dev.exe` for a faster iteration when Blood and Clang are already in your environment. Use `blood test --guard` for the extra runtime checks. `blood lint vena` limits lint to this application.
 
 `powershell.exe -NoProfile -File scripts/test.ps1 -Sanitize` runs the Blood tests and native probes with AddressSanitizer. Install the matching Clang compiler-rt and lld binaries as part of the toolchain. The test script puts the runtime DLL next to the temporary runners because Blood isolates the PATH for pure tests. The shipping executable does not depend on that DLL.
@@ -29,6 +33,20 @@ $env:CCC_OVERRIDE_OPTIONS = "#+-D_DLL +-Wl,/nodefaultlib:clang_rt.ubsan_standalo
 $env:BLOOD_NO_VERDICT_CACHE = '1'
 blood --frozen test --ubsan --timeout 120
 ```
+
+### Optional Windows Media build
+
+The default build uses Windows media services. This separate experiment targets folders with many H.264 video clips. It adds a dynamically loaded adapter and replaceable, network-disabled FFmpeg libraries. To build it, use Git for Windows, the Windows SDK, Clang with the NVPTX target and Python. The first step downloads checksum-pinned sources and tools into `out/video-codec`. It can take several minutes.
+
+```powershell
+python scripts/video_pack.py --prepare
+powershell.exe -NoProfile -File scripts/build.ps1 -VideoPrefix out/video-codec/ffmpeg-install -Output out/Media/Vena.exe
+python tests/video_tiles.py out/Media/Vena.exe
+```
+
+Keep `VenaVideo` with its notices, source archives and build scripts next to the executable. The adapter can use two extra hardware decoders after a burst of compatible HD clips. CPU work continues while the driver starts. The GPU path is optional and ships without a driver or CUDA toolkit. Set `VENA_VIDEO_CPU=1` to keep video decoding on the CPU. Standard Windows decoding remains available when the adapter is missing or cannot supply a frame.
+
+Vena’s code and the adapter are MIT licensed. This build of FFmpeg reports LGPL 2.1 or later. See the included notices, [FFmpeg licensing information](https://ffmpeg.org/legal.html) and `VenaVideo/README.txt` before redistributing this package. The ordinary Windows archive and CI installer do not include it.
 
 ### Win+E
 
@@ -75,7 +93,9 @@ The native window loop and frame tests take design cues from Anomaly’s [Crypt 
 | `src/display.blood`, `columns.blood`, `options.blood`, `settings.blood` | Per-folder views and sorting, Details columns, zoom and saved preferences |
 | `src/find.blood`, `jump.blood` | In-place matching, next and previous navigation and type-to-select |
 | `src/commands.blood`, `keys.blood`, `pointer.blood`, `menu.blood`, `context.blood` | Shared actions for keyboard, mouse, command and context menus |
-| `src/inspect.blood`, `preview.blood`, `raster.blood` | Bounded preview reads, scaled decoding, orientation and drawing |
+| `src/inspect.blood`, `preview.blood`, `raster.blood`, `camera.blood`, `raw.blood` | Bounded reads, camera previews, scaled decoding, orientation and drawing |
+| `native/jpeg_tile.c`, `src/saved_tiles.blood`, `native/tile_store.c` | Reduced JPEG decoder and opt-in thumbnail storage |
+| `native/upload_win.h`, `opaque_win.h`, `launch_win.h` | D3D12 texture transfers, solid fills and device handover |
 | `src/thumbnails.blood`, `row_pack.blood`, `app_icons.blood`, `preload.blood`, `media_timing.blood` | Visible tiles, worker admission, cancellation, cache, GPU strips and benchmarks |
 | `native/frame_win.h`, `native/desktop_win.c` | Window frame, shell context menus, clipboard, drops and mouse events on Windows |
 | `native/media_win.c`, `video_win.c`, `video_linux.c`, `mac.m` | Optional photo and video decoders for each platform |
@@ -90,7 +110,7 @@ Use `--fixed-viewport` with `--bench-library` to request an offscreen surface at
 
 Run `python tests/navigation.py` to replay path selection, drag edits, error recovery, folder switching, marked items, restart scenarios and dense thumbnail scrolling. The driver uses its own temporary folders and settings. Add `--frames out/gallery` for four sample screenshots. For Windows software rendering set `$env:BLOOD_UI_FORCE_WARP='1'` before the run. On Windows, use `python tests/desktop.py` to check native resizing, hover transitions and Windows shortcuts through the real window message loop.
 
-For current trials and diagnostic builds see [validation](validation.md#repeat-the-checks). For the earlier paired measurements, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
+For the preview's benchmark commands see [performance preview](preview.md). For released trials and diagnostic builds see [validation](validation.md#repeat-the-checks). For the earlier paired measurements, generated fixtures and pixel checks see the [performance report](performance.md). The [0.1.1 media report](media.md) describes the earlier codec work.
 
 ## Packaging
 

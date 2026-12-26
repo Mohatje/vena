@@ -35,6 +35,10 @@ static BOOL path_chord(LPARAM lp) {
 }
 static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR context) {
     (void)context;
+    if (msg==WM_APP+137) { // VENA_DEVICE_READY from the staged D3D12 host.
+        blood_ui_post_event(window.host,213,0,0,0);
+        return 0;
+    }
     if (frame.active) {
         BOOL handled;
         LRESULT result=caption_message(hwnd,msg,wp,lp,&handled);

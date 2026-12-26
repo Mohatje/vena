@@ -86,3 +86,81 @@ test "native directory events wake the Blood window, rearm and follow a replacem
         }
     }
 }
+
+test "a background tab skips a scan only while its own directory watch is continuous" {
+    if std.os.macos() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-tabs")?
+        defer temp.close_quiet()
+        let dir=sys_path(9,temp.path())
+        let child=join(dir,"sub")
+        assert Native.create(child,1)==0
+        for change in 0..6u64 {
+            let s=State {now_ms:1000,seq:1}
+            defer close_watches(mut s)
+            let p=scaled_pane(2500,0)
+            p.path=dir.clone()
+            p.point(1500)
+            s.tabs[0].panes[0]=move p
+            let _=watch_visible(mut s)
+            if s.watches[0].handle==0 {return}
+            assert s.active().cover!=0
+            s.add_tab(child.clone())
+            assert accept(mut s,Reply {id:s.active().pending.id,listing:Listing {}})
+            let _=watch_visible(mut s)
+            assert s.parked.len()==1
+            if change==1 {assert Native.create(join(dir,"new.txt"),0)==0}
+            if change==2 {s.now_ms+=21000}
+            if change==3 {s.on_focus=true}
+            if change==4 {s.tabs[0].panes[0].cover=0}
+            if change==5 {s.tabs[0].panes[0].refresh=true}
+            switch_tab(mut s,0)
+            let _=watch_visible(mut s)
+            if change==0 {
+                assert s.active().pending.id==0 && s.active().cursor==1500
+                assert s.active().cover==s.watches[0].cover && s.watches[0].handle!=0
+                assert Native.create(join(dir,"after.txt"),0)==0
+                let start=std.perf.now_ns()
+                while !s.active().refresh && std.perf.now_ns()-start<500000000 {poll_watch(mut s,0)}
+                assert s.active().refresh
+            } else {
+                assert s.active().pending.id!=0 && s.active().pending.quiet
+            }
+        }
+    }
+}
+
+test "duplicate tabs keep watching, evicted tabs re-read, close releases notifications" {
+    if std.os.macos() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-watches")?
+        defer temp.close_quiet()
+        let dir=sys_path(9,temp.path())
+        let s=State {now_ms:1000,seq:20}
+        defer close_watches(mut s)
+        for i in 0..(PARKED_LIMIT+3) {
+            let path=join(dir,"place-$i")
+            assert Native.create(path,1)==0
+            if i>0 {
+                s.tabs.push(Tab {})
+                s.tab=i
+            }
+            let p=scaled_pane(2100,0)
+            p.path=path.clone()
+            s.tabs[i].panes[0]=move p
+            let _=watch_visible(mut s)
+            if s.watches[0].handle==0 {return}
+            assert s.parked.len()==std.num.min(i,PARKED_LIMIT)
+            s.add_tab(path.clone())
+            assert s.active().pending.id==0
+            s.close_tab(s.tab)
+            let _=watch_visible(mut s)
+            assert s.active().pending.id==0
+        }
+        switch_tab(mut s,0)
+        let _=watch_visible(mut s)
+        assert s.active().pending.id!=0 && s.active().pending.quiet
+        close_watches(mut s)
+        assert s.parked.is_empty() && s.watches[0].handle==0
+    }
+}

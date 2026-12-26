@@ -289,7 +289,7 @@ uint32_t vena_launch(const uint8_t *s, size_t n) {
     return code;
 }
 
-uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFileInfo *meta) {
+uint64_t vena_read_at(const uint8_t *s, size_t n, uint64_t offset, uint8_t *out, size_t cap, VenaFileInfo *meta) {
     wchar_t *path=extended(s,n,0);
     if (!path || cap>MAXDWORD) { free(path);meta->error=ERROR_INVALID_NAME;return 0; }
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,
@@ -306,10 +306,17 @@ uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFil
     else {
         meta->bytes=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
         meta->stamp=((uint64_t)info.ftLastWriteTime.dwHighDateTime<<32)|info.ftLastWriteTime.dwLowDateTime;
-        if (!ReadFile(file,out,(DWORD)cap,&got,NULL)) meta->error=GetLastError();
+        LARGE_INTEGER pos={.QuadPart=(LONGLONG)offset};
+        if (offset>meta->bytes || offset>INT64_MAX) meta->error=ERROR_INVALID_PARAMETER;
+        else if (offset && !SetFilePointerEx(file,pos,NULL,FILE_BEGIN)) meta->error=GetLastError();
+        else if (!ReadFile(file,out,(DWORD)cap,&got,NULL)) meta->error=GetLastError();
     }
     CloseHandle(file);
     return got;
+}
+
+uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFileInfo *meta) {
+    return vena_read_at(s,n,0,out,cap,meta);
 }
 
 // Honor the user's renderer environment. The override only spans window creation.

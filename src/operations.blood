@@ -170,7 +170,7 @@ fn paste_payload(mut s:State,move destination:str,drop:bool) needs {Native} {
     let cut=(m.flags&1)!=0
     let job=Job {kind:if cut {.Move}else{.Copy},dest:destination,paths,sequence:if cut {m.stamp}else{0u64}}
     if !drop && m.stamp!=0 && (m.stamp==s.transfer.clipboard.sequence || s.transfer.clipboard.sequence==18446744073709551615u64) {
-        job.listed=s.transfer.clipboard.listed.clone()
+        job.match_clipboard(s.transfer.clipboard)
     }
     queue_job(mut s,move job)
 }
@@ -183,8 +183,10 @@ fn transfers(mut s:State,send:std.sync.Channel<Job>,results:std.sync.Channel<Out
         let cut=s.transfer.clipboard.kind is .Move
         let seq=Native.clip_set(packed,if cut {1u32}else{0u32})
         s.transfer.clipboard.sequence=seq
-        s.transfer.clipboard.paths.clear()
-        if seq==0 {s.say("Could not write files to the clipboard",true)}
+        if seq==0 {
+            s.transfer.clipboard=Job {}
+            s.say("Could not write files to the clipboard",true)
+        }
         else if seq==18446744073709551615u64 {s.say("Copied $count in Vena · system clipboard unavailable")}
         else {s.say(if cut {"Cut $count · paste to move"}else{"Copied $count to clipboard"})}
         changed=true

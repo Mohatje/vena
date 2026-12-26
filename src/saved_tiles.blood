@@ -1,0 +1,114 @@
+namespace vena
+
+// Saving pictures on disk is an explicit preference. A busy, missing or
+// unwritable cache must never prevent browsing. Never use it for the inspector.
+struct TilePreference {
+    enabled:bool = false
+    toggle:bool = false
+    clear:bool = false
+    forget:str = ""
+    file:str = ""
+    release_at:u64 = 0
+    retry_at:u64 = 0
+}
+
+fn cache_root(home:str) -> str needs {Native} {
+    let base=""
+    if std.os.windows() {base=sys_path(7)}
+    else if std.os.macos() {base=join(home,"Library/Caches")}
+    else {
+        base=sys_path(11,"XDG_CACHE_HOME")
+        if root_len(base)==0 {base=join(home,".cache")}
+    }
+    if root_len(base)==0 {return ""}
+    join(base,"Vena")
+}
+fn prepare_tile_file(dir:str) -> str needs {Native,std.sys.Fs} {
+    if root_len(dir)==0 || dir.starts_with("\\\\") {return ""}
+    try {std.sys.Fs.make_dir_all(dir)?} catch {std.sys.IoError {..}=>return ""}
+    let info=status_of(dir)
+    if info.error!=0 || info.flags!=1 {return ""}
+    join(dir,"thumbnails-v1.bin")
+}
+fn open_saved_tiles(dir:str) -> u64 needs {Native,std.sys.Fs} {
+    let path=prepare_tile_file(dir)
+    if path=="" {0u64} else {Native.tiles_open(path)}
+}
+
+// Claim the writer only when a grid needs files. A second window can retry on
+// the next scroll. Never turn a busy cache into a pause in the input loop.
+fn resume_saved_tiles(mut s:State) needs {Native} {
+    if !s.saved_tiles.enabled || s.saved_tiles.file=="" {return}
+    if s.gallery.disk==0 {
+        if s.now_ms<s.saved_tiles.retry_at {return}
+        s.gallery.disk=Native.tiles_open(s.saved_tiles.file)
+        if s.gallery.disk==0 {s.saved_tiles.retry_at=s.now_ms+500;return}
+    }
+    s.saved_tiles.release_at=0
+    if s.saved_tiles.forget!="" {
+        s.gallery.disk=Native.tiles_forget(s.gallery.disk,s.saved_tiles.forget)
+        s.saved_tiles.forget=""
+    }
+}
+fn service_saved_tiles(mut s:State) -> bool needs {Native,std.sys.Fs} {
+    if !s.saved_tiles.toggle && !s.saved_tiles.clear {
+        if !s.saved_tiles.enabled {return false}
+        if s.saved_tiles.forget!="" {resume_saved_tiles(mut s)}
+        // Commit the index and give the handle and its memory back after a
+        // burst of browsing. Visible pictures stay in the in-memory cache.
+        if s.gallery.disk!=0 {
+            if s.gallery.busy() || s.saved_tiles.release_at==0 {
+                s.saved_tiles.release_at=s.now_ms+1500
+            } else if s.now_ms>=s.saved_tiles.release_at {
+                let _=Native.tiles_close(s.gallery.disk,0)
+                s.gallery.disk=0
+            }
+        }
+        return false
+    }
+    let clear=s.saved_tiles.clear
+    s.saved_tiles.clear=false
+    s.saved_tiles.toggle=false
+    if s.settings_file=="" {s.say("Thumbnail storage needs writable settings",true);return true}
+    let dir=cache_root(s.home)
+    if !s.saved_tiles.enabled && !clear {
+        s.saved_tiles.file=prepare_tile_file(dir)
+        if s.saved_tiles.file!="" {s.gallery.disk=Native.tiles_open(s.saved_tiles.file)}
+        if s.gallery.disk==0 {
+            s.say("Could not open the cache · another window may be using it",true)
+            return true
+        }
+        s.saved_tiles.enabled=true
+        s.gallery.refresh+=1
+        s.gallery.signature=""
+        schedule_save(mut s)
+        s.say("Saving thumbnails on disk · up to 1 GiB · turn off to clear")
+        return true
+    }
+    // A window can have the preference set while another window owns the file.
+    let absent=dir!="" && s.gallery.disk==0 && missing(status_of(join(dir,"thumbnails-v1.bin")).error)
+    if !absent && s.gallery.disk==0 {s.gallery.disk=open_saved_tiles(dir)}
+    let removed=absent || (s.gallery.disk!=0 && Native.tiles_close(s.gallery.disk,1)!=0)
+    s.gallery.disk=0
+    s.saved_tiles.forget=""
+    if !clear {
+        s.saved_tiles=TilePreference {}
+        schedule_save(mut s)
+    }
+    if !removed {s.say("Could not clear thumbnails · close other Vena windows and try again",true)}
+    else if clear {s.say("Saved thumbnails cleared")}
+    else {s.say("Thumbnails in memory only · saved copies cleared")}
+    true
+}
+
+fn read_saved_tile(task:Thumbnail,w:u64,h:u64) -> Raster needs {Native} {
+    let n=4*w*h
+    let pixels=Vec.filled<u8>(n,0)
+    let info=Meta {}
+    if Native.tile_get(task.disk,task.path,task.bytes,task.stamp,w.to_u32(),h.to_u32(),
+        mut pixels.items.slice_mut(0,n),mut info)==0 {return Raster {}}
+    let size=4*info.bytes*info.stamp
+    if info.bytes>w || info.stamp>h || size==0 {return Raster {}}
+    pixels.truncate(size)
+    Raster {w:info.bytes,h:info.stamp,pixels:move pixels}
+}

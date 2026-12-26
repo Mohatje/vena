@@ -18,12 +18,15 @@ struct Thumbnail {
     factor:u64 = 1
     icon_edge:u64 = 0
     costly:bool = false
+    disk:u64 = 0
 }
 struct Produced {
     key:str
     factor:u64 = 1
     frame:Raster = Raster {}
     skipped:bool = false
+    restored:bool = false
+    saved:bool = false
     elapsed:u64 = 0
     kind:Media = .Other
 }
@@ -93,6 +96,9 @@ struct Gallery {
     scroll_deadline:u64 = 0
     // Counters for the repeatable, in-process workload. No path logging.
     decoded:u64 = 0
+    disk:u64 = 0
+    disk_hits:u64 = 0
+    disk_writes:u64 = 0
     misses:u64 = 0
     dropped:u64 = 0
     evicted:u64 = 0
@@ -118,20 +124,40 @@ fn leave_heavy(heavy:std.sync.Channel<u64>) {
     let _=heavy.recv() ?? 0
 }
 
-fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Raster needs {Native} {
+// A system thumbnail provider opens the path itself. Check its source
+// before retaining its answer under a particular file revision.
+fn current_source(task:Thumbnail) -> bool needs {Native} {
+    let st=status_of(task.path)
+    st.error==0 && (st.flags&13)==0 && st.bytes==task.bytes && st.modified==task.stamp
+}
+fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,
+                    bounds_w:u64,bounds_h:u64) -> Raster needs {Native} {
     if task.icon_edge!=0 {return file_art(task.path,task.icon_edge)}
-    let bounds_w=(TILE_W_PX/2)*task.scale
-    let bounds_h=(TILE_H_PX/2)*task.scale
     if std.os.windows() && task.kind is .Video {
         // Media Foundation limits live decoders by the stream resolution.
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
         return poster(task.path,bounds_w,bounds_h,false)
     }
     if task.kind is .Video | .SystemImage {
+        let source=if task.kind is .SystemImage {read_camera(task.path,task.bytes,task.stamp)}else{CameraData {}}
+        if source.span.size!=0 {
+            let photo=source.render(bounds_w,bounds_h,true)
+            if !photo.pixels.is_empty() {return photo}
+        }
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
+        if source.span.size!=0 {
+            let photo=source.render(bounds_w,bounds_h,false)
+            if !photo.pixels.is_empty() {return photo}
+        }
+        if task.kind is .SystemImage && !current_source(task) {return Raster {}}
         return poster(task.path,bounds_w,bounds_h,task.kind is .SystemImage)
+    }
+    if task.bytes>1048576 {
+        let small=camera_prefix(task,bounds_w,bounds_h)
+        if !small.pixels.is_empty() {return small}
+        if generation.load(.Acquire)!=task.epoch {return Raster {}}
     }
     if task.bytes==0 || task.bytes>IMAGE_BYTES {return Raster {}}
     let bytes=std.buf.filled<u8>(task.bytes,0)
@@ -140,31 +166,50 @@ fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.syn
     if n!=task.bytes || m.error!=0 || m.bytes!=task.bytes || m.stamp!=task.stamp {return Raster {}}
     let data=std.buf.slice_u8(bytes,0,n)
     let head=raster_header(data) ?? return Raster {}
+    if head.format is .Jpeg && task.bytes<=1048576 {
+        let small=embedded_tile(data,head,bounds_w,bounds_h)
+        if !small.pixels.is_empty() {return small}
+    }
     let pixels=head.w.to_u64()*head.h.to_u64()
     let large=if head.format is .Jpeg {n>5242880 || pixels>24000000}else{pixels>4000000}
     if large {
-        // The streaming PNG decoder only materializes the reduced raster.
-        // On failure the full portable decode still needs a heavy slot.
-        let streaming=std.os.windows() && head.format is .Png
-        if streaming {
-            let frame=decode_checked(data,head,bounds_w,bounds_h,.Auto,true) ?? Raster {}
+        // Bounded streaming reductions do not materialize the full raster.
+        let jpeg=head.format is .Jpeg
+        let png=std.os.windows() && head.format is .Png
+        if jpeg || png {
+            let frame=decode_checked(data,head,bounds_w,bounds_h,if jpeg {.Tile}else{.Auto},true) ?? Raster {}
             if !frame.pixels.is_empty() {return frame}
         }
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
-        return decode_checked(data,head,bounds_w,bounds_h,if streaming {.Portable}else{.Auto}) ?? Raster {}
+        return decode_checked(data,head,bounds_w,bounds_h,if png {.Portable}else{.Auto}) ?? Raster {}
     }
-    decode_checked(data,head,bounds_w,bounds_h) ?? Raster {}
+    decode_checked(data,head,bounds_w,bounds_h,.Tile) ?? Raster {}
 }
 fn produce(move task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Produced needs {Native} {
     if task.epoch!=generation.load(.Acquire) {return Produced {key:move task.key,skipped:true}}
     let start=std.perf.now_ns()
-    let frame=render_thumbnail(task,generation,heavy)
+    let bounds_w=(TILE_W_PX/2)*task.scale
+    let bounds_h=(TILE_H_PX/2)*task.scale
+    let disk=task.disk!=0 && task.icon_edge==0 && task.stamp!=0 && bounds_w<=384 && bounds_h<=384
+    if disk {
+        let saved=read_saved_tile(task,bounds_w,bounds_h)
+        if !saved.pixels.is_empty() {
+            return Produced {key:move task.key,kind:task.kind,frame:move saved,factor:task.factor,
+                restored:true,elapsed:(std.perf.now_ns()-start)/1000}
+        }
+        if task.epoch!=generation.load(.Acquire) {return Produced {key:move task.key,skipped:true}}
+    }
+    let frame=render_thumbnail(task,generation,heavy,bounds_w,bounds_h)
     if frame.pixels.is_empty() && task.epoch!=generation.load(.Acquire) {
         return Produced {key:move task.key,skipped:true}
     }
-    Produced {key:move task.key,kind:task.kind,frame,factor:task.factor,elapsed:(std.perf.now_ns()-start)/1000}
+    let saved=disk && !frame.pixels.is_empty() && task.epoch==generation.load(.Acquire) &&
+        (!(task.kind is .SystemImage | .Video) || current_source(task)) &&
+        Native.tile_put(task.disk,task.path,task.bytes,task.stamp,bounds_w.to_u32(),bounds_h.to_u32(),
+            frame.w.to_u32(),frame.h.to_u32(),frame.pixels.view_of(),(std.perf.now_ns()-start)/1000)!=0
+    Produced {key:move task.key,kind:task.kind,frame,factor:task.factor,saved,elapsed:(std.perf.now_ns()-start)/1000}
 }
 fn thumbnail_worker(input:std.sync.Channel<Thumbnail>,output:std.sync.Channel<Produced>,
                     generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,host:std.sync.Atomic<u64>) needs {Native} {
@@ -187,7 +232,8 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
         if g.wanted.contains(reply.key) {g.next=0}
         return
     }
-    g.decoded+=1
+    if reply.restored {g.disk_hits+=1} else {g.decoded+=1}
+    if reply.saved {g.disk_writes+=1}
     g.decode_us+=reply.elapsed
     if reply.kind is .Video {g.videos+=1;g.video_us+=reply.elapsed}
     if reply.frame.pixels.is_empty() {g.misses+=1}
@@ -246,7 +292,7 @@ fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool,factor:u64=1)
             if visible && !g.slots[index].frame.pixels.is_empty() {g.hits+=1}
         }
         g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch,scale:g.scale*factor,factor,
-            costly:!visible && (kind is .Video | .SystemImage || e.bytes>=384*1024 || suffix(e.key)=="webp")})
+            disk:g.disk,costly:!visible && (kind is .Video | .SystemImage || e.bytes>=384*1024 || suffix(e.key)=="webp")})
     }
     key
 }
@@ -679,6 +725,16 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
             for task in mut plan.order {task.epoch=epoch}
         } else {q.generation.store(plan.epoch,.Release)}
         s.gallery=move plan
+        if s.saved_tiles.enabled && s.gallery.disk==0 {
+            for task in s.gallery.order {
+                if task.icon_edge==0 {
+                    resume_saved_tiles(mut s)
+                    break
+                }
+            }
+            let disk=s.gallery.disk
+            for task in mut s.gallery.order {task.disk=disk}
+        }
         changed=true
     }
     if s.gallery.parked_until!=0 && std.perf.now_ns()>=s.gallery.parked_until {
