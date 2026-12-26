@@ -18,7 +18,7 @@ test "overflow counter opens a searchable tab list with working mouse and keyboa
         paint(mut s,mut sh,mut scene)
         let m=layout(s,false)
         assert s.tabs.len()>tab_capacity(s,m)
-        let x=tab_start(m)+(tab_width(s,m)+2.0)*tab_capacity(s,m).to_f32()+42.0
+        let x=tab_start(s,m)+(tab_width(s,m)+2.0)*tab_capacity(s,m).to_f32()+42.0
         click(mut s,sh,mut scene,x.to_i32(),14)
         assert s.mode is .Tabs && s.choice==5
         paint(mut s,mut sh,mut scene)

@@ -56,6 +56,8 @@ shareable extern service Native {
     fn is_file(path:[u8]) -> u32 = "vena_is_file"
     fn software(enable:u32) = "vena_software"
     fn win_e(action:u32) -> u32 = "vena_win_e"
+    fn mac_bar(state:u32,zoom:u32) -> u64 = "vena_mac_bar"
+    fn disk_settings() -> u32 = "vena_disk_settings"
     fn attach(host:u64) -> u32 = "vena_attach"
     @c_symbol("vena_resize_frame")
     fn resize_symbol() -> std.ffi.CFn<ui.LiveEventCAbi>
@@ -154,6 +156,13 @@ fn resolve_location(base:str, home:str, value:str) -> str needs { Native } {
 
 fn interact(mut s:State,mut sh:ui.Window) -> bool needs { Native,ui.WindowHost } {
     let changed=false
+    if s.window.disk_settings {
+        s.window.disk_settings=false
+        let opened=Native.disk_settings()==0
+        if opened {s.say("Full Disk Access  ·  Add Vena in System Settings, then reopen Vena")}
+        else {s.say("Open System Settings → Privacy & Security → Full Disk Access",true)}
+        changed=true
+    }
     if s.refresh_theme {
         if s.theme=="system" {s.dark=Native.dark()!=0}
         s.refresh_theme=false

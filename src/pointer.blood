@@ -199,7 +199,7 @@ fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
     let m=pane_layout(s,s.tabs[t].panes[side],side)
     s.pointer_x=x
     s.pointer_y=y
-    if e.kind==203 && y<TOP {
+    if e.kind==203 && y<title_height(s) {
         if tab_at(s,m,x) is .Some(index) {s.close_tab(index)}
         return
     }

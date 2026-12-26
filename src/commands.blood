@@ -7,7 +7,7 @@ enum Action {
     FocusPane(u64), SendTo(u64,bool)
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
-    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE, ResumeWorkspace, SaveTiles, ClearTiles
+    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE, DiskSettings, ResumeWorkspace, SaveTiles, ClearTiles
     NewTab, CloseTab, TabList, Folders, Reopen, NextTab, PreviousTab, OtherSide, NewTabHere
     SelectionTools, SelectMatches, Invert, SelectKind, SaveSelection, RestoreSelection, ForgetSelection
     SortName, SortType, SortDate, SortSize, ResetSort, SelectAll, Clear, ClearFilter, ClearFind, CancelTransfer, Mark, Pin, CopyPath
@@ -103,6 +103,7 @@ fn commands() -> Vec<Choice> {
 fn filtered_commands(q:str) -> Vec<Choice> {
     let list = commands()
     if std.os.windows() {list.push(Choice {label:"Toggle Win+E at sign-in",keys:"",act:.WinE,icon:"settings"})}
+    if std.os.macos() {list.push(Choice {label:"Open Full Disk Access in System Settings…",keys:"",act:.DiskSettings,icon:"settings"})}
     let result: Vec<Choice> = []
     let parts = std.text.split_whitespace(lower(q))
     for c in list {
@@ -428,6 +429,7 @@ fn act(mut s:State,a:Action) {
         .Columns => options_menu(mut s,.Columns)
         .Appearance => options_menu(mut s,.Appearance)
         .WinE => s.shortcut.toggle=true
+        .DiskSettings => {if std.os.macos() {s.window.disk_settings=true}}
         .AppIcons => {s.app_icons=!s.app_icons;schedule_save(mut s)}
         .DarkTheme | .LightTheme => {
             s.dark=a is .DarkTheme

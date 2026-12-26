@@ -391,6 +391,10 @@ uint32_t vena_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int
     return 0;
 }
 uint32_t vena_win_e(uint32_t action) {return action==0?0:ENOSYS;}
+#ifndef __APPLE__
+uint64_t vena_mac_bar(uint32_t state,uint32_t zoom) {(void)state;(void)zoom;return 0;}
+uint32_t vena_disk_settings(void) {return ENOTSUP;}
+#endif
 uint64_t vena_client_span(uint32_t zoom) {(void)zoom;return 0;}
 void vena_window_action(uint32_t action) {(void)action;}
 uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,

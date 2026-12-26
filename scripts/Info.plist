@@ -12,5 +12,15 @@
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Vena uses access to browse, preview and manage files in Documents.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Vena uses access to browse, preview and manage files on your Desktop.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Vena uses access to browse, preview and manage files in Downloads.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Vena uses access to browse, preview and manage files on removable drives.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Vena uses access to browse, preview and manage files on network drives.</string>
 </dict>
 </plist>

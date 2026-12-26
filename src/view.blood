@@ -53,8 +53,14 @@ fn tab_width(s:State,m:Layout) -> f32 {
     std.num.clamp(tab_space(s,m)/count.to_f32()-4.0,94.0f32,156.0f32)
 }
 fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
-    v.row("top",ui.Box{h:.Fixed(TOP),pad:ui.Insets.xy(EDGE,0.0),gap:2.0,align:.Center}) { mut v =>
-        if m.side>0.0 {
+    let height=title_height(s)
+    v.row("top",ui.Box{h:.Fixed(height),pad:ui.Insets.xy(EDGE,0.0),gap:2.0,align:.Center}) { mut v =>
+        if s.window.lights_w>0.0 {
+            // Keep the native buttons clear when Places collapses, too.
+            v.row("mac",ui.Box{w:.Fixed(tab_start(s,m)-EDGE-2.0),align:.Center,justify:.End}) {mut v =>
+                tool(mut v,"side","sidebar",.Do(.Sidebar),k)
+            }
+        } else if m.side>0.0 {
             v.row("brand",ui.Box{w:.Fixed(m.side-2.0),align:.Center,gap:8.0,pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
                 icon(mut v,"logo","vena",k.accent,17.0)
                 txt(mut v,"brand","Vena",k.text,13.0,ui.FACE_SEMIBOLD)
@@ -70,9 +76,9 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
             let active=t==s.tab
             let tab=ui.Style {bg:if active { .Some(k.tool) } else { .None },
                 hover_bg:.Some(k.hover),clip_children:true}
-            v.col_ix(t,ui.Box{w:.Fixed(tw),h:.Fixed(TOP),style:v.style(tab)}) { mut v =>
+            v.col_ix(t,ui.Box{w:.Fixed(tw),h:.Fixed(height),style:v.style(tab)}) { mut v =>
                 v.on_click(.SelectTab(t))
-                v.row("contents",ui.Box{h:.Fixed(TOP-2.0),align:.Center,gap:5.0,pad:ui.Insets.xy(6.0,0.0)}) { mut v =>
+                v.row("contents",ui.Box{h:.Fixed(height-2.0),align:.Center,gap:5.0,pad:ui.Insets.xy(6.0,0.0)}) { mut v =>
                 let which=s.tabs[t].side
                 let p=s.tabs[t].panes[which]
                 if !s.tabs[t].cuts.is_empty() { icon(mut v,"split","split",k.accent,15.0) }

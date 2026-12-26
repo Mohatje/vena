@@ -143,9 +143,9 @@ fn location_event(mut s:State,scene:ui.Scene<Msg>,e:ui.engine.HostEvent) -> bool
     let y=e.b.to_f32()/16.0
     let m=layout(s,false)
     if y>=s.height-BOTTOM {return false}
-    let sidebar=x<m.start && y>=TOP && y<s.height-BOTTOM-28.0
+    let sidebar=x<m.start && y>=m.top && y<s.height-BOTTOM-28.0
     let inspector=m.peek>0.0 && x>=m.start+m.pane+EDGE
-    let tab=y<TOP && e.kind==202
+    let tab=y<m.top && e.kind==202
     let side=pane_side(s,x,y)
     let top=pane_layout(s,s.tabs[s.tab].panes[side],side).top
     let bar=y>=top && y<top+PATH_H

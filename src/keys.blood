@@ -480,7 +480,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         if s.mode is .Palette | .Tabs | .Folders | .Menu { choose_relative(mut s,if e.b>0 {-1i64}else{1i64});return true }
         let m=layout(s,false)
         let side=pane_side(s,s.pointer_x,s.pointer_y)
-        if s.pointer_x<m.start || s.pointer_y<TOP { return false }
+        if s.pointer_x<m.start || s.pointer_y<m.top { return false }
         if s.pointer_y>=s.height-BOTTOM || s.pointer_x>=m.start+m.pane { return false }
         if s.mode is .Browse | .Filter | .Find {
             let grid=s.tabs[s.tab].panes[side].grid()

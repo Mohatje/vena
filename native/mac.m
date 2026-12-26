@@ -13,6 +13,41 @@ static __weak NSWindow *owner;
 static uint64_t handle;
 static id monitor;
 static NSEvent *lastDown;
+static CGFloat uiZoom=1;
+static uint32_t menuState;
+static uint64_t lights;
+
+// NSWindow's buttons live outside the content view. Measure their actual
+// frames instead of assuming a particular OS version or display scale.
+static void measureButtons(void) {
+    NSView *view=owner.contentView;
+    if (!view || (owner.styleMask&NSWindowStyleMaskFullScreen)) return;
+    CGFloat right=0,bottom=0;
+    for (NSWindowButton i=NSWindowCloseButton;i<=NSWindowZoomButton;++i) {
+        NSButton *button=[owner standardWindowButton:i];
+        if (!button || button.window!=owner || button.isHiddenOrHasHiddenAncestor) return;
+        NSRect rect=[view convertRect:button.bounds fromView:button];
+        right=MAX(right,NSMaxX(rect));
+        bottom=MAX(bottom,view.isFlipped?NSMaxY(rect):NSHeight(view.bounds)-NSMinY(rect));
+    }
+    if (right>0 && bottom>0 && bottom<96)
+        lights=((uint64_t)ceil(right+9)<<32)|(uint32_t)ceil(bottom+5);
+}
+uint64_t vena_mac_bar(uint32_t state,uint32_t zoom) {
+    menuState=state;
+    uiZoom=zoom?zoom/100.0:1;
+    if (!lights) measureButtons();
+    return lights?lights:((uint64_t)80<<32)|28;
+}
+
+uint32_t vena_disk_settings(void) {
+    // macOS owns both the choice and its authentication. Never probe a
+    // protected file, claim authorization or try to change a TCC grant.
+    @autoreleasepool {
+        NSURL *url=[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"];
+        return [NSWorkspace.sharedWorkspace openURL:url]?0:ENOTSUP;
+    }
+}
 
 static NSURL *url_for(const uint8_t *s,size_t n) {
     if (!n || *s!='/' || memchr(s,0,n)) return nil;
@@ -178,11 +213,15 @@ static void emit(int kind,NSPoint windowPoint,BOOL move) {
     NSView *view=owner.contentView;
     NSPoint pt=[view convertPoint:windowPoint fromView:nil];
     if (!view.isFlipped) pt.y=view.bounds.size.height-pt.y;
-    blood_ui_post_event(handle,kind,move,llround(pt.x*16),llround(pt.y*16));
+    blood_ui_post_event(handle,kind,move,llround(pt.x*16/uiZoom),llround(pt.y*16/uiZoom));
 }
 @interface VenaDrops : NSView <NSDraggingSource,NSDraggingDestination>
 @end
 @implementation VenaDrops
+- (void)layout {
+    [super layout];
+    measureButtons();
+}
 - (NSView*)hitTest:(NSPoint)pt { (void)pt;return nil; }
 - (NSDragOperation)draggingSession:(NSDraggingSession*)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     (void)session;(void)context;return NSDragOperationCopy|NSDragOperationMove;
@@ -211,6 +250,7 @@ uint32_t vena_attach(uint64_t host) {
         if (!owner) owner=NSApp.keyWindow?:NSApp.mainWindow;
         NSView *view=owner.contentView;
         if (!view) return ENODEV;
+        measureButtons();
         drops=[[VenaDrops alloc] initWithFrame:view.bounds];
         drops.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         [drops registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
@@ -230,7 +270,7 @@ void vena_detach(void) {
     if (monitor) [NSEvent removeMonitor:monitor];
     monitor=nil;lastDown=nil;
     [drops unregisterDraggedTypes];[drops removeFromSuperview];drops=nil;
-    incoming=nil;loaded=nil;handle=0;
+    incoming=nil;loaded=nil;handle=0;owner=nil;lights=0;uiZoom=1;menuState=0;
 }
 uint32_t vena_drag(const uint8_t *s,size_t n) {
     @autoreleasepool {

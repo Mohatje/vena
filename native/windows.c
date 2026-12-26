@@ -1,5 +1,8 @@
 #include "win.h"
 
+uint64_t vena_mac_bar(uint32_t state,uint32_t zoom) {(void)state;(void)zoom;return 0;}
+uint32_t vena_disk_settings(void) {return ERROR_NOT_SUPPORTED;}
+
 wchar_t *wide(const uint8_t *s, size_t n) {
     if (!n || n > 131068 || memchr(s, 0, n)) return NULL;
     int m = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)s, (int)n, NULL, 0);

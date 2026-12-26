@@ -73,6 +73,19 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
             if probe == "edits":
                 call = "observe_frame(mut stats,mut s,sh)"
             timing.write_text(code.split(boundary)[0] + "    "+call+"\n}\n", encoding="utf-8")
+        elif probe == "mac-window":
+            # Only the probe links ScreenCaptureKit. Keep the actual release
+            # entry point, renderer, native buttons, event loop and AppKit menu.
+            manifest = folder/"package.blood"
+            definition = manifest.read_text(encoding="utf-8")
+            assert definition.count('"AppKit"') == 1
+            manifest.write_text(definition.replace('"AppKit"', '"AppKit", "ScreenCaptureKit"'), encoding="utf-8")
+            adapter = folder/"native/mac.m"
+            code = adapter.read_text(encoding="utf-8")
+            marker = "[view addSubview:drops];"
+            assert code.count(marker) == 1
+            code = "static void startWindowTest(void);\n"+code.replace(marker, marker+"\n        startWindowTest();")
+            adapter.write_text(code+"\n"+(ROOT/"tests/window_mac.m").read_text(encoding="utf-8"), encoding="utf-8")
         elif probe == "settled":
             pass  # Keep the normal entry point and the normal navigation workload.
         elif probe == "showcase":
@@ -126,7 +139,7 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
             timing.write_text(code.replace(marker, marker +
                 f"\n        if std.perf.now_ns()-stats.begin<{settle_ms * 1000000}u64 {{return 0}}"),
                 encoding="utf-8")
-        if probe not in ("motion","fill","stages","submit","settled"):
+        if probe not in ("motion","fill","stages","submit","settled","mac-window"):
             shutil.copyfile(ROOT/"tests"/(probe+"_probe.blood"), folder/"src/bench_probe.blood")
         if probe == "tiles":
             # Use a common square output bound for cross-engine comparisons.
