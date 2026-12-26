@@ -156,18 +156,19 @@ fn check_tree(path:str,contents:Vec<Snapshot>,source:bool) -> str needs {Native}
 // All writes use CREATE_NEW or an equivalent no-replace OS primitive. A failed
 // copy leaves the source untouched. Never recursively delete a partial tree.
 fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record,parallel:bool) -> str needs {Native,std.tasks.Tasks} {
-    let width=if parallel && info.directory() {copy_width()} else {1u64}
+    let width=if parallel && info.directory() {tree_width()} else {1u64}
+    let waiting:Vec<u64>=[]
     record.contents.push(Snapshot {rel:"",source:info})
     let i=0u64
     while i<record.contents.len() {
         if Native.stopped()!=0 {return "Cancelled"}
-        let rel=record.contents[i].rel.clone()
         let st=record.contents[i].source
-        let a=path_in(source,rel)
-        let b=path_in(dest,rel)
         if st.error!=0 {return os_error(st.error)}
-        if (st.flags&4)!=0 {return "Copy stopped at link · ${leaf(a)}"}
+        if (st.flags&4)!=0 {return "Copy stopped at link · ${leaf(path_in(source,record.contents[i].rel))}"}
         if st.directory() {
+            let rel=record.contents[i].rel.clone()
+            let a=path_in(source,rel)
+            let b=path_in(dest,rel)
             let listing=read_folder(a,Sort {})
             if listing.error!="" {return listing.error.clone()}
             let code=Native.create(b,1)
@@ -183,29 +184,23 @@ fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record,parallel:bool
             let created=status_of(b)
             if created.error!=0 {return os_error(created.error)}
             record.contents[i].dest=created
+        } else if width>1 && (st.flags&13)==0 && st.bytes<=4194304 {
+            // Only independent small files in the newly created tree.
+            waiting.push(i)
         } else {
-            // Only independent regular files in an exclusive new tree can
-            // overlap. Links, moves and large files keep their serial path.
-            let end=i
-            while end<record.contents.len() && end<i+width {
-                let item=record.contents[end].source
-                if item.error!=0 || (item.flags&13)!=0 || item.bytes>4194304 {break}
-                end+=1
-            }
-            if end>i+1 {
-                let batch=copy_group(source,dest,record.contents.view_of()[i..end])
-                for (created,issue) in move batch {
-                    if issue!="" {return issue}
-                    record.contents[i].dest=created
-                    i+=1
-                }
-                continue
-            }
-            let (created,issue)=copy_leaf(a,b,st)
+            let rel=record.contents[i].rel
+            let (created,issue)=copy_leaf(path_in(source,rel),path_in(dest,rel),st)
             if issue!="" {return issue}
             record.contents[i].dest=created
         }
         i+=1
+        // Bound both the number of outstanding files and the distance
+        // to the oldest, even when traversing mostly empty directories.
+        if !waiting.is_empty() && (i==record.contents.len() || waiting.len()>=width*2 || i-waiting[0]>=512) {
+            let why=copy_stripes(source,dest,mut record,waiting,width)
+            if why!="" {return why}
+            waiting.clear()
+        }
     }
     // A folder's modified time changes as its children arrive.
     for entry in mut record.contents {

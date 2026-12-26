@@ -48,6 +48,7 @@ shareable extern service Native {
     fn checkpoint(items:u64) = "vena_checkpoint"
     fn progress(key:u32) -> u64 = "vena_progress"
     fn watch(path:[u8]) -> u64 = "vena_watch"
+    fn watch_tree(path:[u8], mut before:FileStatus) -> u64 = "vena_watch_tree"
     fn watch_descriptor(handle:u64) -> i32 = "vena_watch_descriptor"
     fn changed(handle:u64) -> u32 = "vena_changed"
     fn unwatch(handle:u64) = "vena_unwatch"

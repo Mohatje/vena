@@ -261,6 +261,46 @@ test "repeated photo scrolling prepares a bounded margin without delaying visibl
     s.watches[0].handle=0
 }
 
+test "dense pages keep visible jobs first and stop reading ahead on jumps and reversals" {
+    let s=State {width:3840.0,height:2160.0,peek:false}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(8192),false)
+    act(mut s,.Grid)
+    s.watches[0].handle=1
+    let g=Gallery {scale:1}
+    let m=layout(s,true)
+    let page=m.cols*m.lines
+    assert page>256
+    for step in 0..3u64 {
+        s.tabs[0].panes[0].top=step*page
+        g.drawn=g.visible
+        g.dirty=false
+        g.prepare_at(s,grid_signature(s),1000000000+step*50000000)
+        assert g.foreground==page && g.wide_pages==std.os.windows()
+        for i in 0..page {assert g.order[i].stamp==step*page+i+1}
+        if step==0 {assert g.order.len()==page+m.cols}
+        if step==1 {assert g.order.len()==page+2*m.cols}
+        if std.os.windows() {assert g.dispatch_limit(14,1500000000)==TILE_DENSE}
+        assert g.dispatch_limit(4,1500000000)==TILE_QUEUE
+    }
+    let ahead=if std.os.windows() {256u64}else{m.cols}
+    assert g.order.len()==page+m.cols+ahead
+    let t=1200000000u64
+    for top in [page,5*page,6*page,7*page] {
+        s.tabs[0].panes[0].top=top
+        if top==7*page {s.watches[0].handle=0}
+        g.drawn=g.visible
+        g.dirty=false
+        g.prepare_at(s,grid_signature(s),t)
+        assert g.order.len()==page+2*m.cols
+        t+=50000000
+    }
+    assert g.direction==0
+    g.scale=2
+    g.prepare_at(s,grid_signature(s),t)
+    assert !g.wide_pages && g.dispatch_limit(14,t)<=TILE_BOOT
+}
+
 fn mock_clips(count:u64) -> Listing {
     let folder=Listing {}
     for i in 0..count {
@@ -582,7 +622,7 @@ fn close_media_queue(q:Pipeline,jobs:std.sync.Channel<Thumbnail>,replies:std.syn
         needs {Native,std.tasks.Tasks} {
     generation.store(1,.Release)
     for _i in 0..TILE_HEAVY {assert heavy.try_send(1) is .Ok(_)}
-    for i in 0..TILE_BOOT {
+    for i in 0..tile_capacity(q.readers) {
         assert jobs.try_send(Thumbnail {key:"key-$i",path:"",bytes:1,stamp:1,kind:.SystemImage,epoch:1}) is .Ok(_)
         assert replies.try_send(Produced {key:"busy-$i"}) is .Ok(_)
     }
@@ -602,9 +642,11 @@ fn close_media_queue(q:Pipeline,jobs:std.sync.Channel<Thumbnail>,replies:std.syn
 test "shutting down with all heavy decoder slots and reply queues occupied unblocks workers" {
     provide { Native, std.tasks.Tasks=std.tasks.PoolTasks } {
         if std.tasks.Tasks.width()<2 || std.tasks.Tasks.carrier_limit()<4 {return}
-        let q=Pipeline.new(false,2)
-        close_media_queue(q,q.thumbs,q.pictures,q.generation,q.heavy)
-        q.release()
+        for n in [2u64,14u64] {
+            let q=Pipeline.new(false,n)
+            close_media_queue(q,q.thumbs,q.pictures,q.generation,q.heavy)
+            q.release()
+        }
     }
 }
 

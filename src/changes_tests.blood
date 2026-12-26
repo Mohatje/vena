@@ -230,6 +230,45 @@ test "copying a folder records every nested file and refuses to undo later edits
     }
 }
 
+test "batched copies keep every identity across uneven branches and partial batches" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-branches")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let from=join(root,"Source")
+        let dest=join(root,"Target")
+        assert Native.create(from,1)==0 && Native.create(dest,1)==0
+        let counts=[0u64,1u64,43u64,97u64,112u64,3u64]
+        let n=1u64
+        for branch in 0..counts.len() {
+            let child=join(from,"branch-$branch")
+            assert Native.create(child,1)==0
+            n+=counts[branch]+1
+            for i in 0..counts[branch] {
+                std.sys.write_text(join(child,"$i.bin"),"branch $branch · $i")?
+            }
+        }
+        Native.start()
+        let result=run_job(Job {kind:.Copy,paths:[from.clone()],dest:dest.clone()},true)
+        assert result.completed==1 && result.undo.items.len()==1 && result.skipped==0
+        let out=join(dest,"Source")
+        assert result.undo.items[0].contents.len()==n
+        assert check_tree(out,result.undo.items[0].contents,false)==""
+        assert check_tree(from,result.undo.items[0].contents,true)==""
+        for branch in 0..counts.len() {
+            let child=join(out,"branch-$branch")
+            for i in 0..counts[branch] {
+                assert std.sys.Fs.read_text(join(child,"$i.bin"))?=="branch $branch · $i"
+            }
+        }
+        let changed=join(join(out,"branch-5"),"2.bin")
+        std.sys.write_text(changed,"newer content")?
+        let undone=execute(Job {kind:.Undo,undo:move result.undo})
+        assert undone.completed==0 && undone.skipped==1
+        assert std.sys.Fs.read_text(changed)?=="newer content"
+    }
+}
+
 test "selection records stay attached to their paths across deduplication and clipboard changes" {
     let dir=join("source","folder")
     let child=join(dir,"inside.txt")

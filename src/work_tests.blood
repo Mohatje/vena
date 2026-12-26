@@ -253,3 +253,109 @@ test "replacing a watched directory bypasses the old snapshot and follows the ne
         assert s.active().refresh
     }
 }
+
+// Drive the user-facing search through the actual queue, including the
+// native watch check before handing the listing to a worker.
+fn run_query_test(mut s:State,q:Pipeline,term:str,may_reuse:bool=false) -> bool needs {Native,std.tasks.Tasks} {
+    let path=s.active().path.clone()
+    s.go(Spot {path,search:term.clone()})
+    let _=watch_visible(mut s)
+    submit(mut s,q.jobs,q.scans)
+    if q.jobs.try_recv() is .Ok(work) {
+        let hit=work.tree.folders!=0
+        assert may_reuse || !hit
+        assert s.query_watch.tree.folders==0
+        q.scans.left.store(work.id,.Release)
+        let result=process_scan(move work,q.scans.left,q.scans,q.results,q.host)
+        q.scans.left.store(0,.Release)
+        while q.results.try_recv() is .Ok(r) {
+            assert r.early && accept(mut s,move r)
+        }
+        assert result.listing.error=="" && accept(mut s,move result)
+        assert s.active().search==term && s.active().pending.id==0
+        return hit
+    }
+    assert false
+    false
+}
+
+test "follow-up searches cover descendants, Unicode and renames only while the whole tree is unchanged" {
+    if !std.os.windows() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-reuse")?
+        defer temp.close_quiet()
+        let root=sys_path(9,temp.path())
+        let dir=join(root,"current")
+        let child=join(dir,"sub")
+        assert Native.create(dir,1)==0 && Native.create(child,1)==0
+        for i in 0..73u64 {assert Native.create(join(child,"café $i.png"),0)==0}
+        assert Native.create(join(child,".quiet.png"),0)==0
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let s=State {now_ms:1000}
+        defer close_watches(mut s)
+        s.visit(dir.clone())
+        assert accept(mut s,Reply {id:1,listing:read_folder(dir,Sort {})})
+        assert !run_query_test(mut s,q,"missing")
+        if s.query_watch.handle==0 {return}
+        assert s.query_watch.tree.folders==2 && s.active().files.is_empty()
+        // A filesystem can deliver late notifications from setup. A retry
+        // must keep falling back to a real scan until coverage is clean.
+        let reused=false
+        for _i in 0..8u64 {
+            reused=run_query_test(mut s,q,"café *.png",true)
+            if reused {break}
+        }
+        assert reused
+        assert s.active().files.len()==73 && s.active().files[10].name==join("sub","café 10.png")
+        let _=run_query_test(mut s,q,"07 *.png",true)
+        assert s.active().files.is_empty()
+        assert Native.create(join(child,"new.png"),0)==0
+        assert !run_query_test(mut s,q,"new *.png")
+        assert s.active().files.len()==1
+        assert Native.relocate(join(child,"new.png"),join(child,"other.txt"))==0
+        assert !run_query_test(mut s,q,"*.txt")
+        assert s.active().files.len()==1 && s.active().files[0].name==join("sub","other.txt")
+        std.sys.write_text(join(child,"other.txt"),"updated")?
+        assert !run_query_test(mut s,q,"other")
+        assert s.active().files[0].bytes==7
+        s.hidden=true
+        assert !run_query_test(mut s,q,"quiet *.png")
+        assert s.active().files.len()==1
+        s.now_ms+=20000
+        assert !run_query_test(mut s,q,"café")
+        assert s.query_watch.tree.folders==2
+        s.on_focus=true
+        assert !run_query_test(mut s,q,"*.png")
+        assert s.active().files.len()==74 && s.query_watch.handle==0
+        assert !run_query_test(mut s,q,"other")
+        assert s.query_watch.handle!=0
+        s.go(s.active().spot(),.Reload)
+        let _=watch_visible(mut s)
+        assert s.query_watch.handle==0
+        assert !run_query_test(mut s,q,"quiet")
+        assert s.query_watch.handle!=0
+        assert Native.relocate(dir,join(root,"previous"))==0 && Native.create(dir,1)==0
+        assert Native.create(join(dir,"replacement.txt"),0)==0
+        assert !run_query_test(mut s,q,"*.txt")
+        assert s.active().files.len()==1 && s.active().files[0].name=="replacement.txt"
+        assert s.query_watch.tree.folders==0
+    }
+}
+
+test "over-budget searches immediately discard the partial record" {
+    for cap in [0u64,1u64,2u64] {
+        let tree=SearchTree {}
+        let one=SearchBlock {}
+        one.keep("one","one",Meta {})
+        assert tree.append(move one,"top")
+        let next=SearchBlock {}
+        next.keep("two","two",Meta {})
+        if cap==0 {tree.bytes=8388608}
+        if cap==1 {next.bytes=131073}
+        if cap==2 {for _i in 1..1024u64 {tree.blocks.push(SearchBlock {})}}
+        assert !tree.append(move next,"nested")
+        assert tree.folders==0 && tree.bytes==0 && tree.blocks.is_empty()
+    }
+}

@@ -23,6 +23,7 @@ try {
     if ($Sanitize) { $Flags += @('-fsanitize=address','-fuse-ld=lld') }
     foreach ($Case in @('shell','clipboard','guard','enum','notify','caption','shortcut','file_icon','recycle','decoder','terminal','launch')) {
         $Sources = @('native/windows.c',"tests/$($Case)_win.c")
+        if ($Case -in @('notify','shell','caption')) { $Sources += @('native/changes_win.c','native/progress.c') }
         if ($Case -in @('guard','recycle')) { $Sources += 'native/progress.c' }
         if ($Case -eq 'file_icon') { $Sources += @('native/media_win.c','-lwindowscodecs','-lgdi32') }
         if ($Case -eq 'terminal') { $Sources = @('tests/terminal_win.c') }

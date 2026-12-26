@@ -13,6 +13,7 @@ struct Watch {
     identity:FileStatus = FileStatus {}
 }
 fn close_watches(mut s:State) needs {Native} {
+    s.query_watch.close()
     s.recent.close()
     for w in s.parked {Native.unwatch(w.handle)}
     s.parked.clear()
@@ -208,6 +209,7 @@ priv fn verify_tab(mut s:State,side:u64) needs {Native} {
 fn watch_visible(mut s:State) -> bool needs {Native} {
     expire_watches(mut s)
     let restored=use_history(mut s)
+    observe_query(mut s)
     let t=s.tab
     let poll=s.now_ms>=s.next_watch
     if poll {s.next_watch=s.now_ms+WATCH_INTERVAL}

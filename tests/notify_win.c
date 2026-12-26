@@ -37,6 +37,32 @@ int main(void) {
     vena_unwatch(watch);
     change(child,0);
 
+    // A recursive watch covers changes below the root without creating
+    // extra window callbacks. Include file writes, attributes and renames.
+    change(child,1);
+    wchar_t file[160],other[160];
+    swprintf(file,160,L"%ls\\entry.txt",child);
+    swprintf(other,160,L"%ls\\moved.txt",child);
+    FileStatus before={0},after={0};
+    window.host=(uintptr_t)ready;
+    watch=vena_watch_tree(bytes,n,&before);
+    assert(watch && !((DirectoryWatch*)(uintptr_t)watch)->wait);
+    assert(before.serial && before.flags==VF_DIR && !vena_changed(watch));
+    HANDLE handle=CreateFileW(file,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    assert(handle!=INVALID_HANDLE_VALUE && CloseHandle(handle));
+    assert(vena_changed(watch)==1);
+    handle=CreateFileW(file,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    DWORD written=0;
+    assert(handle!=INVALID_HANDLE_VALUE && WriteFile(handle,"text",4,&written,NULL) && written==4 && CloseHandle(handle));
+    assert(vena_changed(watch)==1);
+    assert(SetFileAttributesW(file,FILE_ATTRIBUTE_HIDDEN) && vena_changed(watch)==1);
+    assert(MoveFileW(file,other) && vena_changed(watch)==1);
+    assert(DeleteFileW(other) && vena_changed(watch)==1);
+    vena_identify(bytes,n,&after);
+    assert(after.serial==before.serial && !signals);
+    vena_unwatch(watch);
+    change(child,0);
+
     // A delivered hint must not consume the signal used to invalidate
     // history. Calling changed must rearm the same handle repeatedly.
     window.host=(uintptr_t)ready;

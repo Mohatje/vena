@@ -16,15 +16,53 @@ fn copy_leaf(source:str,dest:str,before:FileStatus) -> (FileStatus,str) needs {N
 
 fn copy_width() -> u64 needs {std.tasks.Tasks} {
     let width=std.tasks.Tasks.width()
-    if width<4 || std.tasks.Tasks.carrier_limit()<24 {1u64} else {std.num.min(6u64,width/2)}
+    if width<4 || std.tasks.Tasks.carrier_limit()<24 {return 1}
+    if std.os.windows() {std.num.min(16u64,width)}else{std.num.min(6u64,width/2)}
 }
 
-fn copy_group(source:str,dest:str,group:[Snapshot]) -> Vec<(FileStatus,str)> needs {Native,std.tasks.Tasks} {
+// Workers pull more than one file from a dispatch, staying inside the
+// existing task pool. Keep individual file jobs small for progress updates.
+fn tree_width() -> u64 needs {std.tasks.Tasks} {
+    let count=copy_width()
+    if std.os.windows() && count>1 {count*6}else{count}
+}
+
+// Sample several subfolders in each small batch. Copying siblings to the
+// same directory can serialize on the directory's metadata. Keep queue
+// indices so every undo identity stays beside the source that produced it.
+fn copy_stripes(source:str,dest:str,mut tree:Record,waiting:Vec<u64>,width:u64) -> str needs {Native,std.tasks.Tasks} {
+    let n=waiting.len()
+    if n==0 {return ""}
     Native.file_progress(1)
     defer Native.file_progress(0)
-    std.tasks.par_map(group) {piece=>
-        copy_leaf(path_in(source,piece.rel),path_in(dest,piece.rel),piece.source)
+    // Divide the pending list evenly between dispatches. Interleave up
+    // to eight runs inside each dispatch so adjacent workers spend less
+    // time competing for the same directory lock.
+    let stride=(n+width-1)/width
+    for start in 0..stride {
+        if Native.stopped()!=0 {return "Cancelled"}
+        let group:Vec<u64>=[]
+        let count=(n+stride-1-start)/stride
+        let band=(count+7)/8
+        for offset in 0..band {
+            let i=offset
+            while i<count {
+                group.push(waiting[start+i*stride])
+                i+=band
+            }
+        }
+        let batch=std.tasks.par_map(group) {index=>
+            let node=tree.contents[index]
+            copy_leaf(path_in(source,node.rel),path_in(dest,node.rel),node.source)
+        }
+        let j=0u64
+        for (created,issue) in move batch {
+            if issue!="" {return issue}
+            tree.contents[group[j]].dest=created
+            j+=1
+        }
     }
+    ""
 }
 
 // Only direct, regular small files with captured metadata are candidates.

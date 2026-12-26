@@ -3,6 +3,8 @@ namespace vena
 // Pane IDs are monotonic within a session. An abandoned scan can finish but
 // cannot commit to a pane that's already moved on.
 struct Work {
+    capture:bool = false
+    tree:SearchTree = SearchTree {}
     id: u64
     path: str
     order: Sort
@@ -18,6 +20,7 @@ struct Work {
     sort:Option<SortInput> = .None
 }
 struct Reply {
+    tree:SearchTree = SearchTree {}
     id: u64
     listing: Listing
     target: str = ""
@@ -145,9 +148,10 @@ fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:std.s
     loop {
         let job=try {input.recv()?} catch {std.sync.ChannelClosed {}=>break}
         if scanners.stop.load(.Acquire) {break}
-        slot.store(job.id,.Release)
-        let reply=scan(job,slot,scanners,output,host)
-        if slot.swap(0,.AcqRel)!=job.id {continue}
+        let id=job.id
+        slot.store(id,.Release)
+        let reply=process_scan(move job,slot,scanners,output,host)
+        if slot.swap(0,.AcqRel)!=id {continue}
         if output.send(move reply) is .Err(_) {break}
         wake(host.load(.Acquire))
     }
@@ -176,6 +180,10 @@ fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
             else if req.how is .Reload && work.search=="" && s.tabs[t].panes[i].path==work.path {
                 // A refresh usually keeps nearly the same number of files.
                 work.reserve=std.num.min(131072u64,s.tabs[t].panes[i].files.len())
+            }
+            if s.query_watch.id==req.id && work.search!="" && work.root.is_empty() {
+                work.tree=std.mem.replace(mut s.query_watch.tree,SearchTree {})
+                work.capture=work.tree.folders==0
             }
             if jobs.try_send(move work) is .Ok(_) { s.tabs[t].panes[i].pending.sent=true }
         }
@@ -217,6 +225,9 @@ fn accept(mut s:State,move reply:Reply) -> bool {
             let order=s.read_order(s.tabs[t].panes[i])
             if order.by!=reply.order.by {
                 reply.listing.index=order_index(reply.listing.files,order.by)
+            }
+            if !reply.early && reply.id==s.query_watch.id && reply.tree.folders!=0 {
+                s.query_watch.tree=move reply.tree
             }
             let keep_view=s.tabs[t].panes[i].keep_current_view()
             let previous=s.tabs[t].panes[i]

@@ -311,6 +311,10 @@ finish:
 }
 
 typedef struct { int events,fd; } Watch;
+uint64_t vena_watch_tree(const uint8_t *s,size_t n,FileStatus *before) {
+    (void)s;(void)n;(void)before;
+    return 0;
+}
 uint64_t vena_watch(const uint8_t *s,size_t n) {
     char *path=posix_path(s,n);
     if (!path) return 0;

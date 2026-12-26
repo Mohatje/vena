@@ -4,6 +4,7 @@ namespace vena
 // entries and one open directory to the scanner. Merge in breadth-first order
 // so cancellation, early results and the result cap have predictable behavior.
 struct SearchPage {
+    block:SearchBlock = SearchBlock {}
     handle:u64 = 0
     found:Vec<Entry> = []
     folders:Vec<str> = []
@@ -12,7 +13,7 @@ struct SearchPage {
 }
 
 fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
-             slot:std.sync.Atomic<u64>,scanners:Scanners,limit:u64=1024) -> SearchPage needs {Native} {
+             slot:std.sync.Atomic<u64>,scanners:Scanners,limit:u64=1024,save:bool=false) -> SearchPage needs {Native} {
     let page=SearchPage {handle}
     let m=Meta {}
     if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return page}
@@ -35,6 +36,7 @@ fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
         if name=="" {page.invalid+=1;continue}
         if (m.flags&13)==1 {page.folders.push(join(rel,name))}
         let key=lower(name)
+        if save {page.block.keep(name,key,m)}
         if !matches_query(terms,key) {continue}
         // Sort and find by the displayed filename. Keep the path on the entry.
         if rel!="" {name=join(rel,name)}
@@ -78,6 +80,7 @@ fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
     // The parent was covered by one uninterrupted directory watch when
     // this search was submitted. Always read descendants from the device.
     let order=search_order(job.root)
+    let save=job.capture && order.is_empty()
     if !order.is_empty() {
         index=1
         for i in 0..order.len() {
@@ -103,7 +106,7 @@ fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
         // Bound speculative names across a wide batch to fewer than
         // 25,000. A continuation still reads full 1,024-entry pages.
         let limit=if dirs.len()>24 {384u64}else{1024u64}
-        let pages=std.tasks.par_map(dirs) {dir=>read_page(job,terms,dir,0,slot,scanners,limit)}
+        let pages=std.tasks.par_map(dirs) {dir=>read_page(job,terms,dir,0,slot,scanners,limit,save)}
         count=wide
         for page in move pages {
             let rel=dirs[index-base]
@@ -113,6 +116,7 @@ fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
                     if index==0 {reply.listing.error=os_error(page.error)}
                     else {missed+=1}
                 }
+                if save {save=reply.tree.append(move page.block,rel)}
                 invalid+=page.invalid
                 for folder in move page.folders {
                     if queue.len()<150000 {queue.push(move folder)}else{missed+=1}
@@ -126,7 +130,7 @@ fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
                     if reply.listing.files.len()==25000 {capped=true;break}
                 }
                 if capped || page.handle==0 {break}
-                page=read_page(job,terms,rel,page.handle,slot,scanners)
+                page=read_page(job,terms,rel,page.handle,slot,scanners,1024,save)
             }
             if page.handle!=0 {Native.dir_close(page.handle)}
             index+=1
@@ -139,6 +143,9 @@ fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
         reply.note="Searched ${count_label(index)} folders$skipped"
     }
     if invalid>0 {reply.note.push(" · $invalid names skipped (invalid UTF-8)")}
+    if save && !capped && missed==0 && invalid==0 && index>1 && reply.tree.blocks.len()>0 {
+        reply.tree.folders=index
+    } else {reply.tree=SearchTree {}}
     arrange(mut reply.listing.files,Sort {})
     reply.listing.index=order_index(reply.listing.files,job.order.by)
     reply

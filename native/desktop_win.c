@@ -204,25 +204,41 @@ static VOID CALLBACK directory_ready(PTP_CALLBACK_INSTANCE instance, PVOID host,
 }
 
 // Network shares are explicitly refreshed on focus, never watched on the UI thread.
-uint64_t vena_watch(const uint8_t *s,size_t n) {
+static uint64_t start_watch(const uint8_t *s,size_t n,FileStatus *before) {
     if (n<3 || s[1]!=':') return 0;
     wchar_t root[]={s[0],L':',L'\\',0};
     if (GetDriveTypeW(root)!=DRIVE_FIXED) return 0;
+    DWORD flags=FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_SIZE|
+        FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_ATTRIBUTES;
+    if (before) {
+        // Record the root on both sides of subscribing. A directory can be
+        // replaced by another with the same spelling between the two calls.
+        vena_identify(s,n,before);
+        if (before->error || !before->serial || before->flags!=VF_DIR) return 0;
+        flags|=FILE_NOTIFY_CHANGE_CREATION|FILE_NOTIFY_CHANGE_SECURITY;
+    }
     wchar_t *path=extended(s,n,0);
     if (!path) return 0;
-    HANDLE h=FindFirstChangeNotificationW(path,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME|
-        FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_ATTRIBUTES);
+    HANDLE h=FindFirstChangeNotificationW(path,before!=NULL,flags);
     free(path);
     if (h==INVALID_HANDLE_VALUE) return 0;
     DirectoryWatch *w=calloc(1,sizeof(*w));
     if (!w) {FindCloseChangeNotification(h);return 0;}
     w->change=h;
     // Headless callers and a failed wait allocation retain regular polling.
-    if (window.host) {
+    if (!before && window.host) {
         w->wait=CreateThreadpoolWait(directory_ready,(PVOID)(uintptr_t)window.host,NULL);
         if (w->wait) SetThreadpoolWait(w->wait,h,NULL);
     }
     return (uintptr_t)w;
+}
+uint64_t vena_watch(const uint8_t *s,size_t n) {
+    return start_watch(s,n,NULL);
+}
+// Polled only when a subsequent query could reuse a complete listing.
+// A single event in any descendant invalidates the whole record.
+uint64_t vena_watch_tree(const uint8_t *s,size_t n,FileStatus *before) {
+    return start_watch(s,n,before);
 }
 int32_t vena_watch_descriptor(uint64_t ref) { (void)ref;return -1; }
 uint32_t vena_changed(uint64_t ref) {

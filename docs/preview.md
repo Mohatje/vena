@@ -6,13 +6,13 @@ This is a development build based on 0.5.0. The comparison below uses the ordina
 
 * Open a photo folder, choose **Ctrl+2** for Tiles or **Ctrl+4** for Gallery, then page through it. The first screen has priority. Vena reads ahead in the direction you move.
 * To keep previews between launches, enable **Ctrl+comma → Cache thumbnails on disk**. The first pass does the work. On later visits Vena can read back the pixels. The cache is off by default. It can use up to 1 GiB and may retain recognizable images after you remove originals. [How to clear it](guide.md#keep-thumbnails-between-visits)
-* In a folder with many files, try **Ctrl+F**, a name or extension, and **Alt+Enter** to locate a result. Vena can reuse the root listing while its change watch is current. It reads subfolders live.
+* In a folder with many files, try **Ctrl+F**, a name or extension, and **Alt+Enter** to locate a result. Vena can reuse the root listing while its change watch is current. Try another search in the same folder. Windows can reuse a complete traversal for up to 20 seconds if the whole tree is still covered by one uninterrupted watch.
 * Open camera images. The tile can use a small JPEG stored inside a JPEG or RAW file. Embedded previews can reflect the camera's crop, adjustments or rotation. A file without a usable preview can still show an icon. Vena doesn't develop RAW data.
 * **F5** reloads a folder. If you see stale pixels after an external edit, please include the file type, view, zoom level and cache setting when reporting it. Please leave out personal paths and private photos.
 
 ## What the timer measured
 
-On one Windows 11 PC, the preview generated and drew **50,000 fresh thumbnails in 6.89 seconds**. The same test took **20.20 seconds** on 0.5.0. Each result is the median of seven measured visits in alternating order after one uncounted visit per build. All fourteen visits finished 1,042 pages and covered 50,000 distinct files with zero missing cells and zero icon fallbacks.
+On one Windows 11 PC, the preview used for the film (commit `811a3c7`) generated and drew **50,000 fresh thumbnails in 6.89 seconds**. The same test took **20.20 seconds** on 0.5.0. Each result is the median of seven measured visits in alternating order after one uncounted visit per build. All fourteen visits finished 1,042 pages and covered 50,000 distinct files with zero missing cells and zero icon fallbacks.
 
 | Windows 11 on Ryzen 7 7800X3D, RTX 3090, 64 GB RAM | 0.5.0 | Preview |
 | --- | ---: | ---: |
@@ -29,6 +29,14 @@ The library has 40,000 JPEGs, 7,000 PNGs, 2,500 WebP images and 500 short H.264 
 The clock starts at navigation in an open app and stops after the last complete page is read back from the graphics device. The test uses a hidden 1200 × 750 window, 48 visible tiles, 96 × 56 pixel bounding boxes, an inspector and the app's normal workers. It waits for real thumbnails before advancing the viewport. The last page overlaps a few cells of the previous one. There is no artificial display delay. This measures a full traversal, independent of how fast someone can press Page Down. Startup, process teardown and a monitor's refresh interval are outside this clock.
 
 With a separate private cache and one population run, the next seven new processes took a median of **2.02 seconds** per complete visit. All 50,000 thumbnails came from that cache each time. This mode uses additional disk space and is optional. Only compare fresh generation times when saved pixels are disabled on both sides.
+
+## Changes since the film
+
+The current build keeps additional work available for the decoders on dense Windows screens. A 3840 × 2160 Tiles view with the inspector open has 675 cells. Two consecutive page turns in a watched folder can prepare up to 256 additional pictures in the same direction. Visible pictures come first. Reversing, jumping, sorting or switching folders breaks that prediction.
+
+On Windows, a second search can reuse the previous traversal on a local fixed drive. Vena remembers one complete traversal in memory for up to 20 seconds, with a budget of 8 MiB for estimated entry and path data. It discards the snapshot if a file changes, the folder is replaced, a subscription fails, you change the hidden-file setting, you switch tabs, or the window regains focus. A skipped directory, invalid name or truncated first search prevents reuse. A manual refresh reads the folder again. This feature never writes a search index to disk.
+
+When copying a tree, Vena can overlap small files from different branches. It still creates every destination exclusively and checks file identities. Renames and moves retain their normal ordering. Vena never removes a partial tree automatically after a failure.
 
 ## Where the time went
 
@@ -55,6 +63,7 @@ For a paired comparison, put the [0.5.0 release](https://github.com/Mohatje/vena
 ```powershell
 python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Vena.exe --cases walk_mixed --warmup 1 --rounds 7 --output out/preview/paired.csv
 python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Vena.exe --cases mixed grid4k --warmup 1 --rounds 7 --output out/preview/grids.csv
+python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Vena.exe --cases walk_grid4k --warmup 1 --rounds 6 --output out/preview/walk4k.csv
 ```
 
 Use a new private cache for the separate saved run. The first process populates it. The CSV records reads and writes for each process. Keep this environment override scoped to this test.

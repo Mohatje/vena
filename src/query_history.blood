@@ -1,0 +1,134 @@
+namespace vena
+
+// A short-lived record of the last complete search. A single subscription
+// covers the whole subtree, from before the first read through the next query.
+// No persistent index, speculative I/O, or watchers per directory.
+struct SearchBlock {
+    rel:str = ""
+    entries:Vec<Entry> = []
+    bytes:u64 = 0
+    mask:u64 = 0
+}
+struct SearchTree {
+    blocks:Vec<SearchBlock> = []
+    folders:u64 = 0
+    bytes:u64 = 0
+}
+struct QueryWatch {
+    path:str = ""
+    id:u64 = 0
+    handle:u64 = 0
+    deadline:u64 = 0
+    hidden:bool = false
+    identity:FileStatus = FileStatus {}
+    tree:SearchTree = SearchTree {}
+}
+fn QueryWatch.close(mut w:QueryWatch) needs {Native} {
+    if w.handle!=0 {Native.unwatch(w.handle)}
+    w=QueryWatch {}
+}
+
+fn observe_query(mut s:State) needs {Native} {
+    if !std.os.windows() {return}
+    let req=s.active().pending
+    let current=s.query_watch
+    let busy=s.transfer.active || s.switched || s.on_focus
+    if current.handle!=0 && (busy || s.now_ms>=current.deadline || s.hidden!=current.hidden ||
+        (req.id!=0 && !req.sort_only && (req.how is .Reload || req.to.path!=current.path)) ||
+        (req.id==0 && s.active().path!=current.path)) {
+        s.query_watch.close()
+    }
+    let request=s.active().pending
+    if busy || request.id==0 || request.sent || request.sort_only || !(request.how is .Open) ||
+       request.to.search=="" || request.to.path!=s.active().path || root_len(request.to.path)>=request.to.path.len() ||
+       s.recent.search_id==request.id {return}
+    let id0=request.id
+    if s.query_watch.id==id0 {return}
+    let root=request.to.path.clone()
+    if s.query_watch.handle!=0 {
+        if s.query_watch.tree.folders!=0 && s.query_watch.identity.unchanged(status_of(root)) &&
+            Native.changed(s.query_watch.handle)==0 {
+            s.query_watch.id=id0
+            return
+        }
+        s.query_watch.close()
+    }
+    let before=FileStatus {}
+    let h=Native.watch_tree(root,mut before)
+    if h==0 {return}
+    let id=status_of(root)
+    if !before.unchanged(id) {
+        Native.unwatch(h)
+        return
+    }
+    s.query_watch=QueryWatch {handle:h,id:id0,identity:id,path:root,hidden:s.hidden,deadline:s.now_ms+20000}
+}
+
+// Test for missing bytes, with collisions allowed. A positive mask is
+// never enough to accept a file. The ordinary matcher checks every result.
+priv fn byte_mask(value:str) -> u64 {
+    let mask=0u64
+    for i in 0..value.len() {mask|=1u64<<(value.byte(i).to_u64()&63)}
+    mask
+}
+
+fn SearchBlock.keep(mut block:SearchBlock,name:str,key:str,meta:Meta) {
+    // Bound a worker's transient storage as well as the completed tree.
+    if block.bytes>131072 {return}
+    block.bytes+=96+name.len()+key.len()
+    block.mask|=byte_mask(key)
+    block.entries.push(Entry {name:name.clone(),key:key.clone(),flags:meta.flags,bytes:meta.bytes,stamp:meta.stamp})
+}
+
+fn SearchTree.append(mut tree:SearchTree,move block:SearchBlock,rel:str) -> bool {
+    if block.entries.is_empty() {return true}
+    let full=tree.bytes+block.bytes+rel.len()
+    if block.bytes>131072 || full>8388608 || tree.blocks.len()>=1024 {
+        tree=SearchTree {}
+        return false
+    }
+    tree.bytes=full
+    block.rel=rel.clone()
+    tree.blocks.push(move block)
+    true
+}
+
+fn recent_search(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
+    output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native} {
+    let reply=Reply {id:job.id,listing:Listing {},order:job.order}
+    let terms=std.text.split_whitespace(lower(job.search))
+    let mask=0u64
+    for term in terms {
+        if term.starts_with("*.") {mask|=byte_mask(term[1..term.len()])}
+        else {mask|=byte_mask(term)}
+    }
+    for block in job.tree.blocks {
+        if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return reply}
+        if (mask&block.mask)!=mask {continue}
+        for e in block.entries {
+            if !matches_query(terms,e.key) {continue}
+            let entry=e.clone()
+            if block.rel!="" {entry.name=join(block.rel,e.name)}
+            reply.listing.files.push(move entry)
+            if job.early && reply.listing.files.len()==64 {
+                send_early(job,reply.listing.files,output,host.load(.Acquire))
+            }
+            if reply.listing.files.len()==25000 {break}
+        }
+        if reply.listing.files.len()==25000 {break}
+    }
+    if reply.listing.files.len()==25000 {reply.note="Showing the first 25,000 matches · narrow your search"}
+    else {reply.note="Searched ${count_label(job.tree.folders)} folders"}
+    arrange(mut reply.listing.files,Sort {})
+    reply.listing.index=order_index(reply.listing.files,job.order.by)
+    reply
+}
+fn process_scan(move job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
+    output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
+    if job.tree.folders!=0 {
+        let reply=recent_search(job,slot,scanners,output,host)
+        reply.tree=move job.tree
+        return reply
+    }
+    scan(job,slot,scanners,output,host)
+}

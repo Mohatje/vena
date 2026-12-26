@@ -136,6 +136,20 @@ fn sort_leading(mut keys:[NameKey],mut scratch:[NameKey],start:u64,output_here:b
     }
 }
 
+// Different branches can contain thousands of files with the same
+// basename. After an exact key tie, only the original full paths matter.
+priv fn path_order(files:Vec<Entry>,mut run:[NameKey]) -> bool {
+    let a=files[run[0].id]
+    let sorted=true
+    for j in 1..run.len() {
+        let b=files[run[j].id]
+        if a.key!=b.key || a.folder()!=b.folder() {return false}
+        if sorted && std.text.cmp(files[run[j-1].id].name,b.name) is .Greater {sorted=false}
+    }
+    if !sorted {std.slice.sort_unstable_by(mut run) {a,b=>std.text.cmp(files[a.id].name,files[b.id].name)}}
+    true
+}
+
 fn sort_prefixes(files:Vec<Entry>,mut keys:[NameKey],mut scratch:[NameKey],start:u64,depth:u64) {
     sort_leading(mut keys,mut scratch,0)
     let i=0u64
@@ -143,6 +157,7 @@ fn sort_prefixes(files:Vec<Entry>,mut keys:[NameKey],mut scratch:[NameKey],start
         let end=i+1
         while end<keys.len() && keys[i].hi==keys[end].hi && keys[i].lo==keys[end].lo {end+=1}
         if end>i+1 {
+            if end-i>=8 && path_order(files,mut keys[i..end]) {i=end;continue}
             let advance=if end-i>=12 && depth<4 {shared_prefix(files,keys[i..end],start)}else{start}
             if advance>start {
                 for j in i..end {

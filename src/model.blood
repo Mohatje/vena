@@ -98,6 +98,7 @@ struct State {
     dark: bool = true
     theme: str = "system"
     refresh_theme:bool = false
+    query_watch:QueryWatch = QueryWatch {}
     recent:Recent = Recent {}
     parked:Vec<Watch> = []
     switched:bool = false
