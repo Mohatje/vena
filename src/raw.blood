@@ -234,7 +234,7 @@ fn CameraData.render(src:CameraData,bx:u64,by:u64,tile:bool) -> Raster needs {Na
     // An embedded JPEG may carry its own copy of the rotation. Apply once.
     let rotation=if orientation(data)==1 {src.span.orientation}else{1u64}
     let (x,y)=upright(bx,by,rotation)
-    let codec=if tile {JpegDecoder.Tile}else{JpegDecoder.Auto}
+    let codec=if tile {RasterDecoder.Tile}else{RasterDecoder.Auto}
     let frame=decode_checked(data,head,x,y,codec,tile) ?? return Raster {}
     orient_small(mut frame,rotation)
     frame.sw=0

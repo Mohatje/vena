@@ -183,9 +183,9 @@ static uint64_t folder_id(const uint8_t *s,size_t n) {
 static Key identify(const uint8_t *s,size_t n,uint64_t bytes,uint64_t stamp,uint32_t w,uint32_t h) {
     size_t dir=n;
     while (dir && !separator(s[dir-1])) --dir;
-    // Keep the record layout stable. Revision 2 uses the wider JPEG band
-    // for large thumbnails. Never mistake an older rendition for a new one.
-    uint64_t version[]={bytes,stamp,((uint64_t)w<<32)|h,2};
+    // Keep the record layout stable. Revision 3 adds exact area reduction
+    // for PNG graphics. Never mistake an older rendition for a new one.
+    uint64_t version[]={bytes,stamp,((uint64_t)w<<32)|h,3};
     return (Key){folder_id(s,dir),hash_bytes(s,n,bytes),hash_bytes(version,sizeof(version),MAGIC)};
 }
 static unsigned bucket(Key key) {return (unsigned)(key.name^key.version)&(BUCKETS-1);}

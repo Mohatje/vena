@@ -11,7 +11,7 @@ const STILL_PIXELS:u64 = 12582912
 @derive(Copy,Eq)
 enum Media { Other, Picture, SystemImage, Video }
 @derive(Copy,Eq)
-enum JpegDecoder { Auto, Tile, System, Portable }
+enum RasterDecoder { Auto, Tile, System, Portable }
 fn media_type(name:str) -> Media {media_extension(extension(name))}
 fn media_type_key(key:str) -> Media {media_extension(suffix(key))}
 fn media_extension(ext:str) -> Media {
@@ -68,12 +68,12 @@ fn raster_header(data:[u8]) -> image.Header fails {image.Error} {
     image.inspect(data,image.Caps {max_pixels:if jpeg {JPEG_PIXELS}else{STILL_PIXELS},max_chunks:4096})?
 }
 
-fn decode_raster(data:[u8],bx:u64,by:u64,codec:JpegDecoder=.Auto) -> Raster needs {Native} fails {image.Error} {
+fn decode_raster(data:[u8],bx:u64,by:u64,codec:RasterDecoder=.Auto) -> Raster needs {Native} fails {image.Error} {
     let head=raster_header(data)?
     decode_checked(data,head,bx,by,codec)?
 }
 
-fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.Auto,reduced_only:bool=false) -> Raster needs {Native} fails {image.Error} {
+fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:RasterDecoder=.Auto,reduced_only:bool=false) -> Raster needs {Native} fails {image.Error} {
     let jpeg=head.format is .Jpeg
     let caps=image.Caps {max_pixels:if jpeg {JPEG_PIXELS}else{STILL_PIXELS},max_chunks:4096}
     let width=head.w.to_u64()
@@ -89,10 +89,12 @@ fn decode_checked(data:[u8],head:image.Header,bx:u64,by:u64,codec:JpegDecoder=.A
     // The caller acquires a large-decode slot before a system fallback.
     let wic_ok=std.os.windows() && ((jpeg && !reduced_only && !(codec is .Portable)) ||
         (head.format is .Png && (codec is .Auto | .Tile)))
-    if tile || wic_ok {
+    let graphic=codec is .Tile && head.format is .Png && png_graphic(data,head,w,h)
+    if tile || graphic || wic_ok {
         let n=w*h*4
         let rgba=Vec.filled<u8>(n,0)
         if (tile && Native.jpeg_tile(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0) ||
+            (graphic && (png_graphic_tile(data,head,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n)) ?? false)) ||
             (wic_ok && Native.reduce_image(data,head.w,head.h,w.to_u32(),h.to_u32(),mut rgba.items.slice_mut(0,n))!=0) {
             r.pixels=move rgba
             if jpeg { orient_small(mut r,code) }

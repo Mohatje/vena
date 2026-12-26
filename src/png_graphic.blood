@@ -1,0 +1,53 @@
+namespace vena
+
+// Native reduction is for highly compressible screenshots and graphics.
+// No full-resolution buffer or platform-specific decoder is needed here.
+// Use the usual image path for photos, interlacing, palettes, animation,
+// color profiles and keyed transparency.
+fn png_graphic(data:[u8],head:image.Header,w:u64,h:u64) -> bool {
+    if data.len()<57 || head.w>8192 || w>384 || h>384 || w*2>head.w.to_u64() || h*2>head.h.to_u64() {return false}
+    if data[24]!=8 || (data[25]!=2 && data[25]!=6) || data[28]!=0 {return false}
+    let channels=if data[25]==2 {3u64}else{4u64}
+    // Beyond 4% of the raw scanline size, the platform codec generally
+    // wins on photographs and other densely changing images.
+    data.len()*25<=head.w.to_u64()*head.h.to_u64()*channels
+}
+
+// raster_header already checked IHDR and the pre-IDAT structure. Validate
+// every chunk including its CRC before handing off any compressed bytes.
+// A single IDAT borrows the input. Multiple IDATs form one zlib stream.
+fn png_graphic_tile(data:[u8],head:image.Header,w:u32,h:u32,mut out:[u8]) -> bool needs {Native} fails {image.Error} {
+    let at=33u64
+    let first=0u64
+    let size=0u64
+    let channels=if data[25]==2 {3u32}else{4u32}
+    let parts=std.buf.new<u8>()
+    for _ in 0..4096 {
+        let c=image.png_chunk(data,at)?
+        c.check_crc(data)?
+        let len=std.bytes.load_u32_be(data,at).to_u64()
+        let start=at+8
+        let kind=data[at+4..start]
+        at+=12+len
+        if kind.eq(b"IEND") {
+            if len!=0 || at!=data.len() || size<8 {return false}
+            if parts.len()==0 {
+                return Native.png_tile(data[first..first+size],head.w,head.h,channels,w,h,mut out)!=0
+            }
+            return Native.png_tile(std.buf.slice_u8(parts,0,size),head.w,head.h,channels,w,h,mut out)!=0
+        }
+        if kind.eq(b"IDAT") {
+            if first==0 {first=start;size=len;continue}
+            if parts.len()==0 {
+                parts=std.buf.filled<u8>(data.len(),0)
+                std.buf.copy_from_slice(mut parts,0,data,first,size)
+            }
+            std.buf.copy_from_slice(mut parts,size,data,start,len)
+            size+=len
+        } else if first!=0 || !(kind.eq(b"sRGB") || kind.eq(b"pHYs") || kind.eq(b"tEXt") ||
+                    kind.eq(b"iTXt") || kind.eq(b"tIME")) {
+            return false
+        }
+    }
+    false
+}

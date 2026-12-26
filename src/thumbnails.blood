@@ -183,9 +183,9 @@ fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.syn
     if large {
         // Bounded streaming reductions do not materialize the full raster.
         let jpeg=head.format is .Jpeg
-        let png=std.os.windows() && head.format is .Png
+        let png=head.format is .Png
         if jpeg || png {
-            let frame=decode_checked(data,head,bounds_w,bounds_h,if jpeg {.Tile}else{.Auto},true) ?? Raster {}
+            let frame=decode_checked(data,head,bounds_w,bounds_h,.Tile,true) ?? Raster {}
             if !frame.pixels.is_empty() {return frame}
         }
         if heavy.send(0) is .Err(_) {return Raster {}}

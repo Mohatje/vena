@@ -38,6 +38,8 @@ For larger JPEG tiles, Vena keeps more color information. It can use the reduced
 
 For full-color JPEGs without chroma subsampling, the decoder reads all three color components together. It resets the predictors at each restart marker, including the row boundaries used by some cameras. At high reductions it processes several independent lines in one vector. These changes keep the same thumbnail pixels.
 
+For highly compressible screenshots and graphics, Vena reduces [PNG](https://www.w3.org/TR/png-3/) rows as they are decoded. It averages the area covered by each output pixel, weighting colors by opacity to keep transparent edges clean. This path handles non-interlaced 8-bit RGB and RGBA files up to 8,192 pixels wide when the file is at most 4% of the raw pixel size, the reduction is at least twofold on both axes, and neither output dimension exceeds 384. Other files, including those with embedded ICC profiles, use the regular image path. The file inspector is unchanged. Earlier saved tiles are regenerated on demand.
+
 A 3840 × 2160 Windows Tiles view with the inspector open has 675 cells. Two consecutive page turns in a watched folder can prepare up to 256 additional pictures in the same direction. Visible pictures come first. Reversing, jumping, sorting or switching folders breaks that prediction.
 
 On dense Windows displays at 100% scale, 64 consecutive reads from the optional thumbnail store let Vena queue more saved pictures at once. With eight or more readers, up to one page of saved tiles can be requested ahead, capped at 768. A miss restores the normal queue limit. This cuts the number of partial screens drawn on a return visit. The limit for wheel scrolling stays small.
@@ -117,8 +119,10 @@ To compare continuous throughput, add `--stream` to a worker measurement and use
 ```powershell
 python tests/jpeg_tiles.py
 python tests/jpeg_tiles.py --sanitize
+python tests/png_tiles.py
+python tests/png_tiles.py --sanitize
 python tests/tile_store.py
 python tests/media_render.py out/preview/Vena.exe --videos --full --formats
 ```
 
-The JPEG checks use an independent full decode and compare pixels at the requested size. A reduced decode can differ from a full decode. The store tests cover simultaneous reads, stale entries, wraparound and damaged data. On a PC that supports the accelerated Windows launch path at 100% scaling, run `python tests/build_probe.py startup out/preview/startup.exe` and `python tests/startup.py out/preview/startup.exe` to exercise rendering, resizing, device switching and closing during startup. See [validation](validation.md#repeat-the-checks) for additional workloads.
+The JPEG checks use an independent full decode and compare pixels at the requested size. A reduced decode can differ from a full decode. The PNG tests compare exact area averages against a separate implementation and check all five row filters, split data chunks, malformed [DEFLATE](https://www.rfc-editor.org/rfc/rfc1951) streams and [zlib](https://www.rfc-editor.org/rfc/rfc1950) checksums. The store tests cover simultaneous reads, stale entries, wraparound and damaged data. On a PC that supports the accelerated Windows launch path at 100% scaling, run `python tests/build_probe.py startup out/preview/startup.exe` and `python tests/startup.py out/preview/startup.exe` to exercise rendering, resizing, device switching and closing during startup. See [validation](validation.md#repeat-the-checks) for additional workloads.
