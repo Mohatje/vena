@@ -60,13 +60,17 @@ def main():
         project.mkdir(parents=True)
         for name in ("Exports", "Originals", "Recent"):
             (project / name).mkdir()
+        (project / "Originals/Move test.txt").write_text("test data", encoding="utf-8")
         for i in range(45):
             (project / f"Frame {i:02}.txt").write_text("Vena\n", encoding="utf-8")
         frames = folder / "frames"
         frames.mkdir()
         try:
             subprocess.run([exe, "--no-settings", "--dark", "--width", "960", "--height", "590", project],
-                           env={**os.environ, "VENA_MAC_FRAMES": str(frames)}, timeout=35, check=True)
+                           env={**os.environ, "VENA_MAC_FRAMES": str(frames), "VENA_MAC_PROJECT": str(project)},
+                           timeout=40, check=True)
+            assert (project / "Originals/Move test.txt").read_text() == "test data"
+            assert (project / "Move test.txt").read_text() == "test data"
         finally:
             for path in frames.glob("*.png"):
                 shutil.copyfile(path, out / path.name)

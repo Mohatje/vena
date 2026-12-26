@@ -244,6 +244,25 @@ static void emit(int kind,NSPoint windowPoint,BOOL move) {
 }
 @end
 static VenaDrops *drops;
+static NSEvent *handlePointer(NSEvent *e) {
+    if (e.window!=owner) return e;
+    if (e.type==NSEventTypeSwipe && e.deltaX!=0 && fabs(e.deltaX)>fabs(e.deltaY)) {
+        emit(e.deltaX>0?204:205,e.locationInWindow,NO);
+        return nil;
+    }
+    if (e.type==NSEventTypeRightMouseDown ||
+            (e.type==NSEventTypeLeftMouseDown && (e.modifierFlags&NSEventModifierFlagControl))) {
+        NSPoint pt=[owner.contentView convertPoint:e.locationInWindow fromView:nil];
+        if (!owner.contentView.isFlipped) pt.y=NSHeight(owner.contentView.bounds)-pt.y;
+        if (pt.x<(lights>>32) && pt.y<(uint32_t)lights) return e;
+        emit(202,e.locationInWindow,NO);
+        return nil;
+    }
+    if (e.type==NSEventTypeLeftMouseDown || e.type==NSEventTypeLeftMouseDragged) {lastDown=e;return e;}
+    if (e.type==NSEventTypeOtherMouseUp && e.buttonNumber>=2 && e.buttonNumber<=4)
+        emit(e.buttonNumber==2?203:e.buttonNumber==3?204:205,e.locationInWindow,NO);
+    return e;
+}
 uint32_t vena_attach(uint64_t host) {
     @autoreleasepool {
         handle=host;
@@ -259,23 +278,7 @@ uint32_t vena_attach(uint64_t host) {
         [view addSubview:drops];
         NSEventMask mask=NSEventMaskRightMouseDown|NSEventMaskOtherMouseUp|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged|NSEventMaskSwipe;
         monitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent *e) {
-            if (e.window!=owner) return e;
-            if (e.type==NSEventTypeSwipe && e.deltaX!=0 && fabs(e.deltaX)>fabs(e.deltaY)) {
-                emit(e.deltaX>0?204:205,e.locationInWindow,NO);
-                return nil;
-            }
-            if (e.type==NSEventTypeRightMouseDown ||
-                    (e.type==NSEventTypeLeftMouseDown && (e.modifierFlags&NSEventModifierFlagControl))) {
-                NSPoint pt=[owner.contentView convertPoint:e.locationInWindow fromView:nil];
-                if (!owner.contentView.isFlipped) pt.y=NSHeight(owner.contentView.bounds)-pt.y;
-                if (pt.x<(lights>>32) && pt.y<(uint32_t)lights) return e;
-                emit(202,e.locationInWindow,NO);
-                return nil;
-            }
-            if (e.type==NSEventTypeLeftMouseDown || e.type==NSEventTypeLeftMouseDragged) {lastDown=e;return e;}
-            if (e.type==NSEventTypeOtherMouseUp && e.buttonNumber>=2 && e.buttonNumber<=4)
-                emit(e.buttonNumber==2?203:e.buttonNumber==3?204:205,e.locationInWindow,NO);
-            return e;
+            return handlePointer(e);
         }];
         return 0;
     }

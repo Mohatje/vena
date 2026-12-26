@@ -21,8 +21,45 @@ static void sendCommand(NSString *key,unsigned short code) {
 
 static void captureStage(int index);
 
+// Exercise the real native file payload, worker and undo path using only a
+// private pasteboard and the project created by macos_window.py.
+static void checkTransfer(int step,int retries) {
+    NSString *root=NSProcessInfo.processInfo.environment[@"VENA_MAC_PROJECT"];
+    NSString *source=[root stringByAppendingPathComponent:@"Originals/Move test.txt"];
+    NSString *copy=[root stringByAppendingPathComponent:@"Move test.txt"];
+    NSFileManager *fm=NSFileManager.defaultManager;
+    BOOL original=[fm fileExistsAtPath:source],pasted=[fm fileExistsAtPath:copy];
+    BOOL ready=(menuState&VB_BROWSE) && original==(step!=1) && pasted==(step==1 || step==3);
+    if (!ready) {
+        checkWindow(retries>0,[NSString stringWithFormat:@"File move, undo or copy stalled at step %d",step]);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            checkTransfer(step,retries-1);
+        });
+        return;
+    }
+    if (step==3) {
+        fprintf(stderr,"File move, undo and regular paste passed on a private pasteboard.\n");
+        [probeBoard releaseGlobally];
+        blood_ui_post_event(handle,10,0,0,0);
+        return;
+    }
+    if (step!=1) {
+        [probeBoard clearContents];
+        checkWindow([probeBoard writeObjects:@[[NSURL fileURLWithPath:source]]],@"Could not set test file");
+    }
+    NSMenu *edit=nil;
+    for (NSMenuItem *item in NSApp.mainMenu.itemArray)
+        if ([item.submenu.title isEqualToString:@"Edit"]) edit=item.submenu;
+    NSString *action=@[@"Move Copied Items Here",@"Undo",@"Paste"][step];
+    NSInteger index=[edit indexOfItemWithTitle:action];
+    checkWindow(edit && index>=0,action);
+    [edit performActionForItemAtIndex:index];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        checkTransfer(step+1,25);
+    });
+}
+
 static id trackingObserver;
-static id inputObserver;
 static NSUInteger folderChecks;
 static void openZoomedFolder(void) {
     // At 110% this falls on the first file if the adapter forgets to
@@ -43,23 +80,14 @@ static void openZoomedFolder(void) {
             [menu cancelTracking];
         }];
     }];
-    // AppKit checks the global Quartz point for menu-bar clicks before
-    // offering mouse events to local monitors. A bare NSEvent with just
-    // window coordinates can land at the menu bar's origin.
-    NSPoint inWindow=[view convertPoint:location toView:nil];
-    NSPoint screen=[owner convertPointToScreen:inWindow];
-    CGPoint global=CGPointMake(screen.x,CGRectGetHeight(CGDisplayBounds(CGMainDisplayID()))-screen.y);
-    for (int down=1;down>=0;--down) {
-        CGEventRef cg=CGEventCreateMouseEvent(NULL,down?kCGEventRightMouseDown:kCGEventRightMouseUp,global,kCGMouseButtonRight);
-        CGEventSetIntegerValueField(cg,kCGMouseEventWindowUnderMousePointer,owner.windowNumber);
-        CGEventSetIntegerValueField(cg,kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent,owner.windowNumber);
-        NSEvent *event=[NSEvent eventWithCGEvent:cg];
-        CFRelease(cg);
-        fprintf(stderr,"Mouse %s at %s on window %ld (owner %ld)\n",down?"down":"up",NSStringFromPoint(event.locationInWindow).UTF8String,
-                (long)event.windowNumber,(long)owner.windowNumber);
-        // Only this test process ever receives these events.
-        [NSApp postEvent:event atStart:NO];
-    }
+    // Give the same window-bound event to the actual local monitor handler.
+    // Re-posting an artificial system mouse event changes the window number
+    // on headless runners and can target the system menu bar.
+    NSEvent *click=[NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+        location:[view convertPoint:location toView:nil] modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:owner.windowNumber
+        context:nil eventNumber:1 clickCount:1 pressure:1];
+    checkWindow(click.window==owner && !handlePointer(click),@"Vena did not handle its own context click");
 }
 
 static void nextStage(int index) {
@@ -85,11 +113,13 @@ static void nextStage(int index) {
         case 5: openZoomedFolder();break;
         case 6:
             [NSNotificationCenter.defaultCenter removeObserver:trackingObserver];
-            [NSEvent removeMonitor:inputObserver];
             sendCommand(@"w",13);
             sendCommand(@"l",37);
             break;
-        default: blood_ui_post_event(handle,10,0,0,0);return;
+        default:
+            blood_ui_post_event(handle,7,0,27,0);
+            checkTransfer(0,25);
+            return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         captureStage(index+1);
@@ -164,10 +194,7 @@ static void captureStage(int index) {
 }
 
 static void startWindowTest(void) {
-    inputObserver=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown handler:^NSEvent*(NSEvent *e) {
-        fprintf(stderr,"Received context click at %s (Vena %d)\n",NSStringFromPoint(e.locationInWindow).UTF8String,e.window==owner);
-        return e;
-    }];
+    probeBoard=[NSPasteboard pasteboardWithUniqueName];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         captureStage(0);
     });

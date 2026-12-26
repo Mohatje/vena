@@ -84,6 +84,10 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
             code = adapter.read_text(encoding="utf-8")
             marker = "[view addSubview:drops];"
             assert code.count(marker) == 1
+            # File clipboard checks must never read or replace a user's files.
+            assert code.count("[NSPasteboard generalPasteboard]") == 3
+            code = code.replace("[NSPasteboard generalPasteboard]", "probeBoard")
+            code = code.replace("static NSData *incoming", "static NSPasteboard *probeBoard;\nstatic NSData *incoming")
             code = "static void startWindowTest(void);\n"+code.replace(marker, marker+"\n        startWindowTest();")
             adapter.write_text(code+"\n"+(ROOT/"tests/window_mac.m").read_text(encoding="utf-8"), encoding="utf-8")
         elif probe == "settled":
