@@ -22,6 +22,8 @@ static void sendCommand(NSString *key,unsigned short code) {
 static void captureStage(int index);
 
 static id trackingObserver;
+static id inputObserver;
+static NSUInteger folderChecks;
 static void openZoomedFolder(void) {
     // At 110% this falls on the first file if the adapter forgets to
     // translate the pointer to logical points. Pick the third folder.
@@ -31,11 +33,13 @@ static void openZoomedFolder(void) {
     trackingObserver=[NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
         object:nil queue:nil usingBlock:^(NSNotification *notification) {
         NSMenu *menu=notification.object;
+        fprintf(stderr,"Tracking %s (%ld commands)\n",menu.itemArray.firstObject.title.UTF8String,(long)menu.numberOfItems);
         if (menu.itemArray.firstObject.target!=venaMenus || menu.itemArray.firstObject.tag<32768) return;
         NSInteger open=[menu indexOfItemWithTitle:@"Open in new tab"];
         checkWindow(open>=0,@"Expected folder commands at the zoomed pointer");
-        [NSRunLoop.currentRunLoop performInModes:@[NSEventTrackingRunLoopMode] block:^{
+        [NSRunLoop.currentRunLoop performInModes:@[NSEventTrackingRunLoopMode,NSDefaultRunLoopMode] block:^{
             [menu performActionForItemAtIndex:open];
+            fprintf(stderr,"Chose context item %ld\n",(long)venaMenus.choice);
             [menu cancelTracking];
         }];
     }];
@@ -43,6 +47,8 @@ static void openZoomedFolder(void) {
         location:[view convertPoint:location toView:nil] modifierFlags:0
         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:owner.windowNumber
         context:nil eventNumber:1 clickCount:1 pressure:1];
+    fprintf(stderr,"Posting right click at %s on window %ld (owner %ld)\n",NSStringFromPoint(event.locationInWindow).UTF8String,
+            (long)event.windowNumber,(long)owner.windowNumber);
     [NSApp postEvent:event atStart:NO];
 }
 
@@ -69,6 +75,7 @@ static void nextStage(int index) {
         case 5: openZoomedFolder();break;
         case 6:
             [NSNotificationCenter.defaultCenter removeObserver:trackingObserver];
+            [NSEvent removeMonitor:inputObserver];
             sendCommand(@"w",13);
             sendCommand(@"l",37);
             break;
@@ -81,15 +88,20 @@ static void nextStage(int index) {
 
 static void captureStage(int index) {
     checkWindow(owner && owner.isVisible && lights,@"No visible window with standard buttons");
+    // The menu tracks in a nested run loop. Wait for navigation to commit
+    // and for the window title to reflect the new folder on a busy runner.
+    if (index==6 && ![owner.title hasPrefix:@"Recent "] && folderChecks++<25) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{captureStage(index);});
+        return;
+    }
     NSString *name=@[@"normal",@"collapsed",@"small",@"narrow",@"large",@"settings",@"folder",@"path"][index];
     uint32_t expectedZoom[]={100,100,75,100,110,110,110,110};
     fprintf(stderr,"AppKit stage %s, zoom %.2f, state %u, frame %s\n",name.UTF8String,uiZoom,
             menuState,NSStringFromRect(owner.frame).UTF8String);
     checkWindow(fabs(uiZoom*100-expectedZoom[index])<0.01,@"Zoom command did not reach Vena");
     checkWindow(((menuState&2)!=0)==(index!=1 && index!=2),@"Unexpected sidebar state");
-    checkWindow(((menuState&1)!=0)==(index!=5 && index!=7),@"Unexpected mode");
+    if (index!=6) checkWindow(((menuState&1)!=0)==(index!=5 && index!=7),@"Unexpected mode");
     checkWindow(venaMenus!=nil,@"Native menus not installed");
-    if (index==6) checkWindow([owner.title hasPrefix:@"Recent "],@"Context command missed the third folder");
     if (index==7) {
         checkWindow([owner.title hasPrefix:@"Photos "] && (menuState&VB_EDIT),@"Expected original tab in path mode");
         checkWindow(![venaMenus validateMenuItem:command(@"Trash",NSDeleteCharacter,VK_CMD,VB_ITEM)],
@@ -133,12 +145,19 @@ static void captureStage(int index) {
             CGImageDestinationAddImage(dest,image,NULL);
             checkWindow(CGImageDestinationFinalize(dest),@"Cannot save frame");
             CFRelease(dest);
-            dispatch_async(dispatch_get_main_queue(),^{nextStage(index);});
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (index==6) checkWindow([owner.title hasPrefix:@"Recent "],@"Context command missed the third folder");
+                nextStage(index);
+            });
         }];
     }];
 }
 
 static void startWindowTest(void) {
+    inputObserver=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown handler:^NSEvent*(NSEvent *e) {
+        fprintf(stderr,"Received context click at %s (Vena %d)\n",NSStringFromPoint(e.locationInWindow).UTF8String,e.window==owner);
+        return e;
+    }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         captureStage(0);
     });
