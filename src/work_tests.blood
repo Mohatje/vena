@@ -134,3 +134,339 @@ test "recursive results span page boundaries and keep sibling paths distinct" {
         assert scan(work,queue.scans.left,queue.scans,queue.results,queue.host).listing.files.len()==0
     }
 }
+
+test "reusing a searched parent preserves enumeration order, early results and the cap" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-order")?
+        defer temp.close_quiet()
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let work=Work {id:7,path:temp.path().clone(),search:"record *.md",order:Sort {},early:true}
+        q.scans.left.store(7,.Release)
+        let p=scaled_pane(25005,0)
+        for i in 0..p.files.len() {p.files[i].rank=(p.files.len()-i).to_u32()}
+        work.root=move p.files
+        let result=scan(work,q.scans.left,q.scans,q.results,q.host)
+        assert result.listing.files.len()==25000
+        assert result.listing.files[0].name=="record-5.md"
+        assert result.listing.files[24999].name=="record-25004.md"
+        if q.results.try_recv() is .Ok(first) {
+            assert first.early && first.listing.files.len()==64
+            assert first.listing.files[0].name=="record-24941.md"
+        } else {assert false}
+        // No real files exist. A gap or duplicate must force a read.
+        for value in [0u32,25006u32,1u32] {
+            work.root[0].rank=value
+            let check=scan(work,q.scans.left,q.scans,q.results,q.host)
+            assert check.listing.files.is_empty() && check.listing.error==""
+        }
+    }
+}
+
+test "only a covered and unchanged parent can seed search and children are read live" {
+    if std.os.macos() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-watch")?
+        defer temp.close_quiet()
+        let dir=sys_path(9,temp.path())
+        let child=join(dir,"sub")
+        assert Native.create(child,1)==0
+        assert Native.create(join(child,"record-fresh.md"),0)==0
+        for change in 0..5u64 {
+            let q=Pipeline.new(true)
+            defer q.release()
+            defer q.close()
+            let s=State {now_ms:1000,seq:1}
+            defer close_watches(mut s)
+            let p=scaled_pane(2500,1)
+            p.path=dir.clone()
+            p.files[0].name="sub"
+            p.files[0].key="sub"
+            p.files[1].flags=2
+            for i in 0..p.files.len() {p.files[i].rank=(i+1).to_u32()}
+            s.tabs[0].panes[0]=move p
+            let _=watch_visible(mut s)
+            if s.watches[0].cover==0 {return}
+            if change==1 {assert Native.create(join(dir,"record-new.md"),0)==0}
+            if change==2 {s.watches[0].identity.serial+=1}
+            if change==3 {s.on_focus=true}
+            if change==4 {s.watches[0].dirty=true}
+            s.go(Spot {path:dir.clone(),search:"record *.md"})
+            let _=watch_visible(mut s)
+            submit(mut s,q.jobs,q.scans)
+            if q.jobs.try_recv() is .Ok(work) {
+                assert work.root.len()==if change==0 {2500u64}else{0u64}
+                q.scans.left.store(work.id,.Release)
+                let result=scan(work,q.scans.left,q.scans,q.results,q.host)
+                assert result.listing.files.len()==if change==0 {2499u64}else{2u64}
+                let seen=false
+                for item in result.listing.files {
+                    if item.name==join("sub","record-fresh.md") {seen=true}
+                }
+                assert seen
+            } else {assert false}
+        }
+    }
+}
+
+test "replacing a watched directory bypasses the old snapshot and follows the new folder" {
+    if std.os.macos() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-replace")?
+        defer temp.close_quiet()
+        let root=sys_path(9,temp.path())
+        let dir=join(root,"current")
+        let old=join(root,"previous")
+        assert Native.create(dir,1)==0
+        assert Native.create(join(dir,"record-old.md"),0)==0
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let s=State {now_ms:1000,seq:1}
+        defer close_watches(mut s)
+        let p=scaled_pane(2500,0)
+        p.path=dir.clone()
+        for i in 0..p.files.len() {p.files[i].rank=(i+1).to_u32()}
+        s.tabs[0].panes[0]=move p
+        let _=watch_visible(mut s)
+        if s.watches[0].cover==0 {return}
+        assert Native.relocate(dir,old)==0
+        assert Native.create(dir,1)==0
+        assert Native.create(join(dir,"record-new.md"),0)==0
+        s.go(Spot {path:dir.clone(),search:"record *.md"})
+        let _=watch_visible(mut s)
+        submit(mut s,q.jobs,q.scans)
+        if q.jobs.try_recv() is .Ok(work) {
+            assert work.root.is_empty()
+            q.scans.left.store(work.id,.Release)
+            let result=scan(work,q.scans.left,q.scans,q.results,q.host)
+            assert result.listing.files.len()==1 && result.listing.files[0].name=="record-new.md"
+        } else {assert false}
+        // Even a cancelled search must leave this path watched and refreshed.
+        s.tabs[0].panes[0].pending=Request {}
+        let _=watch_visible(mut s)
+        assert s.active().pending.quiet && s.watches[0].handle!=0 && s.watches[0].path==dir
+        assert Native.create(join(dir,"after.md"),0)==0
+        let start=std.perf.now_ns()
+        while !s.active().refresh && std.perf.now_ns()-start<500000000 {poll_watch(mut s,0)}
+        assert s.active().refresh
+    }
+}
+
+// Drive the user-facing search through the actual queue, including the
+// native watch check before handing the listing to a worker.
+fn run_query_test(mut s:State,q:Pipeline,term:str,may_reuse:bool=false) -> bool needs {Native,std.tasks.Tasks} {
+    let path=s.active().path.clone()
+    s.go(Spot {path,search:term.clone()})
+    let _=watch_visible(mut s)
+    submit(mut s,q.jobs,q.scans)
+    if q.jobs.try_recv() is .Ok(work) {
+        let hit=work.tree.folders!=0
+        assert may_reuse || !hit
+        assert s.query_watch.tree.folders==0
+        q.scans.left.store(work.id,.Release)
+        let result=process_scan(move work,q.scans.left,q.scans,q.results,q.host)
+        q.scans.left.store(0,.Release)
+        while q.results.try_recv() is .Ok(r) {
+            assert r.early && accept(mut s,move r)
+        }
+        assert result.listing.error=="" && accept(mut s,move result)
+        assert s.active().search==term && s.active().pending.id==0
+        return hit
+    }
+    assert false
+    false
+}
+
+test "follow-up searches cover descendants, Unicode and renames only while the whole tree is unchanged" {
+    if !std.os.windows() {return}
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-reuse")?
+        defer temp.close_quiet()
+        let root=sys_path(9,temp.path())
+        let dir=join(root,"current")
+        let child=join(dir,"sub")
+        assert Native.create(dir,1)==0 && Native.create(child,1)==0
+        for i in 0..73u64 {assert Native.create(join(child,"café $i.png"),0)==0}
+        assert Native.create(join(child,".quiet.png"),0)==0
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let s=State {now_ms:1000}
+        defer close_watches(mut s)
+        s.visit(dir.clone())
+        assert accept(mut s,Reply {id:1,listing:read_folder(dir,Sort {})})
+        assert !run_query_test(mut s,q,"missing")
+        if s.query_watch.handle==0 {return}
+        assert s.query_watch.tree.folders==2 && s.active().files.is_empty()
+        // A filesystem can deliver late notifications from setup. A retry
+        // must keep falling back to a real scan until coverage is clean.
+        let reused=false
+        for _i in 0..8u64 {
+            reused=run_query_test(mut s,q,"café *.png",true)
+            if reused {break}
+        }
+        assert reused
+        assert s.active().files.len()==73 && s.active().files[10].name==join("sub","café 10.png")
+        let _=run_query_test(mut s,q,"07 *.png",true)
+        assert s.active().files.is_empty()
+        assert Native.create(join(child,"new.png"),0)==0
+        assert !run_query_test(mut s,q,"new *.png")
+        assert s.active().files.len()==1
+        assert Native.relocate(join(child,"new.png"),join(child,"other.txt"))==0
+        assert !run_query_test(mut s,q,"*.txt")
+        assert s.active().files.len()==1 && s.active().files[0].name==join("sub","other.txt")
+        std.sys.write_text(join(child,"other.txt"),"updated")?
+        assert !run_query_test(mut s,q,"other")
+        assert s.active().files[0].bytes==7
+        s.hidden=true
+        assert !run_query_test(mut s,q,"quiet *.png")
+        assert s.active().files.len()==1
+        s.now_ms+=20000
+        assert !run_query_test(mut s,q,"café")
+        assert s.query_watch.tree.folders==2
+        s.on_focus=true
+        assert !run_query_test(mut s,q,"*.png")
+        assert s.active().files.len()==74 && s.query_watch.handle==0
+        assert !run_query_test(mut s,q,"other")
+        assert s.query_watch.handle!=0
+        s.go(s.active().spot(),.Reload)
+        let _=watch_visible(mut s)
+        assert s.query_watch.handle==0
+        assert !run_query_test(mut s,q,"quiet")
+        assert s.query_watch.handle!=0
+        assert Native.relocate(dir,join(root,"previous"))==0 && Native.create(dir,1)==0
+        assert Native.create(join(dir,"replacement.txt"),0)==0
+        assert !run_query_test(mut s,q,"*.txt")
+        assert s.active().files.len()==1 && s.active().files[0].name=="replacement.txt"
+        assert s.query_watch.tree.folders==0
+    }
+}
+
+test "a repeated search verifies colliding masks, suffixes and original paths" {
+    provide { Native } {
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let tree=SearchTree {folders:2}
+        let here=SearchBlock {}
+        let below=SearchBlock {}
+        // '1' and 'q' use the same bit. The masks also ignore order
+        // and multiplicity, so these must pass through the real matcher.
+        here.keep("1É.PNG","1é.png",Meta {bytes:13,stamp:17})
+        here.keep("qé.png.bak","qé.png.bak",Meta {})
+        here.keep("éq.png","éq.png",Meta {})
+        below.keep("QÉ.png","qé.png",Meta {bytes:29,stamp:31,flags:4})
+        below.keep("QÉ.md","qé.md",Meta {})
+        assert here.entries[0].mask==below.entries[0].mask
+        assert tree.append(move here,"")
+        assert tree.append(move below,"Data")
+        q.scans.left.store(1,.Release)
+        for word in ["qé *.PNG","1é *.png","qéqé","*.gif"] {
+            let job=Work {id:1,path:"",search:word.clone(),order:Sort {},tree:move tree}
+            let hit=recent_search(job,q.scans.left,q.scans,q.results,q.host)
+            tree=move job.tree
+            if word=="qé *.PNG" {
+                assert hit.listing.files.len()==1
+                let e=hit.listing.files[0]
+                assert e.name==join("Data","QÉ.png") && e.key=="qé.png"
+                assert e.bytes==29 && e.stamp==31 && e.link()
+            } else if word=="1é *.png" {
+                assert hit.listing.files.len()==1
+                let e=hit.listing.files[0]
+                assert e.name=="1É.PNG" && e.bytes==13 && e.stamp==17 && !e.link()
+            } else {assert hit.listing.files.is_empty()}
+        }
+    }
+}
+
+test "over-budget searches immediately discard the partial record" {
+    for cap in [0u64,1u64,2u64,3u64] {
+        let tree=SearchTree {}
+        let one=SearchBlock {}
+        one.keep("one","one",Meta {})
+        assert tree.append(move one,"top")
+        let next=SearchBlock {}
+        next.keep("two","two",Meta {})
+        if cap==0 {tree.bytes=8388608}
+        if cap==1 {next.bytes=131073}
+        if cap==3 {next.allowance=SEARCH_BLOCK_MAX+1}
+        if cap==2 {for _i in 1..1024u64 {tree.blocks.push(SearchBlock {})}}
+        assert !tree.append(move next,"nested")
+        assert tree.folders==0 && tree.bytes==0 && tree.blocks.is_empty()
+    }
+}
+
+test "a saved search continues across the byte budget without losing a filename" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-page")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        // The first page must fill by bytes, before its record or result limit.
+        let prefix="A LONG TITLE WITH TWO SPELLINGS FOR THE SEARCH HISTORY"
+        for i in 0..151u64 {assert Native.create(join(root,"$prefix $i Éclair.PNG"),0)==0}
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let job=Work {id:3,path:root.clone(),search:"unmatched *.md",order:Sort {}}
+        let terms=find_terms(job.search)
+        let full=std.sync.Atomic.new<u64>(SEARCH_BATCH)
+        // A superseded request cannot open a directory.
+        let cancelled=read_page(job,terms,"",0,q.scans.left,q.scans,full,true)
+        assert cancelled.handle==0 && cancelled.block.entries.is_empty()
+        q.scans.left.store(3,.Release)
+        let handle=0u64
+        let tree=SearchTree {folders:1}
+        loop {
+            let page=read_page(job,terms,"",handle,q.scans.left,q.scans,full,true)
+            handle=page.handle
+            assert page.error==0 && page.invalid==0 && page.found.is_empty()
+            assert !page.block.entries.is_empty() && page.block.bytes<=page.block.allowance
+            assert tree.append(move page.block,"")
+            if handle==0 {break}
+        }
+        assert tree.blocks.len()>=2 && tree.blocks[0].entries.len()<151
+        let replay=Work {id:3,path:root.clone(),order:Sort {},search:"  *.PNG   ÉcLAIR title  ",tree:move tree}
+        let answer=recent_search(replay,q.scans.left,q.scans,q.results,q.host)
+        assert answer.listing.files.len()==151
+        for i in 0..151u64 {
+            let file=answer.listing.files[i]
+            assert file.name=="$prefix $i Éclair.PNG" && file.key==lower(file.name)
+        }
+        q.scans.left.store(4,.Release)
+        let stopped=recent_search(replay,q.scans.left,q.scans,q.results,q.host)
+        assert stopped.listing.files.is_empty() && stopped.note==""
+    }
+}
+
+test "packed search names preserve order, flags and extension rules at the result cap" {
+    provide { Native } {
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let tree=SearchTree {folders:8}
+        for dir in 0..7u64 {
+            let block=SearchBlock {allowance:1048576}
+            for i in 0..4096u64 {
+                let name=if i%2==0 {"frame $i.ß.png"} else {"FRAME $i.ß.PNG"}
+                block.keep(name,lower(name),Meta {bytes:i,stamp:dir,flags:if i%2==0 {0u32} else {4u32}})
+            }
+            assert tree.append(move block,"Disc $dir")
+        }
+        assert tree.bytes<8388608
+        q.scans.left.store(4,.Release)
+        let job=Work {id:4,path:"",search:"*.PNG frame *.ß.png",order:Sort {},tree:move tree,early:true}
+        let answer=recent_search(job,q.scans.left,q.scans,q.results,q.host)
+        assert answer.listing.files.len()==25000 && answer.note.starts_with("Showing the first 25,000")
+        if q.results.try_recv() is .Ok(first) {assert first.early && first.listing.files.len()==64}
+        else {assert false}
+        let seen:Set<str>=Set.new()
+        for e in answer.listing.files {
+            let n=e.bytes
+            assert e.stamp*4096+n<25000 && e.link()==(n%2==1)
+            assert e.key=="frame $n.ß.png" && seen.insert(e.name.clone())
+        }
+        assert seen.contains(join("Disc 6","FRAME 423.ß.PNG"))
+    }
+}

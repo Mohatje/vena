@@ -111,13 +111,7 @@ uint64_t vena_local(uint64_t stamp) {
 // Stay below the 64 KiB boundary. On the mixed NTFS workload this
 // reduced time in the first read and in subsequent directory batches.
 enum { BLOCK_BYTES = 56*1024 };
-typedef struct {
-    HANDLE h;
-    WIN32_FIND_DATAW data;
-    int first;
-    uint8_t *block;
-    DWORD offset;
-} DirCursor;
+#include "directory_win.h"
 
 static size_t counted_utf8(const wchar_t *s, DWORD count, uint8_t *out, size_t cap) {
     if (!count || count > cap || cap > INT_MAX) return 0;
@@ -139,13 +133,14 @@ uint64_t vena_dir_open(const uint8_t *s, size_t n, VenaFileInfo *meta) {
     it->h=CreateFileW(w,FILE_LIST_DIRECTORY,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
                       NULL,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,NULL);
     if (it->h!=INVALID_HANDLE_VALUE) {
-        it->block=malloc(BLOCK_BYTES);
-        if (it->block && GetFileInformationByHandleEx(it->h,FileFullDirectoryInfo,it->block,BLOCK_BYTES)) {
+        it->block=take_block();
+        if (it->block && !read_block(it->h,it->block)) {
+            if (w[5]==L':') it->drive=w[4];
             free(w);
             return (uintptr_t)it;
         }
         CloseHandle(it->h);
-        free(it->block);
+        put_block(it->block);
         it->block=NULL;
     }
     size_t avail=wcslen(w)+3;
@@ -170,8 +165,8 @@ uint64_t vena_dir_next(uint64_t ref, VenaFileInfo *meta, uint8_t *out, size_t ca
         const wchar_t *name;
         if (it->block) {
             if (it->offset==BLOCK_BYTES) {
-                if (!GetFileInformationByHandleEx(it->h,FileFullDirectoryInfo,it->block,BLOCK_BYTES)) {
-                    DWORD err=GetLastError();
+                DWORD err=advance(it);
+                if (err) {
                     meta->error=err==ERROR_NO_MORE_FILES?0:err; return 0;
                 }
                 it->offset=0;
@@ -221,7 +216,7 @@ uint64_t vena_dir_next(uint64_t ref, VenaFileInfo *meta, uint8_t *out, size_t ca
 void vena_dir_close(uint64_t ref) {
     DirCursor *it=(DirCursor *)(uintptr_t)ref;
     if (!it) return;
-    if (it->block) { CloseHandle(it->h); free(it->block); }
+    if (it->block) { finish_fetch(it); CloseHandle(it->h); put_block(it->block); }
     else FindClose(it->h);
     free(it);
 }
@@ -289,7 +284,7 @@ uint32_t vena_launch(const uint8_t *s, size_t n) {
     return code;
 }
 
-uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFileInfo *meta) {
+uint64_t vena_read_at(const uint8_t *s, size_t n, uint64_t offset, uint8_t *out, size_t cap, VenaFileInfo *meta) {
     wchar_t *path=extended(s,n,0);
     if (!path || cap>MAXDWORD) { free(path);meta->error=ERROR_INVALID_NAME;return 0; }
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,
@@ -306,10 +301,17 @@ uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFil
     else {
         meta->bytes=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
         meta->stamp=((uint64_t)info.ftLastWriteTime.dwHighDateTime<<32)|info.ftLastWriteTime.dwLowDateTime;
-        if (!ReadFile(file,out,(DWORD)cap,&got,NULL)) meta->error=GetLastError();
+        LARGE_INTEGER pos={.QuadPart=(LONGLONG)offset};
+        if (offset>meta->bytes || offset>INT64_MAX) meta->error=ERROR_INVALID_PARAMETER;
+        else if (offset && !SetFilePointerEx(file,pos,NULL,FILE_BEGIN)) meta->error=GetLastError();
+        else if (!ReadFile(file,out,(DWORD)cap,&got,NULL)) meta->error=GetLastError();
     }
     CloseHandle(file);
     return got;
+}
+
+uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFileInfo *meta) {
+    return vena_read_at(s,n,0,out,cap,meta);
 }
 
 // Honor the user's renderer environment. The override only spans window creation.

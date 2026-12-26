@@ -3,11 +3,16 @@ namespace vena
 // Pane IDs are monotonic within a session. An abandoned scan can finish but
 // cannot commit to a pane that's already moved on.
 struct Work {
+    capture:bool = false
+    tree:SearchTree = SearchTree {}
     id: u64
     path: str
     order: Sort
     search: str = ""
     hidden: bool = false
+    reserve:u64 = 0
+    // A verified, watched parent can supply the first level of a search.
+    root:Vec<Entry> = []
     early: bool = false
     completion: bool = false
     prefix: str = ""
@@ -15,6 +20,7 @@ struct Work {
     sort:Option<SortInput> = .None
 }
 struct Reply {
+    tree:SearchTree = SearchTree {}
     id: u64
     listing: Listing
     target: str = ""
@@ -56,14 +62,6 @@ fn send_early(job:Work,files:Vec<Entry>,output:std.sync.Channel<Reply>,host:u64)
     let reply=Reply {id:job.id,listing:Listing {files:partial,index},early:true,order:job.order}
     if output.try_send(move reply) is .Ok(_) { wake(host) }
 }
-fn matches_query(terms:Vec<str>,key:str) -> bool {
-    for term in terms {
-        if term.starts_with("*.") {
-            if !key.ends_with(term[1..term.len()]) { return false }
-        } else if !matches_name(key,term) { return false }
-    }
-    true
-}
 
 fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
     let reply=Reply {id:job.id,listing:Listing {},order:job.order}
@@ -102,6 +100,7 @@ fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Cha
         }
         return reply
     }
+    if job.reserve!=0 {reply.listing.files.reserve(job.reserve)}
     loop {
         let n=Native.dir_next(dir,mut m,mut std.buf.slice_u8_mut(mut bufname,0,4096))
         if n==0 {break}
@@ -115,7 +114,8 @@ fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Cha
         if job.completion && !job.hidden && (m.flags&2)!=0 {continue}
         let key=lower(name)
         if job.completion && !key.starts_with(job.prefix) {continue}
-        reply.listing.files.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})
+        let rank=if count<=HISTORY_FILES {count.to_u32()}else{0u32}
+        reply.listing.files.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp,rank})
         if job.completion && reply.listing.files.len()>=256 {
             reply.note="More names available"
             break
@@ -126,7 +126,10 @@ fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Cha
     }
     Native.dir_close(dir)
     if m.error!=0 {reply.listing.error=os_error(m.error);return reply}
-    if invalid>0 {reply.note="$invalid names skipped (invalid UTF-8)"}
+    if invalid>0 {
+        reply.note="$invalid names skipped (invalid UTF-8)"
+        if !reply.listing.files.is_empty() {reply.listing.files[0].rank=0}
+    }
     if slot.load(.Relaxed)==job.id && !scanners.stop.load(.Relaxed) {
         arrange(mut reply.listing.files,Sort {})
         reply.listing.index=order_index(reply.listing.files,job.order.by)
@@ -137,9 +140,10 @@ fn worker(input:std.sync.Channel<Work>,output:std.sync.Channel<Reply>,host:std.s
     loop {
         let job=try {input.recv()?} catch {std.sync.ChannelClosed {}=>break}
         if scanners.stop.load(.Acquire) {break}
-        slot.store(job.id,.Release)
-        let reply=scan(job,slot,scanners,output,host)
-        if slot.swap(0,.AcqRel)!=job.id {continue}
+        let id=job.id
+        slot.store(id,.Release)
+        let reply=process_scan(move job,slot,scanners,output,host)
+        if slot.swap(0,.AcqRel)!=id {continue}
         if output.send(move reply) is .Err(_) {break}
         wake(host.load(.Acquire))
     }
@@ -160,6 +164,19 @@ fn submit(mut s:State,jobs:std.sync.Channel<Work>,scanners:Scanners) {
             let work=Work {id:req.id,path:req.to.path.clone(),order:s.read_order(s.tabs[t].panes[i]),
                 search:req.to.search.clone(),hidden:s.hidden,early:(req.how is .Open || req.resume) && req.to.focus==""}
             if req.sort_only {work.sort=.Some(sort_input(s.tabs[t].panes[i].files,work.order.by))}
+            else if work.search!="" && s.recent.search_id==req.id && work.path==s.recent.path {
+                // A busy queue must not extend the validity of this check.
+                s.recent.search_id=0
+                work.root=s.recent.listing.files.clone()
+            }
+            else if req.how is .Reload && work.search=="" && s.tabs[t].panes[i].path==work.path {
+                // A refresh usually keeps nearly the same number of files.
+                work.reserve=std.num.min(131072u64,s.tabs[t].panes[i].files.len())
+            }
+            if s.query_watch.id==req.id && work.search!="" && work.root.is_empty() {
+                work.tree=std.mem.replace(mut s.query_watch.tree,SearchTree {})
+                work.capture=work.tree.folders==0
+            }
             if jobs.try_send(move work) is .Ok(_) { s.tabs[t].panes[i].pending.sent=true }
         }
     }
@@ -200,6 +217,9 @@ fn accept(mut s:State,move reply:Reply) -> bool {
             let order=s.read_order(s.tabs[t].panes[i])
             if order.by!=reply.order.by {
                 reply.listing.index=order_index(reply.listing.files,order.by)
+            }
+            if !reply.early && reply.id==s.query_watch.id && reply.tree.folders!=0 {
+                s.query_watch.tree=move reply.tree
             }
             let keep_view=s.tabs[t].panes[i].keep_current_view()
             let previous=s.tabs[t].panes[i]

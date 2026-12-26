@@ -1,5 +1,32 @@
 namespace vena
 
+test "plain rows inherit the pane while hover, search, cursor and marks retain their fills" {
+    let p=Pane {}
+    p.begin(1,Spot {path:"temp"},.Open)
+    assert p.finish(1,mock_pictures(5),false)
+    p.mark(3)
+    p.find.hits.push(0)
+    p.find.hits.push(2)
+    p.find.hits.push(3)
+    for dark in [true,false] {
+        let k=colors(dark)
+        let plain=row_style(p,1,true,k)
+        assert plain.bg is .None && plain.clip_children
+        assert plain.hover_bg is .Some(hover) && hover==k.hover
+        assert plain.pressed_bg is .Some(press) && press==k.cursor
+        assert row_style(p,0,true,k).bg is .Some(hit) && hit==k.hit_cursor
+        assert row_style(p,0,false,k).bg is .Some(side) && side==k.hit
+        assert row_style(p,2,true,k).bg is .Some(match_color) && match_color==k.hit
+        let marked=row_style(p,3,true,k)
+        assert marked.bg is .Some(mark) && mark==k.selected
+        assert marked.hover_bg is .Some(held) && held==k.selected
+        p.cursor=4
+        assert row_style(p,4,true,k).bg is .Some(active) && active==k.cursor
+        assert row_style(p,4,false,k).bg is .Some(inactive) && inactive==k.tool
+        p.cursor=0
+    }
+}
+
 test "tile motions follow arrows, accept a count, repeat and never open a file" {
     let s=State {type_select:false}
     s.visit("fixtures")

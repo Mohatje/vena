@@ -160,6 +160,49 @@ test "only sequential page turns prefetch a bounded set behind visible requests"
     s.watches[0].handle=0
 }
 
+test "a late page turn can finish overlapping work without extending a stale prediction" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(1024),false)
+    act(mut s,.Grid)
+    // The test token never leaves the planner.
+    for reverse in [false,true] {
+        for scenario in 0..6u64 {
+            let g=Gallery {}
+            s.watches[0].handle=1
+            for page in 0..3u64 {
+                s.tabs[0].panes[0].top=if reverse {480-page*48} else {page*48}
+                g.drawn=g.visible
+                g.dirty=false
+                g.prepare_at(s,grid_signature(s),1000000000+page*50000000)
+            }
+            assert g.order.len()==150
+            // This item was two pages ahead and won't fit in a one-row margin.
+            let i=if reverse {304u64} else {226u64}
+            let key=""
+            for item in g.order {if item.stamp==i {key=item.key.clone()}}
+            assert key!=""
+            if scenario!=1 {let _=g.inflight.insert(key.clone())}
+            if scenario==2 {s.watches[0].handle=0}
+            if scenario==3 {s.tabs[0].panes[0].revision+=1}
+            if scenario==4 {s.tabs[0].panes[0].snapshot+=1}
+            let back=reverse!=(scenario==5)
+            if back {s.tabs[0].panes[0].top-=48} else {s.tabs[0].panes[0].top+=48}
+            g.drawn=g.visible
+            g.dirty=false
+            g.prepare_at(s,grid_signature(s),1500000000)
+            assert g.foreground==48
+            if scenario==0 {
+                assert g.wanted.contains(key) && g.order.len()==102
+                assert g.direction==(if reverse {-1} else {1})
+            } else {
+                assert !g.wanted.contains(key) && g.order.len()==60 && g.direction==0
+            }
+        }
+    }
+    s.watches[0].handle=0
+}
+
 test "batched file glyphs fit the native canvas limits" {
     let c=ui.canvas.Ctx.new(ui.Rect.new(0.0,0.0,3500.0,80.0),0)
     for name in ["folder","picture","music","video","zip","code","document","file","check","app","terminal","shortcut","package","data","binary","config","font","disk"] {
@@ -258,6 +301,124 @@ test "repeated photo scrolling prepares a bounded margin without delaying visibl
     }
     assert g.dispatch_limit(14,1500000000)<=TILE_BOOT
     assert g.dispatch_limit(4,1500000000)==TILE_QUEUE
+    s.watches[0].handle=0
+}
+
+test "dense pages keep visible jobs first and stop reading ahead on jumps and reversals" {
+    let s=State {width:3840.0,height:2160.0,peek:false}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(8192),false)
+    act(mut s,.Grid)
+    s.watches[0].handle=1
+    let g=Gallery {scale:1}
+    let m=layout(s,true)
+    let page=m.cols*m.lines
+    assert page>256
+    for step in 0..3u64 {
+        s.tabs[0].panes[0].top=step*page
+        g.drawn=g.visible
+        g.dirty=false
+        g.prepare_at(s,grid_signature(s),1000000000+step*50000000)
+        assert g.foreground==page && g.wide_pages==std.os.windows()
+        for i in 0..page {assert g.order[i].stamp==step*page+i+1}
+        if step==0 {assert g.order.len()==page+m.cols}
+        if step==1 {assert g.order.len()==page+2*m.cols}
+        if std.os.windows() {assert g.dispatch_limit(14,1500000000)==TILE_DENSE}
+        assert g.dispatch_limit(4,1500000000)==TILE_QUEUE
+    }
+    let ahead=if std.os.windows() {256u64}else{m.cols}
+    assert g.order.len()==page+m.cols+ahead
+    let t=1200000000u64
+    for top in [page,5*page,6*page,7*page] {
+        s.tabs[0].panes[0].top=top
+        if top==7*page {s.watches[0].handle=0}
+        g.drawn=g.visible
+        g.dirty=false
+        g.prepare_at(s,grid_signature(s),t)
+        assert g.order.len()==page+2*m.cols
+        t+=50000000
+    }
+    assert g.direction==0
+    g.scale=2
+    g.prepare_at(s,grid_signature(s),t)
+    assert !g.wide_pages && g.dispatch_limit(14,t)<=TILE_BOOT
+}
+
+test "only a new photo grid can share the navigation budget and queued replies keep their keys" {
+    let s=State {}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(256),false)
+    act(mut s,.Grid)
+    let g=Gallery {scale:1}
+    g.prepare(s,grid_signature(s))
+    assert g.last_snapshot!=0 && g.first_grid(0,14)==std.os.windows()
+    assert !g.first_grid(g.last_snapshot,14) && !g.first_grid(0,1)
+    g.last_scroll=1
+    assert !g.first_grid(0,14)
+    g.last_scroll=0
+    g.order[0].kind=.Video
+    assert !g.first_grid(0,14)
+    g.order[0].kind=.Picture
+    let received=std.sync.Channel.new<Produced>(4)
+    assert received.try_send(Produced {key:"stale",frame:green_picture()}) is .Ok(_)
+    for i in [3u64,1u64,0u64] {
+        let key=g.order[i].key.clone()
+        let _=g.inflight.insert(key.clone())
+        assert received.try_send(Produced {key:move key,frame:green_picture()}) is .Ok(_)
+    }
+    g.collect_tiles(received)
+    assert g.inflight.is_empty() && g.dropped==1 && g.cache.len()==3
+    assert g.cache.contains(g.order[1].key) && !g.cache.contains(g.order[2].key)
+    g.prepare(s,grid_signature(s))
+    assert g.hits==3 && !g.first_grid(0,14)
+    received.close()
+    received.release()
+}
+
+test "only current saved tiles unlock the dense restore queue and one page of lookahead" {
+    let s=State {width:3840.0,height:2160.0,peek:false}
+    s.visit("fixtures")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(8192),false)
+    act(mut s,.Grid)
+    s.watches[0].handle=1
+    let m=layout(s,true)
+    let page=m.cols*m.lines
+    let g=Gallery {scale:1,disk:9}
+    let t=1000000000u64
+    g.prepare_at(s,grid_signature(s),t)
+    g.receive(Produced {key:"old",restored:true,frame:green_picture()})
+    assert g.restored_run==0
+    for i in 0..TILE_BOOT {
+        assert !g.restoring()
+        g.receive(Produced {key:g.order[i].key.clone(),restored:true,frame:green_picture()})
+    }
+    assert g.restoring()
+    assert g.dispatch_limit(4,t)==TILE_QUEUE
+    if std.os.windows() {assert g.dispatch_limit(14,t)==TILE_RESTORE}
+    g.disk=0
+    assert !g.restoring()
+    g.disk=9
+    for step in 1..3u64 {
+        s.tabs[0].panes[0].top=step*page
+        g.drawn=g.visible
+        g.dirty=false
+        t+=50000000
+        g.prepare_at(s,grid_signature(s),t)
+        for i in 0..page {assert g.order[i].stamp==step*page+i+1}
+    }
+    let ahead=if std.os.windows() {std.num.min(page,TILE_RESTORE)}else{m.cols}
+    assert g.order.len()==page+m.cols+ahead
+    g.receive(Produced {key:g.order[0].key.clone(),frame:green_picture()})
+    assert !g.restoring() && g.dispatch_limit(14,t)<=TILE_DENSE
+    for i in 1..TILE_BOOT+1 {
+        g.receive(Produced {key:g.order[i].key.clone(),restored:true,frame:green_picture()})
+    }
+    assert g.restoring()
+    s.tabs[0].panes[0].top=page
+    g.drawn=g.visible
+    g.dirty=false
+    g.prepare_at(s,grid_signature(s),t+50000000)
+    assert !g.restoring() && g.order.len()==page+2*m.cols
     s.watches[0].handle=0
 }
 
@@ -424,6 +585,55 @@ test "F5 refreshes identical metadata and rejects delayed replies from before re
     assert plan.dropped==1 && plan.memory==0
 }
 
+// Replace more images than the queue can hold before presenting. Exercise
+// non-aligned pitches, ring wrap, growth and release immediately after a copy.
+test "the grid displays the last replacement after queued uploads" {
+    provide { Native, ui.WindowHost } {
+        let s=State {now_ms:1000}
+        s.visit("fixtures")
+        assert s.tabs[0].panes[0].finish(1,mock_pictures(6),false)
+        act(mut s,.Grid)
+        let sh=ui.Window.open(s.width,s.height,"Uploads",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        s.gallery.rows[0].push(Strip {painted:Vec.filled<bool>(6,true)})
+        let id=ui.ImageId.none()
+        for step in 0..6u64 {
+            let w=if step<2 {97u64} else if step<4 {768u64} else {113u64}
+            let pixels=Vec.filled<u8>(w*61*4,0)
+            for i in 0..9u64 {
+                let green=(i+step)%2==0
+                for j in 0..w*61 {
+                    // Green and magenta are identical in BGRA and RGBA readbacks.
+                    pixels[j*4]=if green {0} else {255}
+                    pixels[j*4+1]=if green {255} else {0}
+                    pixels[j*4+2]=if green {0} else {255}
+                    pixels[j*4+3]=255
+                }
+                id=sh.replace_image(id,pixels.view_of(),w,61)
+                assert !id.is_none()
+            }
+            s.gallery.rows[0][0].texture=id
+            scene.invalidate()
+            paint(mut s,mut sh,mut scene)
+            let size=sh.pixel_size()
+            let n=size.w.to_u64()*size.h.to_u64()*4
+            let bytes=std.buf.filled<u8>(n,0)
+            assert sh.read_pixels(mut std.buf.slice_u8_mut(mut bytes,0,n))==n
+            let offset=(115*size.w.to_u64()+346)*4
+            if step%2==0 {assert bytes[offset+1]>230 && bytes[offset+2]<20}
+            else {assert bytes[offset+1]<20 && bytes[offset+2]>230}
+        }
+        let last=green_picture()
+        id=sh.replace_image(id,last.pixels.view_of(),32,32)
+        id=sh.replace_image(id,last.pixels.view_of(),32,32)
+        assert !id.is_none()
+        sh.release_image(id)
+    }
+}
+
 fn verify_green(sh:ui.Window,x:u64,y:u64) needs {ui.WindowHost} {
     let size=sh.pixel_size()
     let n=size.w.to_u64()*size.h.to_u64()*4
@@ -533,7 +743,7 @@ fn close_media_queue(q:Pipeline,jobs:std.sync.Channel<Thumbnail>,replies:std.syn
         needs {Native,std.tasks.Tasks} {
     generation.store(1,.Release)
     for _i in 0..TILE_HEAVY {assert heavy.try_send(1) is .Ok(_)}
-    for i in 0..TILE_BOOT {
+    for i in 0..tile_capacity(q.readers) {
         assert jobs.try_send(Thumbnail {key:"key-$i",path:"",bytes:1,stamp:1,kind:.SystemImage,epoch:1}) is .Ok(_)
         assert replies.try_send(Produced {key:"busy-$i"}) is .Ok(_)
     }
@@ -553,9 +763,11 @@ fn close_media_queue(q:Pipeline,jobs:std.sync.Channel<Thumbnail>,replies:std.syn
 test "shutting down with all heavy decoder slots and reply queues occupied unblocks workers" {
     provide { Native, std.tasks.Tasks=std.tasks.PoolTasks } {
         if std.tasks.Tasks.width()<2 || std.tasks.Tasks.carrier_limit()<4 {return}
-        let q=Pipeline.new(false,2)
-        close_media_queue(q,q.thumbs,q.pictures,q.generation,q.heavy)
-        q.release()
+        for n in [2u64,14u64] {
+            let q=Pipeline.new(false,n)
+            close_media_queue(q,q.thumbs,q.pictures,q.generation,q.heavy)
+            q.release()
+        }
     }
 }
 

@@ -17,4 +17,5 @@ int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta)
 void video_close(void);
 void vena_close_media(void);
 void clear_files(void);
+void vena_identify(const uint8_t *s,size_t n,FileStatus *status);
 int accept_drop(HGLOBAL mem,int move);

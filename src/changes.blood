@@ -70,9 +70,12 @@ fn Listed.matches(entry:Listed,now:FileStatus) -> bool {
 struct Job {
     kind:Change = .Copy
     paths:Vec<str> = []
-    listed:Map<str,Listed> = Map.new()
+    // All captured metadata travels in path order, with no second copy
+    // of every full path. The clipboard may supply a partial match.
+    listed:Vec<Option<Listed>> = []
+    prepared:bool = false
     // Set only by file_job for a regular directory. Clipboard and drop
-    // payloads, even our own round trips, must still be deduplicated.
+    // payloads still need an explicit check for a shared parent.
     local_siblings:bool = false
     dest:str = ""
     policy:CollisionPolicy = .Both
@@ -153,18 +156,19 @@ fn check_tree(path:str,contents:Vec<Snapshot>,source:bool) -> str needs {Native}
 // All writes use CREATE_NEW or an equivalent no-replace OS primitive. A failed
 // copy leaves the source untouched. Never recursively delete a partial tree.
 fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record,parallel:bool) -> str needs {Native,std.tasks.Tasks} {
-    let width=if parallel && info.directory() {copy_width()} else {1u64}
+    let width=if parallel && info.directory() {tree_width()} else {1u64}
+    let waiting:Vec<u64>=[]
     record.contents.push(Snapshot {rel:"",source:info})
     let i=0u64
     while i<record.contents.len() {
         if Native.stopped()!=0 {return "Cancelled"}
-        let rel=record.contents[i].rel.clone()
         let st=record.contents[i].source
-        let a=path_in(source,rel)
-        let b=path_in(dest,rel)
         if st.error!=0 {return os_error(st.error)}
-        if (st.flags&4)!=0 {return "Copy stopped at link · ${leaf(a)}"}
+        if (st.flags&4)!=0 {return "Copy stopped at link · ${leaf(path_in(source,record.contents[i].rel))}"}
         if st.directory() {
+            let rel=record.contents[i].rel.clone()
+            let a=path_in(source,rel)
+            let b=path_in(dest,rel)
             let listing=read_folder(a,Sort {})
             if listing.error!="" {return listing.error.clone()}
             let code=Native.create(b,1)
@@ -180,29 +184,23 @@ fn copy_tree(source:str,dest:str,info:FileStatus,mut record:Record,parallel:bool
             let created=status_of(b)
             if created.error!=0 {return os_error(created.error)}
             record.contents[i].dest=created
+        } else if width>1 && (st.flags&13)==0 && st.bytes<=4194304 {
+            // Only independent small files in the newly created tree.
+            waiting.push(i)
         } else {
-            // Only independent regular files in an exclusive new tree can
-            // overlap. Links, moves and large files keep their serial path.
-            let end=i
-            while end<record.contents.len() && end<i+width {
-                let item=record.contents[end].source
-                if item.error!=0 || (item.flags&13)!=0 || item.bytes>4194304 {break}
-                end+=1
-            }
-            if end>i+1 {
-                let batch=copy_group(source,dest,record.contents.view_of()[i..end])
-                for (created,issue) in move batch {
-                    if issue!="" {return issue}
-                    record.contents[i].dest=created
-                    i+=1
-                }
-                continue
-            }
-            let (created,issue)=copy_leaf(a,b,st)
+            let rel=record.contents[i].rel
+            let (created,issue)=copy_leaf(path_in(source,rel),path_in(dest,rel),st)
             if issue!="" {return issue}
             record.contents[i].dest=created
         }
         i+=1
+        // Bound both the number of outstanding files and the distance
+        // to the oldest, even when traversing mostly empty directories.
+        if !waiting.is_empty() && (i==record.contents.len() || waiting.len()>=width*2 || i-waiting[0]>=512) {
+            let why=copy_stripes(source,dest,mut record,waiting,width)
+            if why!="" {return why}
+            waiting.clear()
+        }
     }
     // A folder's modified time changes as its children arrive.
     for entry in mut record.contents {
@@ -274,10 +272,11 @@ struct Attempt {
     skipped:bool = false
 }
 
-fn attempt(job:Job,source:str,mut r:Outcome) needs {Native,std.tasks.Tasks} {
+fn attempt(job:Job,i:u64,mut r:Outcome) needs {Native,std.tasks.Tasks} {
+    let source=if job.paths.is_empty() {""} else {job.paths[i]}
     let change=Attempt {}
     let kept=r.kept
-    let why=apply_one(job,source,mut r,mut change)
+    let why=apply_one(job,source,job.captured(i),mut r,mut change)
     if change.skipped {
         r.skipped+=1
         r.declined+=1
@@ -297,7 +296,7 @@ fn attempt(job:Job,source:str,mut r:Outcome) needs {Native,std.tasks.Tasks} {
     }
 }
 
-fn apply_one(job:Job,source:str,mut r:Outcome,mut change:Attempt) -> str needs {Native,std.tasks.Tasks} {
+fn apply_one(job:Job,source:str,listed:Option<Listed>,mut r:Outcome,mut change:Attempt) -> str needs {Native,std.tasks.Tasks} {
     let kind=job.kind
     let dest=job.dest
     if kind is .NewFile | .NewFolder {
@@ -313,7 +312,7 @@ fn apply_one(job:Job,source:str,mut r:Outcome,mut change:Attempt) -> str needs {
     }
     let before=status_of(source)
     if before.error!=0 {return os_error(before.error)}
-    if (try job.listed.get(source)).ok() is .Some(entry) && !entry.matches(before) {
+    if listed is .Some(entry) && !entry.matches(before) {
         return "Item changed since selection · refresh and try again"
     }
     if kind is .Trash {
@@ -397,23 +396,38 @@ fn direct_siblings(paths:Vec<str>) -> bool {
     true
 }
 
-// Explicitly selected parents cover all their descendants in recursive results.
-fn selected_roots(paths:Vec<str>) -> Vec<str> {
-    let all:Set<str>=Set.new()
-    let roots:Vec<str>=[]
-    let seen=Set.with_capacity<str>(paths.len())
+// The index order is shared with the captured metadata. Keep it even
+// when a child is filtered out because its parent was also selected.
+priv fn root_indices(paths:Vec<str>) -> Vec<u64> {
+    let roots:Vec<u64>=[]
+    if paths.is_empty() {return roots}
     roots.reserve(paths.len())
     if direct_siblings(paths) {
-        if paths.is_empty() {return roots}
         let base=join(parent(paths[0]),"").len()
-        for path in paths {
-            if seen.insert(path[base..path.len()].clone()) {roots.push(path.clone())}
+        // Probe by suffix, then compare the entire path on every hit.
+        // Indices use existing path storage, including on hash collisions.
+        let capacity=8u64
+        while capacity<paths.len()*2 {capacity*=2}
+        let slots=Vec.filled<u64>(capacity,0)
+        let mask=capacity-1
+        for i in 0..paths.len() {
+            let path=paths[i]
+            let bucket=std.Hash.hash(path[base..path.len()])&mask
+            while slots[bucket]!=0 && paths[slots[bucket]-1]!=path {
+                bucket=(bucket+1)&mask
+            }
+            if slots[bucket]==0 {
+                roots.push(i)
+                slots[bucket]=i+1
+            }
         }
         return roots
     }
-    all.reserve(paths.len())
+    let seen=Set.with_capacity<str>(paths.len())
+    let all=Set.with_capacity<str>(paths.len())
     for path in paths {let _=all.insert(path.clone())}
-    for path in paths {
+    for i in 0..paths.len() {
+        let path=paths[i]
         if !seen.insert(path.clone()) {continue}
         let dir=parent(path)
         let covered=false
@@ -423,9 +437,50 @@ fn selected_roots(paths:Vec<str>) -> Vec<str> {
             if up==dir {break}
             dir=move up
         }
-        if !covered {roots.push(path.clone())}
+        if !covered {roots.push(i)}
     }
     roots
+}
+
+fn Job.captured(job:Job,i:u64) -> Option<Listed> {
+    if i<job.listed.len() {job.listed[i]} else {.None}
+}
+
+// Normalize on the file worker, before collision choices or writes.
+// Do not repeat this work when resuming from the conflict dialog.
+fn Job.prepare(mut job:Job) {
+    if job.prepared {return}
+    job.prepared=true
+    if job.paths.len()<2 {return}
+    let roots=root_indices(job.paths)
+    if roots.len()==job.paths.len() {return}
+    let paths:Vec<str>=[]
+    let records:Vec<Option<Listed>>=[]
+    paths.reserve(roots.len())
+    if !job.listed.is_empty() {records.reserve(roots.len())}
+    for i in roots {
+        paths.push(std.mem.replace(mut job.paths[i],""))
+        if !job.listed.is_empty() {records.push(job.captured(i))}
+    }
+    job.paths=move paths
+    job.listed=move records
+}
+
+// An external clipboard can reorder a payload. Only reuse the parallel
+// array unchanged after comparing every path, including duplicates.
+fn Job.match_clipboard(mut job:Job,original:Job) {
+    if original.listed.is_empty() {return}
+    if job.paths==original.paths {
+        job.listed=original.listed.clone()
+        return
+    }
+    let lookup:Map<str,Listed>=Map.new()
+    lookup.reserve(original.listed.len())
+    for i in 0..original.paths.len() {
+        if original.captured(i) is .Some(entry) {let _=lookup.insert(original.paths[i].clone(),entry)}
+    }
+    job.listed.reserve(job.paths.len())
+    for path in job.paths {job.listed.push((try lookup.get(path)).ok())}
 }
 
 fn execute(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
@@ -452,14 +507,13 @@ fn execute(move job:Job) -> Outcome needs {Native,std.tasks.Tasks} {
         r.undo.items.reverse()
     } else if job.kind is .NewFile | .NewFolder {
         r.total=1
-        attempt(job,"",mut r)
+        attempt(job,0,mut r)
     } else {
-        let siblings=job.paths.len()<=1 || (job.local_siblings && job.listed.len()==job.paths.len())
-        let paths=if siblings {std.mem.replace(mut job.paths,[])} else {selected_roots(job.paths)}
-        r.total=paths.len()
-        for path in paths {
+        job.prepare()
+        r.total=job.paths.len()
+        for i in 0..job.paths.len() {
             if Native.stopped()!=0 {r.cancelled=true;break}
-            attempt(job,path,mut r)
+            attempt(job,i,mut r)
             Native.checkpoint(r.completed+r.skipped)
         }
     }

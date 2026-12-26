@@ -1,0 +1,125 @@
+namespace vena
+
+fn raw_test_u32(mut data:Vec<u8>,p:u64,value:u64,le:bool) {
+    for k in 0..4u64 {
+        let i=if le {k}else{3-k}
+        data[p+i]=((value>>(8*k))&255).to_u8()
+    }
+}
+
+// One little-endian camera JPEG, intentionally outside the header read.
+fn raw_test_header(start:u64,size:u64) -> Vec<u8> {
+    let head:Vec<u8>=[73,73,42,0,8,0,0,0,4,0,
+        3,1,3,0,1,0,0,0,6,0,0,0,
+        18,1,3,0,1,0,0,0,6,0,0,0,
+        1,2,4,0,1,0,0,0,0,0,0,0,
+        2,2,4,0,1,0,0,0,0,0,0,0,0,0,0,0]
+    raw_test_u32(mut head,42,start,true)
+    raw_test_u32(mut head,54,size,true)
+    head
+}
+
+test "RAW previews reject truncated directories, sensor strips and out-of-file offsets" {
+    let bytes=raw_test_header(150000,1024)
+    let d=bytes.view_of()
+    let span=camera_jpeg(d,151024)
+    assert span.start==150000 && span.size==1024 && span.orientation==6
+    assert camera_jpeg(d,151023).size==0
+    for i in 0..58u64 {assert camera_jpeg(d[0..i],151024).start==0}
+    assert camera_jpeg(raw_test_header(1024,RAW_LIMIT+1).view_of(),RAW_LIMIT+2048).size==0
+    let invalid=bytes.clone()
+    invalid[18]=1
+    assert camera_jpeg(invalid.view_of(),151024).start==0
+    invalid=bytes.clone()
+    invalid[8]=255
+    assert camera_jpeg(invalid.view_of(),151024).start==0
+    // Do not truncate big endian offsets in a Fujifilm header.
+    let raf=Vec.filled<u8>(92,0)
+    for i in 0..16u64 {raf[i]=b"FUJIFILMCCD-RAW "[i]}
+    raw_test_u32(mut raf,84,301024,false)
+    raw_test_u32(mut raf,88,2000,false)
+    assert camera_jpeg(raf.view_of(),303024).start==301024
+    assert camera_jpeg(raf.view_of(),303023).size==0
+}
+
+test "camera I/O reads only a bounded JPEG and rotation from the expected file revision" {
+    provide { Native,std.sys.Host } {
+        let dir=std.r#test.TempDir.with_prefix("vena-camera")?
+        defer dir.close_quiet()
+        let path=join(dir.path(),"winter 雪.NEF")
+        let jpeg=solid_jpeg(643,482,true)
+        let at=RAW_HEADER+300
+        let header=raw_test_header(at,jpeg.len())
+        let source=Vec.filled<u8>(at+jpeg.len(),0)
+        for i in 0..header.len() {source[i]=header[i]}
+        for i in 0..jpeg.len() {source[at+i]=jpeg[i]}
+        std.sys.Fs.write_atomic(path,source.view_of())?
+        let files=read_folder(dir.path(),Sort {})
+        assert files.files.len()==1
+        let stamp=files.files[0].stamp
+        let task=Thumbnail {path:path.clone(),key:"",bytes:source.len(),stamp,kind:.SystemImage,epoch:1}
+        assert current_source(task)
+        task.stamp+=1
+        assert !current_source(task)
+        let input=read_camera(path,source.len(),stamp)
+        let frame=input.render(96,56,true)
+        assert frame.w==42 && frame.h==56 && frame.pixels[0]>220
+        assert input.render(512,512,false).w>0
+        assert read_camera(path,source.len(),stamp+1).span.size==0
+        assert read_camera(path,source.len()-1,stamp).span.size==0
+        let meta=Meta {}
+        let check=Vec.filled<u8>(4,7)
+        assert Native.read_at(path,at,mut check.items.slice_mut(0,4),mut meta)==4
+        assert meta.error==0 && check[0]==255 && check[1]==216
+        assert Native.read_at(path,source.len()+1,mut check.items.slice_mut(0,4),mut meta)==0
+        assert meta.error!=0
+    }
+}
+
+test "CR3 requires the Canon preview identifier, atom lengths and a complete header" {
+    let head=Vec.filled<u8>(72,0)
+    raw_test_u32(mut head,0,16,false)
+    for i in 0..8u64 {head[4+i]=b"ftypcrx "[i]}
+    raw_test_u32(mut head,16,1080,false)
+    for i in 0..4u64 {
+        head[20+i]=b"uuid"[i]
+        head[52+i]=b"PRVW"[i]
+    }
+    raw_test_u32(mut head,24,0xeaf42b5e,false)
+    raw_test_u32(mut head,28,0x1c984b88,false)
+    raw_test_u32(mut head,32,0xb9fbb7dc,false)
+    raw_test_u32(mut head,36,0x406e4d16,false)
+    raw_test_u32(mut head,48,1048,false)
+    raw_test_u32(mut head,68,1024,false)
+    let span=camera_jpeg(head.view_of(),1096)
+    assert span.start==72 && span.size==1024
+    for i in 0..72u64 {assert camera_jpeg(head.slice(0,i),1096).size==0}
+    assert camera_jpeg(head.view_of(),1095).size==0
+    head[28]=0
+    assert camera_jpeg(head.view_of(),1096).size==0
+    head[28]=28
+    raw_test_u32(mut head,48,1047,false)
+    assert camera_jpeg(head.view_of(),1096).size==0
+    raw_test_u32(mut head,48,1049,false)
+    assert camera_jpeg(head.view_of(),1096).size==0
+}
+
+test "big endian DNG reads a direct SubIFD, bounds the array and skips sensor data" {
+    let head:Vec<u8>=[77,77,0,42,0,0,0,8,0,2,
+        1,18,0,3,0,0,0,1,0,8,0,0,
+        1,74,0,4,0,0,0,2,0,0,0,38,
+        0,0,0,0,0,0,0,46,255,255,255,255,
+        0,4,
+        1,3,0,3,0,0,0,1,0,7,0,0,
+        1,6,0,3,0,0,0,1,0,6,0,0,
+        1,17,0,4,0,0,0,1,0,2,0,0,
+        1,23,0,4,0,0,0,1,0,0,4,0]
+    let span=camera_jpeg(head.view_of(),132096)
+    assert span.start==131072 && span.size==1024 && span.orientation==8
+    for i in 0..head.len() {assert camera_jpeg(head.slice(0,i),132096).size==0}
+    raw_test_u32(mut head,68,0x80230000,false)
+    assert camera_jpeg(head.view_of(),132096).size==0
+    raw_test_u32(mut head,68,0x00060000,false)
+    raw_test_u32(mut head,26,17,false)
+    assert camera_jpeg(head.view_of(),132096).size==0
+}

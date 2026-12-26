@@ -14,7 +14,7 @@ struct Conflicts {
 // even if a different process creates a new file during the decision.
 fn run_job(move job:Job,parallel:bool) -> Outcome needs {Native,std.tasks.Tasks} {
     if job.policy is .Ask && job.kind is .Copy | .Move {
-        if !job.local_siblings && job.paths.len()>1 {job.paths=selected_roots(job.paths)}
+        job.prepare()
         let matches:Vec<u64>=[]
         let seen:Set<str>=Set.new()
         let check_names=!job.local_siblings && !direct_siblings(job.paths)

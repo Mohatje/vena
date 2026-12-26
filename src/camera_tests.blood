@@ -1,0 +1,75 @@
+namespace vena
+
+fn solid_jpeg(w:u32,h:u32,red:bool) -> Vec<u8> {
+    let n=w.to_u64()*h.to_u64()
+    let pixels=Vec.filled<u8>(n*4,255)
+    for i in 0..n {
+        pixels[i*4]=if red {244}else{16}
+        pixels[i*4+1]=20
+        pixels[i*4+2]=if red {19}else{238}
+    }
+    image.jpeg_encode_420(image.Image {w,h,pixels:move pixels},92) ?? []
+}
+
+// The main image is red. The embedded one is blue so an unintended
+// fallback to the main image cannot pass an orientation or size test.
+fn camera_sample(w:u32,h:u32) -> Vec<u8> {
+    let main=solid_jpeg(643,482,true)
+    let preview=solid_jpeg(w,h,false)
+    let n=preview.len()
+    let segment=8+68+n
+    let bytes:Vec<u8>=[255,216,255,225,(segment/256).to_u8(),(segment%256).to_u8(),
+        69,120,105,102,0,0,73,73,42,0,8,0,0,0,1,0,
+        18,1,3,0,1,0,0,0,6,0,0,0,26,0,0,0,
+        3,0,3,1,3,0,1,0,0,0,6,0,0,0,
+        1,2,4,0,1,0,0,0,68,0,0,0,
+        2,2,4,0,1,0,0,0,(n%256).to_u8(),(n/256).to_u8(),0,0,0,0,0,0]
+    for i in 0..n {bytes.push(preview[i])}
+    for i in 2u64..main.len() {bytes.push(main[i])}
+    bytes
+}
+
+test "camera IFD offsets stay in the EXIF segment" {
+    let bytes=camera_sample(160,120)
+    let (a,b)=exif_location(bytes.view_of())
+    assert a==12 && b>80
+    let t=bytes.view_of()[a..b]
+    let span=tiff_preview(t)
+    assert span.start==68 && span.end==t.len() && span.orientation==0
+    for i in 0..t.len() {assert tiff_preview(t[0..i]).start==0}
+    // Corrupt the IFD1 link, entry count, compression, offset, length and EOI.
+    for i in [22u64,26,36,48,62,t.len()-1] {
+        let copy=bytes.clone()
+        copy[a+i]=255
+        assert tiff_preview(copy.view_of()[a..b]).start==0
+    }
+}
+
+test "tile previews cover the requested dimensions, inherit rotation and avoid letterboxing" {
+    provide { Native } {
+        let bytes=camera_sample(160,120)
+        let head=raster_header(bytes.view_of()) ?? {assert false;return}
+        let tile=embedded_tile(bytes.view_of(),head,96,56)
+        assert tile.w==42 && tile.h==56 && tile.sw==482 && tile.sh==643
+        assert tile.pixels[2]>210 && tile.pixels[0]<32 && tile.pixels[3]==255
+        assert embedded_tile(bytes.view_of(),head,384,224).pixels.is_empty()
+        let crop=camera_sample(160,90)
+        assert embedded_tile(crop.view_of(),head,96,56).pixels.is_empty()
+        let full=decode_raster(bytes.view_of(),96,56) ?? Raster {}
+        assert full.w==42 && full.h==56 && full.pixels[0]>210 && full.pixels[2]<32
+    }
+}
+
+test "the small JPEG decoder checks the caller's dimensions and buffer, and requires complete data" {
+    provide { Native } {
+        let d=solid_jpeg(643,482,true)
+        let n=4u64*80*60
+        let rgba=Vec.filled<u8>(n+1,17)
+        assert Native.jpeg_tile(d.view_of(),643,482,80,60,mut rgba.items.slice_mut(0,n))==1
+        assert rgba[0]>220 && rgba[2]<32 && rgba[n-1]==255 && rgba[n]==17
+        assert Native.jpeg_tile(d.view_of(),644,482,80,60,mut rgba.items.slice_mut(0,n))==0
+        assert Native.jpeg_tile(d.view_of(),643,482,80,60,mut rgba.items.slice_mut(0,n-1))==0
+        assert Native.jpeg_tile(d.view_of()[0..d.len()-2],643,482,80,60,mut rgba.items.slice_mut(0,n))==0
+        assert Native.jpeg_tile(d.view_of()[0..d.len()/2],643,482,80,60,mut rgba.items.slice_mut(0,n))==0
+    }
+}

@@ -232,9 +232,9 @@ test "sibling fast path preserves order, deduplication and parent coverage" {
     let c=join(b,"child")
     assert direct_siblings([a.clone(),b.clone(),a.clone()])
     assert !direct_siblings([a.clone(),b.clone(),c.clone()])
-    assert selected_roots([a.clone(),b.clone(),a.clone()])==[a.clone(),b.clone()]
-    assert selected_roots([c.clone(),a.clone(),b.clone(),b.clone()])==[a.clone(),b.clone()]
-    assert selected_roots([b.clone(),a.clone(),c.clone()])==[b.clone(),a.clone()]
+    assert prepared_paths([a.clone(),b.clone(),a.clone()])==[a.clone(),b.clone()]
+    assert prepared_paths([c.clone(),a.clone(),b.clone(),b.clone()])==[a.clone(),b.clone()]
+    assert prepared_paths([b.clone(),a.clone(),c.clone()])==[b.clone(),a.clone()]
     let p=scaled_pane(80,0)
     p.mark(3)
     p.mark(4)
@@ -459,5 +459,52 @@ test "filtering reuses only rows with the same visibility and clears stale marks
         let job=p.file_job(.Copy)
         assert paths==job.paths && paths.len()==3
         for i in 0..paths.len() {assert paths[i]==join(p.path,p.row(i).name)}
+    }
+}
+
+test "numeric groups agree with natural order, even after a later run falls back" {
+    for mode in 0..7u64 {
+        let files:Vec<Entry>=[]
+        for prefix in ["Album ","BÉD 📷 ","C-"] {
+            for i in 0..120u64 {
+                let v=if i<20 {i*10} else {i-20}
+                let name=if mode==1 && i%5==1 {"${prefix}000$v.PNG"}
+                    else if mode==2 && i%2==1 {"${prefix}0000000000000000000000000000000$v.txt"}
+                    else if mode==3 && prefix=="C-" && i==82 {"${prefix}1234567890123456789012.jpg"}
+                    else if mode==4 && prefix=="BÉD 📷 " && i==10 {"${prefix}final"}
+                    else if mode==5 {"$prefix${119-i}.jpg"}
+                    else {"$prefix$v.jpg"}
+                files.push(Entry {name:name.clone(),key:lower(name),flags:if mode==6 && i%4==0 {1u32}else{0u32}})
+            }
+        }
+        if mode!=5 {files.sort_by {a,b=>std.text.cmp(a.key,b.key)}}
+        let reference=files.clone()
+        reference.sort_unstable_by {a,b=>compare_entries(a,b,Sort {})}
+        arrange(mut files,Sort {})
+        for i in 0..files.len() {
+            assert reference[i].name==files[i].name && reference[i].flags==files[i].flags
+        }
+    }
+}
+
+test "shuffled export sequences preserve natural order on gaps, ties and mixed directories" {
+    for mode in 0..6u64 {
+        let files:Vec<Entry>=[]
+        for i in 0..735u64 {
+            let n=(i*313)%735
+            let value=if mode==0 {100000+n}
+                else if mode==1 {n*2}
+                else if mode==2 {n%200}
+                else if mode==3 {n*10}
+                else {n}
+            let zeros=if mode==4 {"000000000000000000"}else{""}
+            let name="2026-03-19 export ${zeros}${value}-${i}.png"
+            let flags=if mode==5 && i%5==1 {1u32}else{0u32}
+            files.push(Entry {name:name.clone(),key:name,flags})
+        }
+        let want=files.clone()
+        want.sort_by {a,b=>compare_entries(a,b,Sort {})}
+        arrange(mut files,Sort {})
+        for i in 0..files.len() {assert files[i].name==want[i].name}
     }
 }

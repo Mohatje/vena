@@ -86,6 +86,14 @@ fn read_preview(job:Look) -> Looked needs {Native} {
         }
     }
     let kind=media_type(job.file.name)
+    if kind is .SystemImage {
+        let photo=read_camera(job.path,job.file.bytes,job.file.stamp).render(512,512,false)
+        if !photo.pixels.is_empty() {
+            show_frame(mut result,move photo)
+            result.body.note="Embedded camera preview"
+            return result
+        }
+    }
     if kind is .Video | .SystemImage {
         let frame=poster(job.path,512,512,kind is .SystemImage)
         if frame.pixels.is_empty() {result.body.note=if kind is .Video {"No video thumbnail"}else{"No system image preview"}}

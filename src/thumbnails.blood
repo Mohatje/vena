@@ -5,6 +5,12 @@ namespace vena
 const TILE_CACHE:u64 = 512
 const TILE_QUEUE:u64 = 20
 const TILE_BOOT:u64 = 64
+// A single 4K screen can show 750 small thumbnails. Let decoders keep
+// working during a GPU upload without queuing an entire page.
+const TILE_DENSE:u64 = 192
+// Only a run of successful disk restores can open the larger queue.
+// A 1x tile is at most 96 × 56 RGBA pixels, or under 16 MiB per 768.
+const TILE_RESTORE:u64 = 768
 const TILE_HEAVY:u64 = 4
 
 struct Thumbnail {
@@ -18,12 +24,15 @@ struct Thumbnail {
     factor:u64 = 1
     icon_edge:u64 = 0
     costly:bool = false
+    disk:u64 = 0
 }
 struct Produced {
     key:str
     factor:u64 = 1
     frame:Raster = Raster {}
     skipped:bool = false
+    restored:bool = false
+    saved:bool = false
     elapsed:u64 = 0
     kind:Media = .Other
 }
@@ -68,6 +77,8 @@ struct Gallery {
     packs:Vec<RowPack> = []
     extra:Vec<Strip> = []
     pack:bool = false
+    wide_pages:bool = false
+    restored_run:u64 = 0
     parked_until:u64 = 0
     order:Vec<Thumbnail> = []
     wanted:Set<str> = Set.new()
@@ -93,6 +104,9 @@ struct Gallery {
     scroll_deadline:u64 = 0
     // Counters for the repeatable, in-process workload. No path logging.
     decoded:u64 = 0
+    disk:u64 = 0
+    disk_hits:u64 = 0
+    disk_writes:u64 = 0
     misses:u64 = 0
     dropped:u64 = 0
     evicted:u64 = 0
@@ -118,20 +132,40 @@ fn leave_heavy(heavy:std.sync.Channel<u64>) {
     let _=heavy.recv() ?? 0
 }
 
-fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Raster needs {Native} {
+// A system thumbnail provider opens the path itself. Check its source
+// before retaining its answer under a particular file revision.
+fn current_source(task:Thumbnail) -> bool needs {Native} {
+    let st=status_of(task.path)
+    st.error==0 && (st.flags&13)==0 && st.bytes==task.bytes && st.modified==task.stamp
+}
+fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,
+                    bounds_w:u64,bounds_h:u64) -> Raster needs {Native} {
     if task.icon_edge!=0 {return file_art(task.path,task.icon_edge)}
-    let bounds_w=(TILE_W_PX/2)*task.scale
-    let bounds_h=(TILE_H_PX/2)*task.scale
     if std.os.windows() && task.kind is .Video {
         // Media Foundation limits live decoders by the stream resolution.
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
         return poster(task.path,bounds_w,bounds_h,false)
     }
     if task.kind is .Video | .SystemImage {
+        let source=if task.kind is .SystemImage {read_camera(task.path,task.bytes,task.stamp)}else{CameraData {}}
+        if source.span.size!=0 {
+            let photo=source.render(bounds_w,bounds_h,true)
+            if !photo.pixels.is_empty() {return photo}
+        }
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
+        if source.span.size!=0 {
+            let photo=source.render(bounds_w,bounds_h,false)
+            if !photo.pixels.is_empty() {return photo}
+        }
+        if task.kind is .SystemImage && !current_source(task) {return Raster {}}
         return poster(task.path,bounds_w,bounds_h,task.kind is .SystemImage)
+    }
+    if task.bytes>1048576 {
+        let small=camera_prefix(task,bounds_w,bounds_h)
+        if !small.pixels.is_empty() {return small}
+        if generation.load(.Acquire)!=task.epoch {return Raster {}}
     }
     if task.bytes==0 || task.bytes>IMAGE_BYTES {return Raster {}}
     let bytes=std.buf.filled<u8>(task.bytes,0)
@@ -140,31 +174,50 @@ fn render_thumbnail(task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.syn
     if n!=task.bytes || m.error!=0 || m.bytes!=task.bytes || m.stamp!=task.stamp {return Raster {}}
     let data=std.buf.slice_u8(bytes,0,n)
     let head=raster_header(data) ?? return Raster {}
+    if head.format is .Jpeg && task.bytes<=1048576 {
+        let small=embedded_tile(data,head,bounds_w,bounds_h)
+        if !small.pixels.is_empty() {return small}
+    }
     let pixels=head.w.to_u64()*head.h.to_u64()
     let large=if head.format is .Jpeg {n>5242880 || pixels>24000000}else{pixels>4000000}
     if large {
-        // The streaming PNG decoder only materializes the reduced raster.
-        // On failure the full portable decode still needs a heavy slot.
-        let streaming=std.os.windows() && head.format is .Png
-        if streaming {
-            let frame=decode_checked(data,head,bounds_w,bounds_h,.Auto,true) ?? Raster {}
+        // Bounded streaming reductions do not materialize the full raster.
+        let jpeg=head.format is .Jpeg
+        let png=head.format is .Png
+        if jpeg || png {
+            let frame=decode_checked(data,head,bounds_w,bounds_h,.Tile,true) ?? Raster {}
             if !frame.pixels.is_empty() {return frame}
         }
         if heavy.send(0) is .Err(_) {return Raster {}}
         defer leave_heavy(heavy)
         if generation.load(.Acquire)!=task.epoch {return Raster {}}
-        return decode_checked(data,head,bounds_w,bounds_h,if streaming {.Portable}else{.Auto}) ?? Raster {}
+        return decode_checked(data,head,bounds_w,bounds_h,if png {.Portable}else{.Auto}) ?? Raster {}
     }
-    decode_checked(data,head,bounds_w,bounds_h) ?? Raster {}
+    decode_checked(data,head,bounds_w,bounds_h,.Tile) ?? Raster {}
 }
 fn produce(move task:Thumbnail,generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>) -> Produced needs {Native} {
     if task.epoch!=generation.load(.Acquire) {return Produced {key:move task.key,skipped:true}}
     let start=std.perf.now_ns()
-    let frame=render_thumbnail(task,generation,heavy)
+    let bounds_w=(TILE_W_PX/2)*task.scale
+    let bounds_h=(TILE_H_PX/2)*task.scale
+    let disk=task.disk!=0 && task.icon_edge==0 && task.stamp!=0 && bounds_w<=384 && bounds_h<=384
+    if disk {
+        let saved=read_saved_tile(task,bounds_w,bounds_h)
+        if !saved.pixels.is_empty() {
+            return Produced {key:move task.key,kind:task.kind,frame:move saved,factor:task.factor,
+                restored:true,elapsed:(std.perf.now_ns()-start)/1000}
+        }
+        if task.epoch!=generation.load(.Acquire) {return Produced {key:move task.key,skipped:true}}
+    }
+    let frame=render_thumbnail(task,generation,heavy,bounds_w,bounds_h)
     if frame.pixels.is_empty() && task.epoch!=generation.load(.Acquire) {
         return Produced {key:move task.key,skipped:true}
     }
-    Produced {key:move task.key,kind:task.kind,frame,factor:task.factor,elapsed:(std.perf.now_ns()-start)/1000}
+    let saved=disk && !frame.pixels.is_empty() && task.epoch==generation.load(.Acquire) &&
+        (!(task.kind is .SystemImage | .Video) || current_source(task)) &&
+        Native.tile_put(task.disk,task.path,task.bytes,task.stamp,bounds_w.to_u32(),bounds_h.to_u32(),
+            frame.w.to_u32(),frame.h.to_u32(),frame.pixels.view_of(),(std.perf.now_ns()-start)/1000)!=0
+    Produced {key:move task.key,kind:task.kind,frame,factor:task.factor,saved,elapsed:(std.perf.now_ns()-start)/1000}
 }
 fn thumbnail_worker(input:std.sync.Channel<Thumbnail>,output:std.sync.Channel<Produced>,
                     generation:std.sync.Atomic<u64>,heavy:std.sync.Channel<u64>,host:std.sync.Atomic<u64>) needs {Native} {
@@ -187,11 +240,14 @@ fn Gallery.receive(mut g:Gallery,move reply:Produced) {
         if g.wanted.contains(reply.key) {g.next=0}
         return
     }
-    g.decoded+=1
+    if reply.restored {g.disk_hits+=1} else {g.decoded+=1}
+    if reply.saved {g.disk_writes+=1}
     g.decode_us+=reply.elapsed
     if reply.kind is .Video {g.videos+=1;g.video_us+=reply.elapsed}
     if reply.frame.pixels.is_empty() {g.misses+=1}
     if !g.wanted.contains(reply.key) || g.cache.contains(reply.key) {g.dropped+=1;return}
+    if reply.restored {g.restored_run=std.num.min(TILE_BOOT,g.restored_run+1)}
+    else {g.restored_run=0}
     // Prefetch runs before the window reports its scale. A 2x result can
     // supply a 1x cell too without reopening or decoding the original.
     let limit_w=TILE_W_PX/2*reply.factor
@@ -246,7 +302,7 @@ fn Gallery.enqueue_file(mut g:Gallery,dir:str,e:Entry,visible:bool,factor:u64=1)
             if visible && !g.slots[index].frame.pixels.is_empty() {g.hits+=1}
         }
         g.order.push(Thumbnail {key:key.clone(),path,bytes:e.bytes,stamp:e.stamp,kind,epoch:g.epoch,scale:g.scale*factor,factor,
-            costly:!visible && (kind is .Video | .SystemImage || e.bytes>=384*1024 || suffix(e.key)=="webp")})
+            disk:g.disk,costly:!visible && (kind is .Video | .SystemImage || e.bytes>=384*1024 || suffix(e.key)=="webp")})
     }
     key
 }
@@ -309,6 +365,9 @@ fn Gallery.lead_row(mut g:Gallery,first:u64,last:u64,cols:u64) {
     g.reverse_prefix(count)
 }
 
+fn Gallery.restoring(g:Gallery) -> bool {
+    g.disk!=0 && g.restored_run>=TILE_BOOT
+}
 fn Gallery.dispatch_limit(g:Gallery,readers:u64,now:u64) -> u64 {
     // Limit stale work while moving. Clear the limit even when the last
     // wheel event is the final input, so the remaining files fill normally.
@@ -317,6 +376,10 @@ fn Gallery.dispatch_limit(g:Gallery,readers:u64,now:u64) -> u64 {
     // video grid. The first video reply (including a miss) lifts this limit.
     if std.os.windows() && readers>=8 && g.foreground>=4 && g.videos==0 &&
         g.order[0].kind is .Video && g.order[1].kind is .Video {return 8}
+    if g.wide_pages && readers>=8 && g.foreground>=80 && g.last_scroll==0 {
+        if g.restoring() {return TILE_RESTORE}
+        return TILE_DENSE
+    }
     if g.order.len()>g.foreground+24 && readers>=8 {return TILE_BOOT}
     TILE_QUEUE
 }
@@ -346,6 +409,11 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     let elapsed=now-g.previous_plan
     let behind=(g.drawn+g.failed)*5<g.visible*4
     let recent=elapsed<350000000 && g.ready()
+    // A long pause can expire the paging timer with part of the second
+    // page still in flight. Keep that overlap only on an exact page turn.
+    let prior_margin=if !recent && g.ready() && g.direction!=0 && !g.inflight.is_empty() {
+        g.order.len()-g.foreground
+    } else {0u64}
     g.previous_plan=now
     g.signature=move signature
     g.app_icons=s.app_icons && std.os.windows()
@@ -364,6 +432,8 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
     g.scroll_deadline=0
     g.extra.clear()
     g.pack=false
+    g.wide_pages=false
+    if !recent || s.split() || g.signature=="" {g.restored_run=0}
     if g.signature=="" {
         g.last_snapshot=0
         g.direction=0
@@ -464,8 +534,11 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
         // A standard 1200 × 750 viewport has 48 tiles. Smaller surfaces
         // keep the single-row path and avoid reserving extra textures.
         g.pack=std.os.windows() && !s.split() && page>=48 && p.snapshot!=0 && !g.rows[side].is_empty()
-        let direction:i32=if recent && p.snapshot==g.last_snapshot && g.last_revision==p.revision &&
-            page<=256 && !s.split() && s.watches[side].handle!=0 {
+        g.wide_pages=g.pack && page>256 && !videos && !g.expanded && g.scale==1
+        let resume=prior_margin>page+m.cols && page<=96 &&
+            ((g.direction>0 && p.top==g.last_top+page) || (g.direction<0 && g.last_top==p.top+page))
+        let direction:i32=if (recent || resume) && p.snapshot==g.last_snapshot && g.last_revision==p.revision &&
+            (page<=256 || g.wide_pages) && !s.split() && s.watches[side].handle!=0 {
             if p.top>=g.last_top+page/2 && p.top<=g.last_top+page*2 {1}
             else if g.last_top>=p.top+page/2 && g.last_top<=p.top+page*2 {-1}
             else {0}
@@ -474,9 +547,17 @@ fn Gallery.prepare_at(mut g:Gallery,s:State,move signature:str,now:u64) {
         // short steps need just a few rows. Keep the opposite margin at
         // one row, and reset on a reversal or when the watch goes away.
         let paging=direction!=0 && direction==g.direction
+        if !g.wide_pages || direction==0 || (g.direction!=0 && !paging) {g.restored_run=0}
         let dense=g.pack && !videos
         let rolling=sweep!=0 && sweep==g.last_scroll && (dense || elapsed<55000000) && s.watches[side].handle!=0
-        let ahead=if paging {
+        // A wide grid can overlap the next page with the last rows of
+        // this one. Require two same-direction page turns and a live watch.
+        // Saved pixels arrive fast enough to fill a page while the GPU
+        // draws the last one. A miss restores the normal decode budget.
+        let ahead=if paging && resume {std.num.min(prior_margin-page-m.cols,page)}
+        else if paging && g.wide_pages && g.restoring() {std.num.min(page,TILE_RESTORE)}
+        else if paging && g.wide_pages {256u64}
+        else if paging {
             if elapsed<100000000 {std.num.min(page*2,96u64)}else{std.num.min(page,64u64)}
         } else if rolling && dense {std.num.min(m.cols*PACK_ROWS,120u64)}
         else if rolling {std.num.min(m.cols*3,96u64)}else{m.cols}
@@ -654,16 +735,32 @@ fn compose(mut g:Gallery,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
 fn backing_scale(px:ui.PixelSize,w:f32,h:f32) -> u64 {
     if px.w>0 && px.h>0 && px.w.to_f32()<=w+1.0 && px.h.to_f32()<=h+1.0 {1u64} else {2u64}
 }
+// On first entry to a photo grid, measure the labels while the readers
+// start. If a thumbnail is ready, it can share the very first frame.
+fn Gallery.first_grid(g:Gallery,previous:u64,readers:u64) -> bool {
+    std.os.windows() && readers>=4 && g.last_snapshot!=previous && g.last_scroll==0 &&
+        g.hits==0 && g.visible>0 && g.foreground>=4 && g.order[0].kind is .Picture
+}
+fn Gallery.collect_tiles(mut g:Gallery,results:std.sync.Channel<Produced>) {
+    for _i in 0..TILE_RESTORE {
+        if results.try_recv() is .Ok(reply) {g.receive(move reply)}
+        else {break}
+    }
+}
 fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.WindowHost} {
     let signature=artwork_signature(mut s)
+    let first=false
     let changed=false
     let scale=if signature=="" {s.gallery.scale} else {backing_scale(sh.pixel_size(),s.width,s.height)}
     if signature!=s.gallery.signature || scale!=s.gallery.scale {
         let plan=std.mem.replace(mut s.gallery,Gallery {})
         if scale!=plan.scale && plan.epoch!=0 {plan.refresh+=1;plan.captions.clear()}
         plan.scale=scale
+        if q.readers<8 {plan.restored_run=0}
+        let previous=plan.last_snapshot
         plan.prepare(s,move signature)
-        plan.prepare_labels(s,sh)
+        first=plan.first_grid(previous,q.readers)
+        if !first {plan.prepare_labels(s,sh)}
         // A short wheel step can leave one old decode behind a full queue
         // of useful work. Retire the epoch on a real jump. A result always
         // has to match this plan's exact path and version before insertion.
@@ -679,6 +776,16 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
             for task in mut plan.order {task.epoch=epoch}
         } else {q.generation.store(plan.epoch,.Release)}
         s.gallery=move plan
+        if s.saved_tiles.enabled && s.gallery.disk==0 {
+            for task in s.gallery.order {
+                if task.icon_edge==0 {
+                    resume_saved_tiles(mut s)
+                    break
+                }
+            }
+            let disk=s.gallery.disk
+            for task in mut s.gallery.order {task.disk=disk}
+        }
         changed=true
     }
     if s.gallery.parked_until!=0 && std.perf.now_ns()>=s.gallery.parked_until {
@@ -689,11 +796,9 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         s.gallery.parked_until=0
     }
     if !s.gallery.busy() {return changed}
-    for _i in 0..TILE_BOOT {
-        if q.pictures.try_recv() is .Ok(reply) {s.gallery.receive(move reply)}
-        else {break}
-    }
-    let limit=s.gallery.dispatch_limit(q.readers,std.perf.now_ns())
+    s.gallery.collect_tiles(q.pictures)
+    let dispatch=std.perf.now_ns()
+    let limit=s.gallery.dispatch_limit(q.readers,dispatch)
     while s.gallery.next<s.gallery.order.len() && s.gallery.inflight.len()<limit {
         let order=s.gallery.order[s.gallery.next]
         if s.gallery.cache.contains(order.key) || s.gallery.inflight.contains(order.key) {
@@ -709,6 +814,19 @@ fn thumbnails(mut s:State,mut sh:ui.Window,q:Pipeline) -> bool needs {Native,ui.
         if q.thumbs.try_send(order.clone()) is .Err(_) {break}
         let _=s.gallery.inflight.insert(order.key.clone())
         s.gallery.next+=1
+    }
+    if first {
+        let plan=std.mem.replace(mut s.gallery,Gallery {})
+        plan.prepare_labels(s,sh)
+        // One short wait on a new listing can avoid presenting an empty
+        // grid. Count dispatch and label measurement against that millisecond.
+        // Scrolling, paging and resizing the current grid never wait.
+        let left=(dispatch+1000000).saturating_sub(std.perf.now_ns())
+        if left>0 && !plan.inflight.is_empty() {
+            if q.pictures.recv_timeout(left) is .Ok(reply) {plan.receive(move reply)}
+        }
+        plan.collect_tiles(q.pictures)
+        s.gallery=move plan
     }
     if compose(mut s.gallery,mut sh) {changed=true}
     changed

@@ -1,0 +1,56 @@
+namespace vena
+
+priv fn png_test_part(mut file:Vec<u8>,name:[u8],bytes:[u8]) {
+    let n=bytes.len()
+    for i in 0..4u64 {file.push(((n>>(8*(3-i)))&255).to_u8())}
+    let start=file.len()
+    for b in name {file.push(b)}
+    for b in bytes {file.push(b)}
+    let crc=std.hash.crc32(file.view_of()[start..file.len()]).to_u64()
+    for i in 0..4u64 {file.push(((crc>>(8*(3-i)))&255).to_u8())}
+}
+
+priv fn png_test_image(split:bool,animated:bool) -> Vec<u8> {
+    let data:Vec<u8>=[137,80,78,71,13,10,26,10]
+    let head:Vec<u8>=[0,0,0,47,0,0,0,31,8,6,0,0,0]
+    png_test_part(mut data,b"IHDR",head.view_of())
+    if animated {png_test_part(mut data,b"acTL",b"\x00\x00\x00\x01\x00\x00\x00\x00")}
+    // zlib level 9, one Sub row of RGBA (47,83,91,173), then 30 Up rows.
+    let z:Vec<u8>=[120,218,237,206,49,13,0,48,8,0,48,134,161,137,217,57,141,120,68,
+        4,23,73,171,160,231,190,95,177,84,198,98,242,242,242,242,242,242,242,242,242,
+        242,242,242,242,242,242,242,242,242,242,242,242,67,13,19,94,1,200]
+    if split {
+        png_test_part(mut data,b"IDAT",z.view_of()[0..1])
+        png_test_part(mut data,b"IDAT",b"")
+        png_test_part(mut data,b"IDAT",z.view_of()[1..z.len()-2])
+        png_test_part(mut data,b"IDAT",z.view_of()[z.len()-2..z.len()])
+    } else {png_test_part(mut data,b"IDAT",z.view_of())}
+    png_test_part(mut data,b"IEND",b"")
+    data
+}
+
+test "PNG tiles join IDAT chunks and reject truncation, CRC errors and animation" {
+    provide { Native } {
+        let pixels=Vec.filled<u8>(12*8*4,0)
+        for k in 0..3 {
+            let bytes=png_test_image(k==1,k==2)
+            let head=raster_header(bytes.view_of()) ?? {assert false;return}
+            assert head.w==47 && head.h==31
+            assert png_graphic(bytes.view_of(),head,12,8)
+            assert !png_graphic(bytes.view_of(),head,32,20)
+            let ok=png_graphic_tile(bytes.view_of(),head,12,8,mut pixels.view_of_mut()) ?? false
+            if k==2 {assert !ok;continue}
+            assert ok
+            for i in 0..96u64 {
+                assert pixels[4*i]==47 && pixels[4*i+1]==83 && pixels[4*i+2]==91 && pixels[4*i+3]==173
+            }
+            let tile=decode_raster(bytes.view_of(),12,8,.Tile) ?? Raster {}
+            assert tile.w==12 && tile.h==8 && tile.pixels.view_of().eq(pixels.view_of())
+            for i in 33..bytes.len() {
+                assert !(png_graphic_tile(bytes.view_of()[0..i],head,12,8,mut pixels.view_of_mut()) ?? false)
+            }
+            bytes[41]^=1
+            assert !(png_graphic_tile(bytes.view_of(),head,12,8,mut pixels.view_of_mut()) ?? false)
+        }
+    }
+}

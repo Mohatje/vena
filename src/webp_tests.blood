@@ -1,0 +1,70 @@
+namespace vena
+
+test "WebP plane reduction counts odd borders without sampling decoder padding" {
+    // The last column alone is white and the padding has a third value.
+    // 5 into 2 gives the last sample 2/5 white. Neutral chroma yields RGB 102.
+    let bytes=Vec.filled<u8>(384,239)
+    for y in 0..5u64 {
+        for x in 0..5u64 {bytes[y*16+x]=if x==4 {235}else{16}}
+    }
+    for y in 0..3u64 {
+        for x in 0..3u64 {
+            bytes[256+y*8+x]=128
+            bytes[320+y*8+x]=128
+        }
+    }
+    let frame=image.Image {w:16,h:16,pixels:move bytes}
+    let exact:Vec<u8>=[0,0,0,255,102,102,102,255,0,0,0,255,102,102,102,255]
+    let reduced=webp_tile(frame,5,5,2,2)
+    assert reduced.view_of().eq(exact.view_of())
+    assert webp_tile(frame,5,5,3,2).is_empty()
+    assert webp_tile(frame,5,5,2,0).is_empty()
+    assert webp_tile(frame,32769,2,1,1).is_empty()
+    let _=frame.pixels.pop()?
+    assert webp_tile(frame,5,5,2,2).is_empty()
+}
+
+test "WebP chroma weights cover two pixels and stop at odd edges" {
+    // The third sample covers only one source pixel at the lower right.
+    // It fills 4/25 of the last footprint, and none of the other three.
+    let plane:Vec<u8>=[0,0,0,251,0,0,0,251,0,0,100,251,251,251,251,251]
+    let sums=Vec.filled<u32>(5,0)
+    let out=Vec.filled<f32>(2,0.0)
+    let cols=plane_columns(5,2,2)
+    for y in 0..2u64 {
+        plane_average(plane.view_of(),4,5,5,2,cols,2,y,mut sums.view_of_mut(),mut out.view_of_mut())
+        assert out[0]==0.0
+        assert out[1]==y.to_f32()*16.0
+    }
+}
+
+test "VP8 color and plane order survive a real WebP container" {
+    provide { Native } {
+        // Solid RGB (204,51,17) encoded at quality 83. The lossy result
+        // differs slightly from the original source color.
+        let data:Vec<u8>=[82,73,70,70,74,0,0,0,87,69,66,80,86,80,56,32,62,0,0,0,80,3,0,
+            157,1,42,25,0,21,0,62,93,42,146,70,163,162,161,161,40,8,0,112,11,137,101,0,118,
+            0,252,0,0,141,127,176,0,254,238,255,159,255,249,74,188,22,55,71,159,255,246,
+            208,254,180,63,173,15,250,80,0,0,0,0]
+        let tile=decode_raster(data.view_of(),8,8,.Tile) ?? Raster {}
+        assert tile.w==8 && tile.h==7 && tile.sw==25 && tile.sh==21 && tile.pixels.len()==224
+        let head=raster_header(data.view_of()) ?? {assert false;return}
+        let frame=image.vp8_decode_container_yuv(data.view_of(),head,image.Caps {}) ?? {assert false;return}
+        let direct=webp_tile(frame,25,21,8,7)
+        assert direct.view_of().eq(tile.pixels.view_of())
+        for i in 0..56u64 {
+            let at=i*4
+            assert tile.pixels[at]>=201 && tile.pixels[at]<=208
+            assert tile.pixels[at+1]>=48 && tile.pixels[at+1]<=54
+            assert tile.pixels[at+2]>=13 && tile.pixels[at+2]<=20
+            assert tile.pixels[at+3]==255
+        }
+        let large=decode_raster(data.view_of(),18,16,.Tile) ?? Raster {}
+        let basic=decode_raster(data.view_of(),18,16,.Auto) ?? Raster {}
+        assert large.w==18 && large.h==15 && large.pixels.view_of().eq(basic.pixels.view_of())
+        for i in 0..data.len() {
+            let broken=decode_raster(data.view_of()[0..i],8,8,.Tile) ?? Raster {}
+            assert broken.pixels.is_empty()
+        }
+    }
+}

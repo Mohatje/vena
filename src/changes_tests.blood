@@ -1,12 +1,18 @@
 namespace vena
 
+fn prepared_paths(move paths:Vec<str>) -> Vec<str> {
+    let job=Job {kind:.Copy,paths}
+    job.prepare()
+    move job.paths
+}
+
 test "copy names retain extensions and do not duplicate descendants" {
     assert sibling("report.zip",false,2)=="report (2).zip"
     assert sibling("a.b.c",false,3)=="a.b (3).c"
     assert sibling(".env",false,2)==".env (2)"
     assert sibling("a.b",true,4)=="a.b (4)"
     let root=join("outer","inner")
-    let list=selected_roots([join(root,"one"),root.clone(),root.clone(),join("outer","two")])
+    let list=prepared_paths([join(root,"one"),root.clone(),root.clone(),join("outer","two")])
     assert list.len()==2 && list[0]==root
 }
 test "real filesystem operations are exclusive and reversible" {
@@ -221,5 +227,97 @@ test "copying a folder records every nested file and refuses to undo later edits
         assert undone.completed==0 && undone.skipped==1
         assert std.sys.Fs.read_text(changed)?=="different"
         assert std.sys.Fs.read_text(join(dir,"8.txt"))?=="text 8"
+    }
+}
+
+test "batched copies keep every identity across uneven branches and partial batches" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-branches")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        let from=join(root,"Source")
+        let dest=join(root,"Target")
+        assert Native.create(from,1)==0 && Native.create(dest,1)==0
+        let counts=[0u64,1u64,43u64,97u64,112u64,3u64]
+        let n=1u64
+        for branch in 0..counts.len() {
+            let child=join(from,"branch-$branch")
+            assert Native.create(child,1)==0
+            n+=counts[branch]+1
+            for i in 0..counts[branch] {
+                std.sys.write_text(join(child,"$i.bin"),"branch $branch · $i")?
+            }
+        }
+        Native.start()
+        let result=run_job(Job {kind:.Copy,paths:[from.clone()],dest:dest.clone()},true)
+        assert result.completed==1 && result.undo.items.len()==1 && result.skipped==0
+        let out=join(dest,"Source")
+        assert result.undo.items[0].contents.len()==n
+        assert check_tree(out,result.undo.items[0].contents,false)==""
+        assert check_tree(from,result.undo.items[0].contents,true)==""
+        for branch in 0..counts.len() {
+            let child=join(out,"branch-$branch")
+            for i in 0..counts[branch] {
+                assert std.sys.Fs.read_text(join(child,"$i.bin"))?=="branch $branch · $i"
+            }
+        }
+        let changed=join(join(out,"branch-5"),"2.bin")
+        std.sys.write_text(changed,"newer content")?
+        let undone=execute(Job {kind:.Undo,undo:move result.undo})
+        assert undone.completed==0 && undone.skipped==1
+        assert std.sys.Fs.read_text(changed)?=="newer content"
+    }
+}
+
+test "selection records stay attached to their paths across deduplication and clipboard changes" {
+    let dir=join("source","folder")
+    let child=join(dir,"inside.txt")
+    let other=join("source","other.txt")
+    let missing_path=join("source","external.txt")
+    let job=Job {kind:.Copy}
+    job.add_row(child.clone(),Entry {name:"inside.txt",key:"inside.txt",bytes:1})
+    job.add_row(other.clone(),Entry {name:"other.txt",key:"other.txt",bytes:2})
+    job.add_row(dir.clone(),Entry {name:"folder",key:"folder",bytes:3,flags:1})
+    let pasted=Job {kind:.Copy,paths:[dir.clone(),other.clone(),missing_path.clone(),dir.clone(),child.clone()]}
+    pasted.match_clipboard(job)
+    let exact=Job {kind:.Copy,paths:job.paths.clone()}
+    exact.match_clipboard(job)
+    exact.prepare()
+    assert exact.paths.len()==2 && exact.paths[0]==other && exact.paths[1]==dir
+    assert exact.captured(0) is .Some(entry) && entry.bytes==2
+    assert exact.captured(1) is .Some(entry) && entry.bytes==3
+    pasted.prepare()
+    pasted.prepare()
+    assert pasted.paths.len()==3 && pasted.paths[0]==dir && pasted.paths[1]==other && pasted.paths[2]==missing_path
+    assert pasted.listed.len()==3 && pasted.captured(2) is .None
+    assert pasted.captured(0) is .Some(entry) && entry.bytes==3
+    assert pasted.captured(1) is .Some(entry) && entry.bytes==2
+}
+
+test "a reordered clipboard still rejects an edited file and copies each other file once" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
+        let temp=std.r#test.TempDir.with_prefix("vena-paste")?
+        defer temp.close_quiet()
+        let from=join(temp.path(),"source")
+        let dest=join(temp.path(),"dest")
+        assert Native.create(from,1)==0 && Native.create(dest,1)==0
+        for i in 0..16u64 {std.sys.write_text(join(from,"$i.txt"),"original $i")?}
+        let p=Pane {path:from.clone(),files:read_folder(from,Sort {}).files}
+        p.rescan(false)
+        p.select_all()
+        let captured=p.file_job(.Copy)
+        let pasted=Job {kind:.Copy,dest:dest.clone(),policy:.Ask}
+        for i in 0..16u64 {
+            let path=join(from,"${15-i}.txt")
+            pasted.paths.push(path.clone())
+            pasted.paths.push(move path)
+        }
+        pasted.match_clipboard(captured)
+        std.sys.write_text(join(from,"7.txt"),"completely different")?
+        Native.start()
+        let r=run_job(move pasted,true)
+        assert r.completed==15 && r.skipped==1 && r.total==16 && r.kept==0 && r.issue.contains("changed")
+        assert read_folder(dest,Sort {}).files.len()==15 && missing(status_of(join(dest,"7.txt")).error)
+        assert r.undo.items.len()==15 && leaf(r.undo.items[0].current)=="15.txt"
     }
 }

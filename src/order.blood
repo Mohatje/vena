@@ -19,10 +19,25 @@ fn sort_input(files:Vec<Entry>,by:Column) -> SortInput {
             data.kinds.push(lower(parent_key(e.name)))
         }
     } else if by is .Kind {
-        data.kinds.reserve(files.len()-data.dirs)
+        // Short extensions fit in a lexicographic key. Names contain
+        // no NUL bytes, so a shorter prefix sorts before its extensions.
+        data.values.reserve(files.len())
+        for _i in 0..data.dirs {data.values.push(0)}
         for i in data.dirs..files.len() {
             let ext=suffix(files[i].key)
-            data.kinds.push(ext[0..ext.len()].clone())
+            if ext.len()>8 {break}
+            let key=0u64
+            for j in 0..ext.len() {key|=ext.byte(j).to_u64()<<((7-j)*8)}
+            data.values.push(key)
+        }
+        // Never truncate. Use the full string table if any key is long.
+        if data.values.len()!=files.len() {
+            data.values=[]
+            data.kinds.reserve(files.len()-data.dirs)
+            for i in data.dirs..files.len() {
+                let ext=suffix(files[i].key)
+                data.kinds.push(ext[0..ext.len()].clone())
+            }
         }
     } else {
         data.values.reserve(files.len())
@@ -36,7 +51,7 @@ fn sort_input(files:Vec<Entry>,by:Column) -> SortInput {
 fn order_index(files:Vec<Entry>,by:Column) -> Vec<u64> {
     let ids:Vec<u64>=[]
     if by is .Name || files.len()<2 {return ids}
-    if files.len()<2048 && !(by is .Location) {
+    if files.len()<96 && !(by is .Location) {
         ids.reserve(files.len())
         for i in 0..files.len() {ids.push(i)}
         ids.sort_by {a,b=>compare_entries(files[a],files[b],Sort {by})}

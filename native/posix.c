@@ -183,7 +183,7 @@ uint32_t vena_is_file(const uint8_t *s,size_t n) {
     int yes=path && !stat(path,&st) && S_ISREG(st.st_mode);
     free(path);return yes;
 }
-uint64_t vena_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+uint64_t vena_read_at(const uint8_t *s,size_t n,uint64_t offset,uint8_t *out,size_t cap,VenaFileInfo *meta) {
     char *path=posix_path(s,n);
     int fd=path?open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK):-1;
     if (fd<0) meta->error=errno;
@@ -193,6 +193,8 @@ uint64_t vena_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInf
     size_t done=0;
     if (fstat(fd,&st) || !S_ISREG(st.st_mode)) meta->error=ENOTSUP;
     else {meta->bytes=st.st_size;meta->stamp=stamp(&st);}
+    if (!meta->error && (offset>meta->bytes || offset>INT64_MAX)) meta->error=EINVAL;
+    if (!meta->error && offset && lseek(fd,(off_t)offset,SEEK_SET)<0) meta->error=errno;
     while (!meta->error && done<cap) {
         ssize_t got=read(fd,out+done,cap-done);
         if (got<0 && errno==EINTR) continue;
@@ -201,6 +203,9 @@ uint64_t vena_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInf
         done+=got;
     }
     close(fd);return done;
+}
+uint64_t vena_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+    return vena_read_at(s,n,0,out,cap,meta);
 }
 void vena_identify(const uint8_t *s,size_t n,FileStatus *status) {
     char *path=posix_path(s,n);struct stat st;
@@ -306,6 +311,10 @@ finish:
 }
 
 typedef struct { int events,fd; } Watch;
+uint64_t vena_watch_tree(const uint8_t *s,size_t n,FileStatus *before) {
+    (void)s;(void)n;(void)before;
+    return 0;
+}
 uint64_t vena_watch(const uint8_t *s,size_t n) {
     char *path=posix_path(s,n);
     if (!path) return 0;
@@ -353,6 +362,14 @@ uint32_t vena_changed(uint64_t ref) {
         ssize_t n=read(w->events,buf,sizeof(buf));
         if (n<0 && (errno==EAGAIN || errno==EINTR)) break;
         if (n<=0) return 2;
+        // A watch follows the inode if its directory moves. Reopen by
+        // name so later edits to a replacement at this path are visible.
+        for (size_t pos=0;pos+sizeof(struct inotify_event)<=(size_t)n;) {
+            struct inotify_event event;
+            memcpy(&event,buf+pos,sizeof(event));
+            if (event.mask&(IN_DELETE_SELF|IN_MOVE_SELF|IN_IGNORED|IN_UNMOUNT)) return 2;
+            pos+=sizeof(event)+event.len;
+        }
         changed=1;
     }
     return changed;

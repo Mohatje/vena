@@ -7,7 +7,7 @@ enum Action {
     FocusPane(u64), SendTo(u64,bool)
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
-    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE, ResumeWorkspace
+    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE, ResumeWorkspace, SaveTiles, ClearTiles
     NewTab, CloseTab, TabList, Folders, Reopen, NextTab, PreviousTab, OtherSide, NewTabHere
     SelectionTools, SelectMatches, Invert, SelectKind, SaveSelection, RestoreSelection, ForgetSelection
     SortName, SortType, SortDate, SortSize, ResetSort, SelectAll, Clear, ClearFilter, ClearFind, CancelTransfer, Mark, Pin, CopyPath
@@ -40,6 +40,8 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Choose Details columns", keys:"Ctrl Shift ,", act:.Columns, icon:"columns" },
         Choice { label:"Appearance and zoom", keys:"Ctrl ,", act:.Appearance, icon:"settings" },
         Choice { label:"Toggle workspace restore · tabs and panes",keys:"",act:.ResumeWorkspace,icon:"split" },
+        Choice { label:"Toggle thumbnail cache on disk", keys:"Up to 1 GiB",act:.SaveTiles,icon:"picture" },
+        Choice { label:"Clear saved thumbnails", keys:"",act:.ClearTiles,icon:"trash" },
         Choice { label:"Details", keys:"Ctrl 1", act:.Details, icon:"list" },
         Choice { label:"Tiles · thumbnail grid", keys:"Ctrl 2", act:.Tiles, icon:"grid" },
         Choice { label:"Multi-column list", keys:"Ctrl 3", act:.List, icon:"list" },
@@ -253,7 +255,7 @@ fn switch_tab(mut s:State,t:u64) {
     s.tab=t
     note_visit(mut s)
     s.fit_views()
-    s.on_focus=true
+    s.switched=true
     s.last_click=0
     s.prefix=""
     s.notice=""
@@ -371,6 +373,7 @@ fn act(mut s:State,a:Action) {
             // Explicit refresh also retries codec failures and same-size edits
             // that preserved mtime. Automatic folder watches keep the cache.
             s.gallery.refresh+=1
+            if s.saved_tiles.enabled {s.saved_tiles.forget=s.active().path.clone()}
             let spot=s.active().spot()
             s.go(move spot,.Reload)
         }
@@ -475,6 +478,8 @@ fn act(mut s:State,a:Action) {
         .SortSize => do_sort(mut s,.Size)
         .SortDate => do_sort(mut s,.Modified)
         .ResumeWorkspace => {s.resume.toggle=true}
+        .SaveTiles => {s.saved_tiles.toggle=true}
+        .ClearTiles => {s.saved_tiles.clear=true}
         .SelectionTools => options_menu(mut s,.Selection)
         .SelectAll | .SelectMatches | .Invert | .SelectKind | .SaveSelection | .RestoreSelection | .ForgetSelection => selection_action(mut s,a)
         .Clear => clear_selection(mut s)

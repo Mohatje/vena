@@ -2,13 +2,54 @@
 
 static uint64_t ticks(FILETIME t) { return ((uint64_t)t.dwHighDateTime<<32)|t.dwLowDateTime; }
 
-void vena_identify(const uint8_t *s, size_t n, FileStatus *st) {
-    wchar_t *path=extended(s,n,0);
-    if (!path) { st->error=ERROR_INVALID_NAME;return; }
+static uint32_t identity_flags(DWORD a) {
+    return (a&FILE_ATTRIBUTE_DIRECTORY?VF_DIR:0)|(a&FILE_ATTRIBUTE_REPARSE_POINT?VF_LINK:0)
+        |(a&(FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|FILE_ATTRIBUTE_RECALL_ON_OPEN)?VF_OFFLINE:0);
+}
+
+// A name query avoids opening a handle for every entry in a copy or undo
+// plan. Use the same volume and file ID widths as the handle path. Keep
+// opening links themselves and use the original path on older systems.
+#if defined(NTDDI_WIN11_ZN) && NTDDI_VERSION >= NTDDI_WIN11_ZN
+typedef BOOL (WINAPI *QueryName)(PCWSTR,FILE_INFO_BY_NAME_CLASS,PVOID,ULONG);
+static INIT_ONCE query_once=INIT_ONCE_STATIC_INIT;
+static QueryName query_name;
+static BOOL CALLBACK find_query(PINIT_ONCE once,PVOID context,PVOID *out) {
+    (void)once;(void)context;(void)out;
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    if (kernel) query_name=(QueryName)GetProcAddress(kernel,"GetFileInformationByName");
+    return TRUE;
+}
+static bool identify_name(const wchar_t *path,FileStatus *st) {
+    if (!InitOnceExecuteOnce(&query_once,find_query,NULL,NULL) || !query_name) return false;
+    FILE_STAT_BASIC_INFORMATION info;
+    if (!query_name(path,FileStatBasicByNameInfo,&info,sizeof(info))) {
+        DWORD code=GetLastError();
+        if (code!=ERROR_FILE_NOT_FOUND && code!=ERROR_PATH_NOT_FOUND) return false;
+        st->error=code;
+        return true;
+    }
+    if (!info.FileId.QuadPart || !info.VolumeSerialNumber.QuadPart ||
+        (info.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    st->volume=info.VolumeSerialNumber.LowPart;
+    st->serial=info.FileId.QuadPart;
+    st->created=info.CreationTime.QuadPart;
+    st->modified=info.LastWriteTime.QuadPart;
+    st->bytes=info.EndOfFile.QuadPart;
+    st->flags=identity_flags(info.FileAttributes);
+    return true;
+}
+#else
+static bool identify_name(const wchar_t *path,FileStatus *st) {
+    (void)path;(void)st;
+    return false;
+}
+#endif
+
+static void identify_handle(const wchar_t *path,FileStatus *st) {
     HANDLE file=CreateFileW(path,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
         NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,NULL);
     DWORD code=GetLastError();
-    free(path);
     if (file==INVALID_HANDLE_VALUE) { st->error=code;return; }
     BY_HANDLE_FILE_INFORMATION info;
     if (!GetFileInformationByHandle(file,&info)) st->error=GetLastError();
@@ -18,12 +59,17 @@ void vena_identify(const uint8_t *s, size_t n, FileStatus *st) {
         st->created=ticks(info.ftCreationTime);
         st->modified=ticks(info.ftLastWriteTime);
         st->bytes=((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow;
-        DWORD a=info.dwFileAttributes;
-        st->flags=(a&FILE_ATTRIBUTE_DIRECTORY?VF_DIR:0)|(a&FILE_ATTRIBUTE_REPARSE_POINT?VF_LINK:0)
-            |(a&(FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|FILE_ATTRIBUTE_RECALL_ON_OPEN)?VF_OFFLINE:0);
+        st->flags=identity_flags(info.dwFileAttributes);
     }
     CloseHandle(file);
 }
+void vena_identify(const uint8_t *s, size_t n, FileStatus *st) {
+    wchar_t *path=extended(s,n,0);
+    if (!path) { st->error=ERROR_INVALID_NAME;return; }
+    if (!identify_name(path,st)) identify_handle(path,st);
+    free(path);
+}
+
 uint32_t vena_create(const uint8_t *s,size_t n,uint32_t folder) {
     wchar_t *path=extended(s,n,0);
     if (!path) return ERROR_INVALID_NAME;

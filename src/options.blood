@@ -52,8 +52,12 @@ fn appearance_choices(s:State) -> Vec<Choice> {
         Choice {label:"Places sidebar",keys:"Ctrl B",act:.Sidebar,icon:"",checked:s.bar},
         Choice {label:"Preview pane",keys:"F3",act:.Preview,icon:"",checked:s.preview_on()},
         Choice {label:"Vim keys",keys:"F8",act:.Typing,icon:"",checked:!s.type_select,divider:true},
+        Choice {label:"Cache thumbnails on disk",keys:"1 GiB max",act:.SaveTiles,icon:"",checked:s.saved_tiles.enabled},
         Choice {label:"Restore workspace on launch",keys:"",act:.ResumeWorkspace,icon:"",checked:s.resume.lock!=0}
     ]
+    if s.saved_tiles.enabled {
+        choices.push(Choice {label:"Clear saved thumbnails",keys:"",act:.ClearTiles,icon:"trash"})
+    }
     if std.os.windows() {
         choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})
         choices.push(Choice {label:"Use Win+E for Vena",keys:"At sign-in",act:.WinE,icon:"",checked:(s.shortcut.state&3)!=0})
@@ -117,6 +121,6 @@ fn option_hint(target:MenuTarget,short:bool,search:bool) -> str {
 }
 
 fn keep_popup(s:State,action:Action) -> bool {
-    if s.popup.kind is .Columns | .Appearance {return !(action is .WinE | .ResumeWorkspace)}
+    if s.popup.kind is .Columns | .Appearance {return !(action is .WinE | .ResumeWorkspace | .SaveTiles | .ClearTiles)}
     s.popup.kind is .Views && action is .Compact
 }

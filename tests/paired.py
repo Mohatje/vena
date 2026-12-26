@@ -36,6 +36,7 @@ LIBRARIES = {
 }
 MEDIA = {**LIBRARIES, "launch": LIBRARIES["mixed"], "warp": LIBRARIES["mixed"],
          "grid4k": LIBRARIES["mixed"], "films4k": LIBRARIES["films"],
+         "walk_grid4k": LIBRARIES["mixed"], "walk_films4k": LIBRARIES["films"],
          **{"walk_"+k:v for k,v in LIBRARIES.items()}}
 CASES = {
     "scan1": ("--bench", 1000), "scan100": ("--bench", 100000),
@@ -130,13 +131,13 @@ def record(exe, case):
     if case in MEDIA:
         folder,n = MEDIA[case]
         walk=case.startswith("walk_")
-        hd=case in ("grid4k","films4k")
+        hd=case.removeprefix("walk_") in ("grid4k","films4k")
         raw,frames = measure_media.profile(exe,FIXTURES/folder,walk,case=="warp",None,
                                           case=="launch",(3840,2160) if hd else (1200,750))
         assert raw["entries"]==n and raw["visible"]==min(n,675 if hd else 48),raw
         assert raw["failed"]==raw["fallback"]==raw.get("missing_cells",0)==0,raw
         if walk:
-            assert raw["covered"]==n and raw["shown_cells"]>=n and raw["decoded"]>=n,raw
+            assert raw["covered"]==n and raw["shown_cells"]>=n and raw["decoded"]+raw.get("disk_hits",0)>=n,raw
             raw["cells_per_sec"]=round(n*1e6/raw["elapsed_us"],3)
         return raw,frames
     if case=="keys":

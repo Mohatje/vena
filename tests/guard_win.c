@@ -31,6 +31,17 @@ uint64_t vena_dir_open(const uint8_t*,size_t,VenaFileInfo*);
 uint64_t vena_dir_next(uint64_t,VenaFileInfo*,uint8_t*,size_t);
 void vena_dir_close(uint64_t);
 #define BYTES(p) (const uint8_t*)(p),strlen(p)
+static void compare_identity(const char *name,int missing) {
+    wchar_t *path=extended(BYTES(name),0);
+    assert(path);
+    FileStatus direct={0},reference={0};
+    identify_handle(path,&reference);
+    vena_identify(BYTES(name),&direct);
+    assert((reference.error!=0)==missing);
+    assert(!memcmp(&direct,&reference,sizeof(direct)));
+    free(path);
+}
+
 int main(void) {
     char tree[5][4096],name[4096],other[4096];
     snprintf(tree[0],sizeof(tree[0]),"guard-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
@@ -59,6 +70,17 @@ int main(void) {
     uint8_t bytes[4096]={0};
     assert(vena_read(BYTES(name),bytes,sizeof(bytes),&info)==0 && info.error==ERROR_SHARING_VIOLATION);
     assert(CloseHandle(locked));
+    compare_identity(tree[0],0);
+    compare_identity(tree[4],0);
+    compare_identity(name,0);
+    compare_identity(other,1);
+    if (CreateSymbolicLinkW(copy,file,SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        compare_identity(other,0);
+        FileStatus link={0};
+        vena_identify(BYTES(other),&link);
+        assert((link.flags&VF_LINK)!=0);
+        assert(DeleteFileW(copy));
+    }
     vena_cancel();
     assert(vena_copy(BYTES(name),BYTES(other))==ERROR_REQUEST_ABORTED);
     assert(GetFileAttributesW(copy)==INVALID_FILE_ATTRIBUTES);
@@ -94,6 +116,7 @@ int main(void) {
     FileStatus after={0};
     vena_identify(BYTES(name),&after);
     assert(!after.error && after.bytes==8+sizeof(block)*256);
+    compare_identity(name,0);
     assert(interrupted_at>0 && status==ERROR_REQUEST_ABORTED);
     assert(GetFileAttributesW(copy)==INVALID_FILE_ATTRIBUTES);
     printf("Interrupted CopyFileEx at %llu of %llu bytes, source intact\n",interrupted_at,after.bytes);

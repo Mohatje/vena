@@ -7,6 +7,8 @@ struct Entry {
     bytes: u64 = 0
     stamp: u64 = 0
     flags: u32 = 0
+    // One-based enumeration order in a complete listing, zero if unknown.
+    rank: u32 = 0
 }
 
 fn Entry.folder(e: Entry) -> bool { (e.flags & 1) != 0 }
@@ -48,11 +50,18 @@ fn leaf(path: str) -> str {
 
 fn suffix(name: str) -> view str from { name } {
     let end=name.len()
-    let last=std.text.rfind(name,sep()) ?? end
-    let start=if last==end {0u64}else{last+1}
-    let dot=std.text.rfind(name,".") ?? 0
-    if dot<=start || dot+1>=end {return name[end..end]}
-    name[dot+1..end]
+    let slash=if std.os.windows() {'\\'} else {'/'}
+    let i=end
+    while i>0 {
+        i-=1
+        let b=name.byte(i)
+        if b==slash {break}
+        if b=='.' {
+            if i==0 || name.byte(i-1)==slash {break}
+            return name[i+1..end]
+        }
+    }
+    name[end..end]
 }
 fn extension(name: str) -> str {lower(suffix(name))}
 

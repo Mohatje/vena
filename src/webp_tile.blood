@@ -1,0 +1,101 @@
+namespace vena
+
+// Area filter directly on the padded planes of an opaque 4:2:0 still.
+// Each chroma sample covers two source pixels per axis. The first and
+// last samples of a footprint may contribute only part of their area.
+@derive(Copy)
+struct WebpSpan {
+    start:u64
+    last:u64
+    before:u32
+    after:u32
+}
+
+@overflow(trap)
+@inline
+priv fn webp_span(n:u64,step:u64,i:u64) -> WebpSpan {
+    let a=n*i
+    let b=a+n
+    let start=a/step
+    let last=(b-1)/step
+    WebpSpan {start,last,before:((start+1)*step-a).to_u32(),after:(b-last*step).to_u32()}
+}
+
+priv fn plane_columns(sw:u64,w:u64,sub:u64) -> Vec<WebpSpan> {
+    let cols:Vec<WebpSpan>=[]
+    cols.reserve(w)
+    for x in 0..w {cols.push(webp_span(sw,w*sub,x))}
+    cols
+}
+
+// Each axis contributes weights summing to its original length. Even
+// a solid white image is bounded by 255 * STILL_PIXELS, below 2^32.
+@overflow(wrap)
+priv fn plane_average(src:[u8],stride:u64,sw:u64,sh:u64,sub:u64,cols:Vec<WebpSpan>,h:u64,y:u64,
+        mut sums:[u32],mut out:[f32]) {
+    let width=(sw+sub-1)/sub
+    let step=h*sub
+    let span=webp_span(sh,step,y)
+    let w=cols.len()
+    let a=span.start*stride
+    for x in 0..width {sums[x]=src[a+x].to_u32()*span.before}
+    if span.last>span.start {
+        for j in span.start+1..span.last {
+            let at=stride*j
+            for x in 0..width {sums[x]+=src[at+x].to_u32()*step.to_u32()}
+        }
+        let b=span.last*stride
+        for x in 0..width {sums[x]+=src[b+x].to_u32()*span.after}
+    }
+    let scale=1.0f32/(sw*sh).to_f32()
+    for x in 0..w {
+        let c=cols[x]
+        let value=sums[c.start]*c.before
+        if c.last>c.start {
+            let inside=0u32
+            for j in c.start+1..c.last {inside+=sums[j]}
+            value+=inside*(w*sub).to_u32()+sums[c.last]*c.after
+        }
+        out[x]=value.to_f32()*scale
+    }
+}
+
+@inline
+priv fn byte_601(x:f32) -> u8 {
+    if x<0.0 {0} else if x>255.0 {255} else {(x+0.5).to_u8()}
+}
+
+fn webp_tile(frame:image.Image,sw:u64,sh:u64,w:u64,h:u64) -> Vec<u8> {
+    if w==0 || h==0 || w>384 || h>384 || sw>32768 || sh>32768 ||
+            sw*sh>STILL_PIXELS || 2*w>sw || 2*h>sh {return []}
+    let stride=((sw+15)/16)*16
+    let rows=((sh+15)/16)*16
+    let lum=stride*rows
+    if frame.w.to_u64()!=stride || frame.h.to_u64()!=rows || frame.pixels.len()!=lum+lum/2 {return []}
+    let out=Vec.filled<u8>(w*h*4,0)
+    let cols=plane_columns(sw,w,1)
+    let chroma=plane_columns(sw,w,2)
+    let sums=Vec.filled<u32>(sw,0)
+    let l=Vec.filled<f32>(w,0.0)
+    let u=Vec.filled<f32>(w,0.0)
+    let v=Vec.filled<f32>(w,0.0)
+    let src=frame.pixels.view_of()
+    for y in 0..h {
+        plane_average(src,stride,sw,sh,1,cols,h,y,mut sums.view_of_mut(),mut l.view_of_mut())
+        plane_average(src[lum..src.len()],stride/2,sw,sh,2,chroma,h,y,mut sums.view_of_mut(),mut u.view_of_mut())
+        plane_average(src[lum+lum/4..src.len()],stride/2,sw,sh,2,chroma,h,y,mut sums.view_of_mut(),mut v.view_of_mut())
+        for x in 0..w {
+            // VP8 uses limited-range BT.601. Apply the color transform
+            // once per output sample after both axes have been filtered.
+            let a=1.16438356f32*(l[x]-16.0)
+            let b=u[x]-128.0
+            let c=v[x]-128.0
+            let i=(y*w+x)*4
+            out[i]=byte_601(a+1.5960268f32*c)
+            out[i+1]=byte_601(a-0.39176229f32*b-0.81296765f32*c)
+            out[i+2]=byte_601(a+2.01723214f32*b)
+            out[i+3]=255
+        }
+    }
+    out
+}

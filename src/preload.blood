@@ -9,12 +9,12 @@ struct Preload {
 }
 
 fn startup_prefetch(results:std.sync.Channel<Reply>,thumbs:std.sync.Channel<Thumbnail>,
-                    ready:std.sync.Atomic<bool>,path:str,hidden:bool,visible:u64,factor:u64=1) -> Preload {
+                    ready:std.sync.Atomic<bool>,path:str,hidden:bool,visible:u64,factor:u64=1,disk:u64=0) -> Preload {
     let preload=Preload {}
     while !ready.load(.Acquire) {
         if results.recv_timeout(1000000) is .Ok(reply) {
             if reply.target=="" && reply.listing.error=="" {
-                let plan=Gallery {epoch:1}
+                let plan=Gallery {epoch:1,disk}
                 let rows=0u64
                 for e in reply.listing.files {
                     if rows>=visible || plan.order.len()>=TILE_BOOT || ready.load(.Acquire) {break}

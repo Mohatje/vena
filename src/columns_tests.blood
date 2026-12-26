@@ -1,5 +1,41 @@
 namespace vena
 
+test "appearance fits at minimum height with both cache controls and the last action stays clickable" {
+    provide { Native,ui.WindowHost } {
+        let s=State {now_ms:1000,width:590.0,height:360.0}
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:1,listing:sample()})
+        let sh=ui.Window.open(s.width,s.height,"Vena choices",.Dark,.Headless {scale:.Scale1x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for enabled in [false,true] {
+            s.saved_tiles.enabled=enabled
+            scene.invalidate()
+            paint(mut s,mut sh,mut scene)
+            press(mut s,sh,mut scene,44,1)
+            assert s.mode is .Menu && s.popup.kind is .Appearance
+            let choices=context_choices(s)
+            for h in [360.0f32,361.0f32,385.0f32,394.0f32,418.0f32,720.0f32] {
+                let (step,span)=menu_size(choices,h)
+                assert step>=21.0 && step<=24.0 && span<=h-6.0
+            }
+            paint(mut s,mut sh,mut scene)
+            let (row,height)=menu_size(choices,s.height)
+            let top=std.num.min(s.pointer.menu_y,s.height-height-3.0)
+            let y=top+height-4.0-row/2.0
+            click(mut s,sh,mut scene,415,y.to_i32())
+            // The input handler only queues a request. No settings or OS
+            // action is serviced in this isolated headless window.
+            assert s.mode is .Browse
+            if std.os.windows() {assert s.shortcut.toggle;s.shortcut.toggle=false}
+            else if enabled {assert s.saved_tiles.clear}
+            else {assert s.resume.toggle}
+        }
+    }
+}
+
 test "view button, appearance controls and the details menu work without the command palette" {
     provide { Native,ui.WindowHost } {
         let s=State {now_ms:1000}

@@ -6,7 +6,9 @@
 #include <codecapi.h>
 
 // Media Foundation is optional on some editions of Windows. Resolve it only
-// for a local video. All COM objects stay on the worker that created them.
+// for a local video. Readers and samples never leave their worker.
+static void start_frames(void);
+static void stop_frames(void);
 static INIT_ONCE once=INIT_ONCE_STATIC_INIT;
 static HMODULE plat,rw;
 static HRESULT (WINAPI *startup)(ULONG,DWORD);
@@ -30,12 +32,19 @@ static BOOL CALLBACK initialize(PINIT_ONCE state,void *arg,void **result) {
     new_reader=(void*)GetProcAddress(rw,"MFCreateSourceReaderFromByteStream");
     available=startup && shutdown_mf && open_file && new_attrs && new_type && new_reader &&
               SUCCEEDED(startup(MF_VERSION,MFSTARTUP_LITE));
+    if (available) start_frames();
     return TRUE;
 }
 
 // Called after the inspector and all thumbnail workers have joined.
+#ifdef VENA_VIDEO_PACK
+static void close_pack(void);
+#endif
 void video_close(void) {
-    if (available) shutdown_mf();
+#ifdef VENA_VIDEO_PACK
+    close_pack();
+#endif
+    if (available) { stop_frames(); shutdown_mf(); }
     if (rw) FreeLibrary(rw);
     if (plat) FreeLibrary(plat);
     available=FALSE;plat=NULL;rw=NULL;
@@ -128,6 +137,8 @@ static int from_buffer(IMFMediaBuffer *buffer,IMFMediaType *actual,UINT64 dims,U
     return ok;
 }
 
+#include "first_frame_win.h"
+
 // Use the H.264 transform's thumbnail mode. A worker count of 1 leaves
 // thread selection to the decoder. Limit concurrent transforms separately.
 static void thumbnail_mode(IMFSourceReader *reader, DWORD id) {
@@ -149,13 +160,18 @@ static void thumbnail_mode(IMFSourceReader *reader, DWORD id) {
 
 // Some phone clips and exports open on a black frame. Try one bounded
 // seek in that case, keeping the original if the source cannot seek.
-static int try_later(IMFSourceReader *reader,const uint8_t *rgba,VenaFileInfo *meta) {
+static int dark_frame(const uint8_t *rgba,const VenaFileInfo *meta) {
     unsigned area=(unsigned)(meta->bytes*meta->stamp);
     if (!area) return 0;
     for (unsigned i=0;i<area;i+=1+area/100) {
         const uint8_t *p=rgba+i*4;
         if (p[0]>20 || p[1]>20 || p[2]>20) return 0;
     }
+    return 1;
+}
+
+static int try_later(IMFSourceReader *reader,const uint8_t *rgba,VenaFileInfo *meta) {
+    if (!dark_frame(rgba,meta)) return 0;
     PROPVARIANT length={0};
     HRESULT hr=IMFSourceReader_GetPresentationAttribute(reader,MF_SOURCE_READER_MEDIASOURCE,
                                                        &MF_PD_DURATION,&length);
@@ -241,12 +257,20 @@ static unsigned decoder_cost(UINT32 pixels,ULONGLONG available_gib) {
     return pixels<=1280*720 && available_gib>=6 ? 2 : 3;
 }
 
+#ifdef VENA_VIDEO_PACK
+#include "video_pack_win.h"
+#endif
+
 // Open a checked local file as raw bytes. Do not feed user paths to a URL
 // resolver. The quick path handles H.264 in ISO-BMFF files only.
 int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
     const wchar_t *suffix=wcsrchr(path,L'.');
     if (!suffix || (_wcsicmp(suffix,L".mp4") && _wcsicmp(suffix,L".m4v") && _wcsicmp(suffix,L".mov"))) return 0;
-    if (!edge || edge>768 || !InitOnceExecuteOnce(&once,initialize,NULL,NULL) || !available) return 0;
+    if (!edge || edge>768) return 0;
+#ifdef VENA_VIDEO_PACK
+    if (read_pack(path,edge,out,meta)) return 1;
+#endif
+    if (!InitOnceExecuteOnce(&once,initialize,NULL,NULL) || !available) return 0;
     IMFByteStream *bytes=NULL;
     IMFAttributes *attr=NULL;
     IMFSourceReader *reader=NULL;
@@ -283,12 +307,19 @@ int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta)
     if (!acquire_decoder(need)) goto done;
     slots=need;
     IMFMediaType_GetUINT32(source,&MF_MT_VIDEO_ROTATION,&rot);
+    ok=first_frame(reader,source,dims,edge,out,meta);
+    if (ok) {
+        if (!try_later(reader,out,meta)) goto done;
+    } else {
+        PROPVARIANT origin={.vt=VT_I8};
+        REQUEST(IMFSourceReader_SetCurrentPosition(reader,&GUID_NULL,&origin));
+    }
     REQUEST(new_type(&type));
     REQUEST(IMFMediaType_SetGUID(type,&MF_MT_MAJOR_TYPE,&MFMediaType_Video));
     REQUEST(IMFMediaType_SetGUID(type,&MF_MT_SUBTYPE,&MFVideoFormat_NV12));
     REQUEST(IMFSourceReader_SetCurrentMediaType(reader,id,NULL,type));
     thumbnail_mode(reader,id);
-    for (int attempt=0;attempt<2;attempt++) {
+    for (int attempt=ok;attempt<2;attempt++) {
         for (int i=0;i<8 && !sample;i++) {
             DWORD flags=0;LONGLONG stamp=0;
             REQUEST(IMFSourceReader_ReadSample(reader,id,0,NULL,&flags,&stamp,&sample));

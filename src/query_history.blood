@@ -1,0 +1,199 @@
+namespace vena
+
+// A short-lived record of the last complete search. A single subscription
+// covers the whole subtree, from before the first read through the next query.
+// No persistent index, speculative I/O, or watchers per directory.
+const SEARCH_BLOCK_MAX:u64=1048576
+
+// start..middle is the name. middle..end is its folded key, empty when the name is
+// unchanged. Offsets fit in 32 bits because each block is at most 1 MiB.
+@derive(Copy)
+struct WatchedName {
+    mask:u64
+    bytes:u64
+    stamp:u64
+    flags:u32
+    start:u32
+    middle:u32
+    end:u32
+}
+struct SearchBlock {
+    allowance:u64 = 131072
+    rel:str = ""
+    names:str = ""
+    entries:Vec<WatchedName> = []
+    bytes:u64 = 0
+    mask:u64 = 0
+}
+struct SearchTree {
+    blocks:Vec<SearchBlock> = []
+    folders:u64 = 0
+    bytes:u64 = 0
+}
+struct QueryWatch {
+    path:str = ""
+    id:u64 = 0
+    handle:u64 = 0
+    deadline:u64 = 0
+    hidden:bool = false
+    identity:FileStatus = FileStatus {}
+    tree:SearchTree = SearchTree {}
+}
+fn QueryWatch.close(mut w:QueryWatch) needs {Native} {
+    if w.handle!=0 {Native.unwatch(w.handle)}
+    w=QueryWatch {}
+}
+
+fn observe_query(mut s:State) needs {Native} {
+    if !std.os.windows() {return}
+    let req=s.active().pending
+    let current=s.query_watch
+    let busy=s.transfer.active || s.switched || s.on_focus
+    if current.handle!=0 && (busy || s.now_ms>=current.deadline || s.hidden!=current.hidden ||
+        (req.id!=0 && !req.sort_only && (req.how is .Reload || req.to.path!=current.path)) ||
+        (req.id==0 && s.active().path!=current.path)) {
+        s.query_watch.close()
+    }
+    let request=s.active().pending
+    if busy || request.id==0 || request.sent || request.sort_only || !(request.how is .Open) ||
+       request.to.search=="" || request.to.path!=s.active().path || root_len(request.to.path)>=request.to.path.len() ||
+       s.recent.search_id==request.id {return}
+    let id0=request.id
+    if s.query_watch.id==id0 {return}
+    let root=request.to.path.clone()
+    if s.query_watch.handle!=0 {
+        if s.query_watch.tree.folders!=0 && s.query_watch.identity.unchanged(status_of(root)) &&
+            Native.changed(s.query_watch.handle)==0 {
+            s.query_watch.id=id0
+            return
+        }
+        s.query_watch.close()
+    }
+    let before=FileStatus {}
+    let h=Native.watch_tree(root,mut before)
+    if h==0 {return}
+    let id=status_of(root)
+    if !before.unchanged(id) {
+        Native.unwatch(h)
+        return
+    }
+    s.query_watch=QueryWatch {handle:h,id:id0,identity:id,path:root,hidden:s.hidden,deadline:s.now_ms+20000}
+}
+
+// Test for missing bytes, with collisions allowed. A positive mask is
+// never enough to accept a file. The ordinary matcher checks every result.
+priv fn byte_mask(value:str) -> u64 {
+    let mask=0u64
+    for i in 0..value.len() {mask|=1u64<<(value.byte(i).to_u64()&63)}
+    mask
+}
+
+// Parse the query once, including extension dots. The same test applies to
+// a first traversal, its early result and a query over a watched tree.
+struct FindTerms {
+    words:Vec<str> = []
+    tails:Vec<str> = []
+    mask:u64 = 0
+}
+
+fn find_terms(query:str) -> FindTerms {
+    let parts=FindTerms {}
+    let tokens=std.text.split_whitespace(lower(query))
+    for term in move tokens {
+        if term.starts_with("*.") {
+            let tail=term[1..term.len()].clone()
+            parts.mask|=byte_mask(tail)
+            parts.tails.push(move tail)
+        } else {
+            parts.mask|=byte_mask(term)
+            parts.words.push(move term)
+        }
+    }
+    parts
+}
+
+@inline
+fn matches_query(terms:FindTerms,key:str) -> bool {
+    for tail in terms.tails {if !key.ends_with(tail) {return false}}
+    for word in terms.words {if !matches_name(key,word) {return false}}
+    true
+}
+
+fn SearchBlock.keep(mut block:SearchBlock,name:str,key:str,meta:Meta) {
+    // Strings are contiguous within a block. An unchanged spelling has
+    // no second copy. Offsets refer to whole, validated UTF-8 strings.
+    if block.bytes>block.allowance || block.allowance>SEARCH_BLOCK_MAX {return}
+    let start=block.names.len()
+    block.names.push(name)
+    let middle=block.names.len()
+    if name!=key {block.names.push(key)}
+    let end=block.names.len()
+    // Estimate 40 bytes of fields plus 16 for allocation overhead.
+    block.bytes+=56+end-start
+    let mask=byte_mask(key)
+    block.mask|=mask
+    block.entries.push(WatchedName {mask,bytes:meta.bytes,stamp:meta.stamp,flags:meta.flags,
+        start:start.to_u32(),middle:middle.to_u32(),end:end.to_u32()})
+}
+
+fn SearchTree.append(mut tree:SearchTree,move block:SearchBlock,rel:str) -> bool {
+    if block.entries.is_empty() {return true}
+    let full=tree.bytes+block.bytes+rel.len()
+    if block.bytes>block.allowance || block.allowance>SEARCH_BLOCK_MAX || full>8388608 || tree.blocks.len()>=1024 {
+        tree=SearchTree {}
+        return false
+    }
+    tree.bytes=full
+    block.rel=rel.clone()
+    tree.blocks.push(move block)
+    true
+}
+
+fn recent_search(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
+    output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native} {
+    let reply=Reply {id:job.id,listing:Listing {},order:job.order}
+    let terms=find_terms(job.search)
+    let mask=terms.mask
+    for block in job.tree.blocks {
+        if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return reply}
+        if (mask&block.mask)!=mask {continue}
+        // Reject names without touching their string buffers. Distinct bytes
+        // can set the same bit, so a candidate still needs the exact check.
+        let checked=0u64
+        for candidate in block.entries {
+            checked+=1
+            if checked%256==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {return reply}
+            if (mask&candidate.mask)!=mask {continue}
+            let start=candidate.start.to_u64()
+            let middle=candidate.middle.to_u64()
+            let end=candidate.end.to_u64()
+            let from=if middle==end {start} else {middle}
+            let key=block.names[from..end]
+            if !matches_query(terms,key) {continue}
+            let leaf=block.names[start..middle]
+            let name=if block.rel=="" {leaf.clone()} else {"${block.rel}${sep()}$leaf"}
+            let entry=Entry {name,key:key.clone(),
+                bytes:candidate.bytes,stamp:candidate.stamp,flags:candidate.flags}
+            reply.listing.files.push(move entry)
+            if job.early && reply.listing.files.len()==64 {
+                send_early(job,reply.listing.files,output,host.load(.Acquire))
+            }
+            if reply.listing.files.len()==25000 {break}
+        }
+        if reply.listing.files.len()==25000 {break}
+    }
+    if reply.listing.files.len()==25000 {reply.note="Showing the first 25,000 matches · narrow your search"}
+    else {reply.note="Searched ${count_label(job.tree.folders)} folders"}
+    arrange(mut reply.listing.files,Sort {})
+    reply.listing.index=order_index(reply.listing.files,job.order.by)
+    reply
+}
+fn process_scan(move job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
+    output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
+    if job.tree.folders!=0 {
+        let reply=recent_search(job,slot,scanners,output,host)
+        reply.tree=move job.tree
+        return reply
+    }
+    scan(job,slot,scanners,output,host)
+}

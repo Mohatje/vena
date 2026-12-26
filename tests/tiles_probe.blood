@@ -1,0 +1,124 @@
+namespace vena
+// Square-output comparison. Keep at most 48 requests outstanding. In stream
+// mode replace each completed job immediately. Otherwise wait for the page.
+// No GPU or in-memory reuse. The script can provide a private disk cache.
+fn consume_paths(path:str,list:Listing,edge:u64,qa:str,disk:u64,
+    input:std.sync.Channel<Thumbnail>,output:std.sync.Channel<Produced>) -> u8 needs {Native,std.sys.Fs,std.sys.Stdio} {
+    let count=list.files.len()
+    let ok=0u64
+    let missed=0u64
+    let pixels=0u64
+    let wrong=0u64
+    let hits=0u64
+    let saved=0u64
+    let first=0u64
+    let total=0u64
+    let times:Vec<u64>=[]
+    let cursor=0u64
+    let submitted=0u64
+    let stream=sys_path(11,"VENA_BENCH_STREAM")=="1"
+    if stream {std.sys.Stdio.eprintln("stream,1")}
+    let start=std.perf.now_ns()
+    while cursor<count {
+        let end=std.num.min(cursor+48,count)
+        for i in cursor..end {
+            let limit=if stream {std.num.min(i+48,count)}else{end}
+            while submitted<limit {
+                let item=list.files[submitted]
+                let task=Thumbnail {key:"$submitted",path:join(path,item.name),bytes:item.bytes,stamp:item.stamp,
+                    kind:media_type(item.name),epoch:1,scale:edge,disk}
+                if input.send(move task) is .Err(_) {return 4}
+                submitted+=1
+            }
+            let done=try {output.recv()?} catch {std.sync.ChannelClosed {}=>return 5}
+            if done.skipped || done.frame.pixels.is_empty() {missed+=1;continue}
+            if ok==0 {first=(std.perf.now_ns()-start)/1000}
+            ok+=1
+            if done.restored {hits+=1}
+            if done.saved {saved+=1}
+            total+=done.elapsed
+            let w=done.frame.w
+            let h=done.frame.h
+            if std.num.max(w,h)!=edge {wrong+=1}
+            pixels+=w*h
+            if qa!="" {
+                let name=join(qa,"${done.key}-${w}x${h}.rgba")
+                try {std.sys.Fs.write_atomic(name,done.frame.pixels.slice(0,w*h*4))?} catch {std.sys.IoError {..} => return 6}
+            }
+        }
+        times.push((std.perf.now_ns()-start)/1000)
+        cursor=end
+    }
+    for i in 0..times.len() {std.sys.Stdio.eprintln("page,$i,${times[i]}")}
+    let elapsed=times[times.len()-1]
+    std.sys.Stdio.eprintln("saved,$saved,$hits")
+    std.sys.Stdio.eprintln("result,$count,$ok,$missed,$pixels,$wrong,$first,$elapsed,$total,0,0")
+    0
+}
+fn process_thumbs(path:str, edge:u64, workers:u64, qa:str) -> u8 needs {Native,std.sys.Fs,std.sys.Stdio,std.tasks.Tasks} {
+    let t0=std.perf.now_ns()
+    let root=sys_path(11,"VENA_BENCH_CACHE")
+    let disk=if root=="" || root=="off" {0u64} else {open_saved_tiles(root)}
+    if root!="" && root!="off" && disk==0 {std.sys.Stdio.eprintln("Cache unavailable");return 2}
+    let setup=(std.perf.now_ns()-t0)/1000
+    let list=read_folder(path,Sort {})
+    if list.error!="" || list.files.is_empty() || workers<1 || workers>14 || edge==0 || edge>512 {return 2}
+    let input=std.sync.Channel.new<Thumbnail>(TILE_BOOT)
+    let output=std.sync.Channel.new<Produced>(TILE_BOOT)
+    let generation=std.sync.Atomic.new<u64>(1)
+    let heavy=std.sync.Channel.new<u64>(TILE_HEAVY)
+    let host=std.sync.Atomic.new<u64>(0)
+    let exit_code=scope(max_concurrency=20) {
+        let a=fork {if workers>=1 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let b=fork {if workers>=2 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let c=fork {if workers>=3 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let d=fork {if workers>=4 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let e=fork {if workers>=5 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let f=fork {if workers>=6 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let g=fork {if workers>=7 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let h=fork {if workers>=8 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let i=fork {if workers>=9 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let j=fork {if workers>=10 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let k=fork {if workers>=11 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let l=fork {if workers>=12 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let m=fork {if workers>=13 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let n=fork {if workers>=14 {thumbnail_worker(input,output,generation,heavy,host)}}
+        let rc=consume_paths(path,list,edge,qa,disk,input,output)
+        generation.store(0,.Release)
+        input.close()
+        output.close()
+        heavy.close()
+        let _=a.join()
+        let _=b.join()
+        let _=c.join()
+        let _=d.join()
+        let _=e.join()
+        let _=f.join()
+        let _=g.join()
+        let _=h.join()
+        let _=i.join()
+        let _=j.join()
+        let _=k.join()
+        let _=l.join()
+        let _=m.join()
+        let _=n.join()
+        rc
+    }
+    input.release()
+    output.release()
+    heavy.release()
+    let t1=std.perf.now_ns()
+    if disk!=0 && Native.tiles_close(disk,0)==0 {return 8}
+    std.sys.Stdio.eprintln("index,$setup,${(std.perf.now_ns()-t1)/1000}")
+    exit_code
+}
+pub fn main() -> u8 {
+    provide { Native,std.sys.Host } {
+        let args=std.os.args()
+        if args.len()<3 {return 1}
+        let size=std.num.parse_u64(args[1]) ?? 0
+        let workers=std.num.parse_u64(args[2]) ?? 0
+        let qa=if args.len()>3 {args[3].clone()}else{""}
+        provide { std.tasks.Tasks=std.tasks.PoolTasks } {process_thumbs(args[0],size,workers,qa)}
+    }
+}

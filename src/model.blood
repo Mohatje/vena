@@ -67,6 +67,7 @@ struct Pane {
     fault: str = ""
     revision: u64 = 0
     snapshot:u64 = 0
+    cover:u64 = 0
     refresh:bool = false
 }
 
@@ -102,7 +103,10 @@ struct State {
     dark: bool = true
     theme: str = "system"
     refresh_theme:bool = false
+    query_watch:QueryWatch = QueryWatch {}
     recent:Recent = Recent {}
+    parked:Vec<Watch> = []
+    switched:bool = false
     visits:Vec<Visit> = []
     saved:Vec<SavedMarks> = []
     folders:FolderList = FolderList {}
@@ -127,6 +131,7 @@ struct State {
     peek: bool = true
     inspect: Inspector = Inspector {}
     gallery:Gallery = Gallery {}
+    saved_tiles:TilePreference = TilePreference {}
     icon_window:[IconWindow;8] = [IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {},IconWindow {}]
     app_icons:bool = true
     mode: Mode = .Browse
@@ -244,13 +249,13 @@ fn Pane.selection(p: Pane) -> Vec<str> {
     } else {
         paths.reserve(p.marked.len())
         let prefix=join(p.path,"")
-        for id in p.ordered_marks() {paths.push("$prefix${p.files[id].name}")}
+        for id in p.ordered_marks() {paths.push(std.text.concat(prefix,p.files[id].name))}
     }
     paths
 }
 
 fn Job.add_row(mut job:Job,move path:str,e:Entry) {
-    let _=job.listed.insert(path.clone(),Listed {bytes:e.bytes,modified:e.stamp,flags:e.flags})
+    job.listed.push(.Some(Listed {bytes:e.bytes,modified:e.stamp,flags:e.flags}))
     job.paths.push(move path)
 }
 fn Pane.file_job(p:Pane,kind:Change,move dest:str="") -> Job {
@@ -261,7 +266,7 @@ fn Pane.file_job(p:Pane,kind:Change,move dest:str="") -> Job {
         job.paths.reserve(p.marked.len())
         job.listed.reserve(p.marked.len())
         let prefix=join(p.path,"")
-        for id in p.ordered_marks() {job.add_row("$prefix${p.files[id].name}",p.files[id])}
+        for id in p.ordered_marks() {job.add_row(std.text.concat(prefix,p.files[id].name),p.files[id])}
     }
     job
 }
@@ -408,6 +413,7 @@ fn Pane.finish(mut p: Pane, id: u64, move listed: Listing, hidden: bool, deliver
             }
         }
     }
+    if p.path!=req.to.path || req.to.search!="" {p.cover=0}
     p.path = req.to.path.clone()
     p.revealed=req.to.revealed.clone()
     p.filter = req.to.filter.clone()
@@ -496,7 +502,7 @@ fn State.can_duplicate(s:State) -> bool {
     let p=s.active()
     let w=s.watches[s.side()]
     p.path!="" && p.search=="" && p.pending.id==0 && !p.refresh && p.fault==""
-        && p.snapshot!=0 && p.files.len()<=200000 && !s.on_focus && !s.transfer.active
+        && p.snapshot!=0 && p.files.len()<=200000 && !s.on_focus && !s.switched && !s.transfer.active
         && w.handle!=0 && w.path==p.path && !w.dirty
 }
 
@@ -504,7 +510,7 @@ fn State.can_duplicate(s:State) -> bool {
 fn Pane.duplicate(p:Pane,id:u64,hidden:bool,target:Duplicate) -> Pane {
     let split=target is .Pane
     let copy=Pane {path:p.path.clone(),order:p.order,applied:p.applied,display:p.display,
-        files:p.files.clone(),index:p.index.clone(),snapshot:id}
+        files:p.files.clone(),index:p.index.clone(),snapshot:id,cover:p.cover}
     if split {
         copy.filter=p.filter.clone()
         copy.revealed=p.revealed.clone()

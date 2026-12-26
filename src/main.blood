@@ -141,6 +141,7 @@ fn route(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,input:ui.engine.HostEv
     let e=desktop_chord(input)
     if e.kind==ui.engine.EV_QUIT { s.quitting=true;return }
     if e.kind==201 {return} // A worker wake only signals that a queue may be ready.
+    if e.kind==213 {scene.invalidate();return} // Present once when the graphics device is ready.
     if (e.kind==202 || e.kind==203 || e.kind==210) && s.mode is .Menu {set_mode(mut s,.Browse)}
     if (e.kind==202 || e.kind==203 || e.kind==206 || e.kind==207) && location_event(mut s,scene,e) {
         scene.invalidate()
@@ -202,6 +203,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
         if !o.offscreen() {sync_caption(mut s)}
         if shell_requests(mut s,sh,mut scene) {scene.invalidate()}
         if interact(mut s,mut sh) { scene.invalidate() }
+        if service_saved_tiles(mut s) {scene.invalidate()}
         if persist(mut s,false) {scene.invalidate()}
         if persist_workspace(mut s,false) {scene.invalidate()}
         q.service(s)
@@ -312,15 +314,22 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     configure(mut s,o)
     if o.profile {std.sys.Stdio.eprintln("config_us=${(std.perf.now_ns()-o.start)/1000}")}
     if o.bench { return measure(s.launch) }
+    if s.saved_tiles.enabled {
+        s.saved_tiles.file=prepare_tile_file(cache_root(s.home))
+        if s.active().grid() {resume_saved_tiles(mut s)}
+    }
+    if o.profile && o.media {
+        let root=sys_path(11,"VENA_BENCH_CACHE")
+        if root!="" {
+            s.gallery.disk=open_saved_tiles(root)
+            if s.gallery.disk==0 {std.sys.Stdio.eprintln("Could not open benchmark cache");return 2}
+        }
+    }
     let serial=std.tasks.Tasks.width()<2 || std.tasks.Tasks.carrier_limit()<5
     let limit=std.tasks.Tasks.carrier_limit()
     let width=std.tasks.Tasks.width()
-    // Reserve capacity for the window and directory work. A larger pool
-    // can keep the incoming row decoded on wide displays.
-    let grid=layout(s,true)
-    let budget=if width>=16 {
-        if grid.lines*grid.cols>256 {14u64} else {13u64}
-    } else if width>=12 {width-4} else {std.num.max(1u64,width/2)}
+    // Leave room for the event loop and directory work on every display.
+    let budget=if width>3 {std.num.min(14u64,width-2)} else {1u64}
     let readers=if serial || limit<=5 {0u64}else{std.num.min(budget,limit-5)}
     if o.media {std.sys.Stdio.eprintln("readers=$readers width=$width carriers=$limit")}
     let q=Pipeline.new(serial,readers)
@@ -331,6 +340,7 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
     let status=run_workers(mut s,o,q,q.jobs,q.results,q.looks,q.looked,q.writes,q.done,q.scans,q.thumbs,q.pictures,q.generation,q.host,q.heavy)
     q.release()
     release_workspace(mut s.resume)
+    if s.gallery.disk!=0 {let _=Native.tiles_close(s.gallery.disk,0)}
     status
 }
 
@@ -349,6 +359,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
     let do_pre=!serial && !s.split() && s.active().grid() && readers>0 && s.active().pending.sent && std.tasks.Tasks.carrier_limit()>readers+5
     let pre_path=if do_pre {s.active().pending.to.path.clone()}else{""}
     let pre_hidden=s.hidden
+    let pre_disk=s.gallery.disk
     let pre_m=pane_layout(s,s.active())
     let pre_factor=s.active().factor()
     let pre_vis=pre_m.lines*pre_m.cols
@@ -373,7 +384,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
         let m=fork {if readers>=13 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let n=fork {if readers>=14 {thumbnail_worker(thumbs,pictures,generation,heavy,host_atom)}}
         let pre=fork {
-            if do_pre {startup_prefetch(results,thumbs,window_ready,pre_path,pre_hidden,pre_vis,pre_factor)}
+            if do_pre {startup_prefetch(results,thumbs,window_ready,pre_path,pre_hidden,pre_vis,pre_factor,pre_disk)}
             else {Preload {}}
         }
         if o.software {Native.software(1)}

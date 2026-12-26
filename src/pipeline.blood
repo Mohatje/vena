@@ -18,13 +18,17 @@ linear struct Pipeline {
     scans:Scanners
     serial:bool
 }
+fn tile_capacity(readers:u64) -> u64 {
+    if std.os.windows() && readers>=8 {TILE_RESTORE}else{TILE_BOOT}
+}
 fn Pipeline.new(serial:bool,readers:u64=0) -> Pipeline {
+    let capacity=tile_capacity(readers)
     Pipeline {
         jobs:std.sync.Channel.new<Work>(16),results:std.sync.Channel.new<Reply>(16),
         looks:std.sync.Channel.new<Look>(1),looked:std.sync.Channel.new<Looked>(2),
         writes:std.sync.Channel.new<Job>(1),done:std.sync.Channel.new<Outcome>(1),
-        thumbs:std.sync.Channel.new<Thumbnail>(TILE_BOOT),
-        pictures:std.sync.Channel.new<Produced>(TILE_BOOT),
+        thumbs:std.sync.Channel.new<Thumbnail>(capacity),
+        pictures:std.sync.Channel.new<Produced>(capacity),
         generation:std.sync.Atomic.new<u64>(0),host:std.sync.Atomic.new<u64>(0),readers,
         heavy:std.sync.Channel.new<u64>(TILE_HEAVY),
         scans:Scanners {},serial
@@ -67,7 +71,7 @@ fn Pipeline.service(q:Pipeline,s:State) needs {Native,std.tasks.Tasks} {
         if q.jobs.try_recv() is .Ok(work) {
             if !pending(s,work.id) {continue}
             q.scans.left.store(work.id,.Release)
-            let listing=scan(work,q.scans.left,q.scans,q.results,q.host)
+            let listing=process_scan(move work,q.scans.left,q.scans,q.results,q.host)
             q.scans.left.store(0,.Release)
             let _=q.results.try_send(move listing)
         } else {break}

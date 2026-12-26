@@ -1,0 +1,243 @@
+namespace vena
+
+// Cameras store a rendered JPEG alongside the sensor data. Read only the
+// directories at the front and at most one explicitly referenced preview.
+// Never interpret the sensor strip, walk arbitrary bytes looking for JPEGs,
+// or trust a file offset as an index into a shorter buffer.
+const RAW_HEADER:u64=131072
+const RAW_LIMIT:u64=8388608
+
+fn camera_raw(ext:str) -> bool {
+    ext=="dng" || ext=="nef" || ext=="nrw" || ext=="arw" || ext=="sr2" ||
+    ext=="cr2" || ext=="cr3" || ext=="raf" || ext=="rw2" || ext=="orf"
+}
+
+@derive(Copy)
+struct CameraJpeg {
+    start:u64=0
+    size:u64=0
+    orientation:u64=1
+}
+
+fn camera_span(start:u64,size:u64,total:u64,code:u64) -> CameraJpeg {
+    if start<8 || size<4 || size>RAW_LIMIT || start>total || size>total-start {return CameraJpeg {}}
+    CameraJpeg {start,size,orientation:if code>0 && code<=8 {code}else{1u64}}
+}
+
+// Prefer a modest preview over a large one. Tiny 160x120 camera icons
+// commonly include black bars and are a last resort.
+fn prefer_camera(mut best:CameraJpeg,other:CameraJpeg) {
+    if other.size==0 {return}
+    let tiny=best.size<24576
+    let small=other.size<24576
+    if best.size==0 || (tiny && !small) ||
+       (tiny==small && (if tiny {other.size>best.size}else{other.size<best.size})) {
+        best=other
+    }
+}
+
+fn ifd_count(t:[u8],at:u64,le:bool) -> u64 {
+    if at<8 || at+2>t.len() {return 0}
+    let count=exif_short(t,at,le)
+    if count>512 || at+2+count*12>t.len() {0u64}else{count}
+}
+fn ifd_field(t:[u8],at:u64,le:bool,tag:u64) -> u64 {
+    let count=ifd_count(t,at,le)
+    for i in 0..count {
+        let p=at+2+i*12
+        if exif_short(t,p,le)==tag {return p}
+    }
+    0
+}
+fn ifd_number(t:[u8],p:u64,le:bool) -> u64 {
+    if p==0 || exif_long(t,p+4,le)!=1 {return 0}
+    let kind=exif_short(t,p+2,le)
+    if kind==3 {exif_short(t,p+8,le)}
+    else if kind==4 || kind==13 {exif_long(t,p+8,le)}
+    else {0u64}
+}
+fn ifd_value(t:[u8],at:u64,le:bool,tag:u64) -> u64 {
+    ifd_number(t,ifd_field(t,at,le,tag),le)
+}
+
+// Only known camera directories are accepted here. Their offsets are
+// relative to the maker's data or the embedded TIFF header.
+fn maker_preview(t:[u8],p:u64,code:u64,total:u64,le:bool) -> CameraJpeg {
+    if p==0 {return CameraJpeg {}}
+    let size=exif_long(t,p+4,le)
+    let start=exif_long(t,p+8,le)
+    if size<18 || start<8 || start+18>t.len() || start+size>total {return CameraJpeg {}}
+    let d=t[start..std.num.min(t.len(),start+size)]
+    let pos=0u64
+    let len=0u64
+    if d[0..6].eq(b"Nikon\0") && d[6]==2 {
+        let b=d[10..d.len()]
+        let order=b[0..2].eq(b"II")
+        if (!order && !b[0..2].eq(b"MM")) || exif_short(b,2,order)!=42 {return CameraJpeg {}}
+        let dir=ifd_value(b,exif_long(b,4,order),order,17)
+        let off=ifd_value(b,dir,order,513)
+        if off!=0 {pos=10+off}
+        len=ifd_value(b,dir,order,514)
+    } else if d[0..8].eq(b"RICOH\0II") {
+        len=ifd_value(d,8,true,3)
+        pos=ifd_value(d,8,true,4)
+    } else if d[0..14].eq(b"OM SYSTEM\0\0\0II") || d[0..10].eq(b"OLYMPUS\0II") {
+        let dir=if d[1]=='M' {16u64}else{12u64}
+        let settings=ifd_value(d,dir,true,8224)
+        if ifd_value(d,settings,true,256)!=1 {return CameraJpeg {}}
+        pos=ifd_value(d,settings,true,257)
+        len=ifd_value(d,settings,true,258)
+    }
+    if pos<8 || pos+len>size {return CameraJpeg {}}
+    camera_span(start+pos,len,total,code)
+}
+
+fn tagged_preview(t:[u8],total:u64) -> CameraJpeg {
+    if t.len()<10 {return CameraJpeg {}}
+    let le=t[0..2].eq(b"II")
+    if !le && !t[0..2].eq(b"MM") {return CameraJpeg {}}
+    let magic=exif_short(t,2,le)
+    if magic!=42 && magic!=85 && magic!=20306 && magic!=21330 {return CameraJpeg {}}
+    let root=exif_long(t,4,le)
+    if ifd_count(t,root,le)==0 {return CameraJpeg {}}
+    let code=ifd_value(t,root,le,274)
+    // RW2 JpgFromRaw stores its length in the entry count.
+    if magic==85 {
+        let p=ifd_field(t,root,le,46)
+        if p==0 || exif_short(t,p+2,le)!=7 {return CameraJpeg {}}
+        return camera_span(exif_long(t,p+8,le),exif_long(t,p+4,le),total,code)
+    }
+    let exif=ifd_value(t,root,le,34665)
+    let best=maker_preview(t,ifd_field(t,exif,le,37500),code,total,le)
+    prefer_camera(mut best,maker_preview(t,ifd_field(t,root,le,50740),code,total,le))
+    // At most the root, one thumbnail IFD and sixteen direct SubIFDs.
+    let dirs:Vec<u64>=[root]
+    let tail=root+2+12*ifd_count(t,root,le)
+    let icon=if tail+4<=t.len() {exif_long(t,tail,le)}else{0u64}
+    if icon!=0 {dirs.push(icon)}
+    let sub=ifd_field(t,root,le,330)
+    if sub!=0 {
+        let n=exif_long(t,sub+4,le)
+        let pos=exif_long(t,sub+8,le)
+        let kind=exif_short(t,sub+2,le)
+        if kind==4 || kind==13 {
+            if n==1 {dirs.push(pos)}
+            else if n<=16 && pos+4*n<=t.len() {
+                for i in 0..n {dirs.push(exif_long(t,pos+4*i,le))}
+            }
+        }
+    }
+    for dir in dirs {
+        // IFD1 can contain a letterboxed icon even when a proper preview
+        // is available in IFD0, regardless of compressed size.
+        if (dir==icon && best.size!=0) || ifd_count(t,dir,le)==0 {continue}
+        let compression=ifd_value(t,dir,le,259)
+        let color=ifd_value(t,dir,le,262)
+        if (compression!=0 && compression!=6 && compression!=7) ||
+           (color!=0 && color!=2 && color!=6) || ifd_value(t,dir,le,254)>1 {continue}
+        let local=ifd_value(t,dir,le,274)
+        let rotation=if local==0 {code}else{local}
+        let start=ifd_value(t,dir,le,513)
+        let length=ifd_value(t,dir,le,514)
+        if start==0 && (compression==6 || compression==7) {
+            start=ifd_value(t,dir,le,273)
+            length=ifd_value(t,dir,le,279)
+        }
+        prefer_camera(mut best,camera_span(start,length,total,rotation))
+    }
+    best
+}
+
+// CR3 stores its primary orientation in CMT1 and its rendered preview
+// in a top-level Canon UUID box. Limit the number and extent of boxes.
+fn canon_uuid(d:[u8],start:u64,preview:bool) -> bool {
+    if start+24>d.len() || !d[start+4..start+8].eq(b"uuid") {return false}
+    let id=d[start+8..start+24]
+    if preview {
+        exif_long(id,0,false)==0xeaf42b5e && exif_long(id,4,false)==0x1c984b88 &&
+        exif_long(id,8,false)==0xb9fbb7dc && exif_long(id,12,false)==0x406e4d16
+    } else {
+        exif_long(id,0,false)==0x85c0b687 && exif_long(id,4,false)==0x820f11e0 &&
+        exif_long(id,8,false)==0x8111f4ce && exif_long(id,12,false)==0x462b6a48
+    }
+}
+fn canon_rotation(d:[u8],start:u64,end:u64) -> u64 {
+    if start+24>end || end>d.len() || !canon_uuid(d,start,false) {return 1}
+    let limit=start+exif_long(d,start,false)
+    if limit>end {return 1}
+    let pos=start+24
+    for _i in 0..64u64 {
+        if pos+8>limit {break}
+        let n=exif_long(d,pos,false)
+        if n<8 || pos+n>limit {break}
+        if d[pos+4..pos+8].eq(b"CMT1") {return tiff_orientation(d[pos+8..pos+n])}
+        pos+=n
+    }
+    1
+}
+fn camera_jpeg(d:[u8],total:u64) -> CameraJpeg {
+    if d.len()<16 || d.len()>total {return CameraJpeg {}}
+    if d[0..16].eq(b"FUJIFILMCCD-RAW ") && d.len()>=92 {
+        return camera_span(exif_long(d,84,false),exif_long(d,88,false),total,1)
+    }
+    if !d[4..12].eq(b"ftypcrx ") {return tagged_preview(d,total)}
+    let pos=0u64
+    let code=1u64
+    for _i in 0..64u64 {
+        if pos+8>d.len() {break}
+        let n=exif_long(d,pos,false)
+        if n<8 || pos+n>total {break}
+        let kind=d[pos+4..pos+8]
+        if kind.eq(b"moov") {code=canon_rotation(d,pos+8,pos+n)}
+        if n>=56 && pos+56<=d.len() && canon_uuid(d,pos,true) && d[pos+36..pos+40].eq(b"PRVW") {
+            let atom=exif_long(d,pos+32,false)
+            let size=exif_long(d,pos+52,false)
+            if atom>=24 && atom+32<=n && size<=atom-24 {
+                return camera_span(pos+56,size,total,code)
+            }
+        }
+        pos+=n
+    }
+    CameraJpeg {}
+}
+
+struct CameraData {
+    data:buf<u8> = std.buf.new<u8>()
+    span:CameraJpeg=CameraJpeg {}
+}
+
+// Keep the bytes for a bounded retry with the ordinary decoder. A preview
+// wholly inside the prefix does not require another read or copy.
+fn read_camera(path:str,size:u64,stamp:u64) -> CameraData needs {Native} {
+    if size<16 || !camera_raw(extension(path)) {return CameraData {}}
+    let cap=std.num.min(size,RAW_HEADER)
+    let prefix=std.buf.filled<u8>(cap,0)
+    let m=Meta {}
+    let n=Native.read(path,mut std.buf.slice_u8_mut(mut prefix,0,cap),mut m)
+    if n!=cap || m.error!=0 || m.bytes!=size || m.stamp!=stamp {return CameraData {}}
+    let span=camera_jpeg(std.buf.slice_u8(prefix,0,n),size)
+    if span.size==0 {return CameraData {}}
+    if span.start+span.size<=n {return CameraData {data:move prefix,span}}
+    let photo=std.buf.filled<u8>(span.size,0)
+    let status=Meta {}
+    let got=Native.read_at(path,span.start,mut std.buf.slice_u8_mut(mut photo,0,span.size),mut status)
+    if got!=span.size || status.error!=0 || status.bytes!=size || status.stamp!=stamp {return CameraData {}}
+    span.start=0
+    CameraData {data:move photo,span}
+}
+
+fn CameraData.render(src:CameraData,bx:u64,by:u64,tile:bool) -> Raster needs {Native} {
+    if src.span.size==0 {return Raster {}}
+    let data=std.buf.slice_u8(src.data,src.span.start,src.span.start+src.span.size)
+    let head=raster_header(data) ?? return Raster {}
+    if !(head.format is .Jpeg) {return Raster {}}
+    // An embedded JPEG may carry its own copy of the rotation. Apply once.
+    let rotation=if orientation(data)==1 {src.span.orientation}else{1u64}
+    let (x,y)=upright(bx,by,rotation)
+    let codec=if tile {RasterDecoder.Tile}else{RasterDecoder.Auto}
+    let frame=decode_checked(data,head,x,y,codec,tile) ?? return Raster {}
+    orient_small(mut frame,rotation)
+    frame.sw=0
+    frame.sh=0
+    frame
+}

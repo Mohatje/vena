@@ -1,8 +1,8 @@
 namespace vena
 
-// Blood's Windows image replacement synchronizes the graphics queue.
-// Pack complete adjacent strips (including decoded lookahead) into one
-// upload. A partially loaded row keeps the normal incremental path.
+// Group ready strips (including decoded lookahead) into one upload.
+// Same-sized packs can update an existing texture. A partially loaded
+// row keeps the normal incremental path.
 const PACK_ROWS:u64=4
 struct RowPack {
     texture:ui.ImageId
