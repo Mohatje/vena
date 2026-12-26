@@ -3,6 +3,8 @@ namespace vena
 // Search siblings in small batches. Each reader lends at most one page of
 // entries and one open directory to the scanner. Merge in breadth-first order
 // so cancellation, early results and the result cap have predictable behavior.
+const SEARCH_BATCH:u64=24576
+const SEARCH_STEP:u64=128
 struct SearchPage {
     block:SearchBlock = SearchBlock {}
     handle:u64 = 0
@@ -12,9 +14,16 @@ struct SearchPage {
     invalid:u64 = 0
 }
 
-fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
-             slot:std.sync.Atomic<u64>,scanners:Scanners,limit:u64=1024,save:bool=false) -> SearchPage needs {Native} {
+fn read_page(job:Work,terms:FindTerms,rel:str,handle:u64,
+             slot:std.sync.Atomic<u64>,scanners:Scanners,
+             allocated:std.sync.Atomic<u64>,save:bool) -> SearchPage needs {Native} {
     let page=SearchPage {handle}
+    // A unit is enough for one result path, six names scanned, or
+    // 320 bytes of history. Readers claim more in groups of 128, only
+    // when one limit is reached. A continuation runs by itself.
+    let quota=if handle!=0 {1024u64}else{SEARCH_STEP}
+    let limit=if handle!=0 {2048u64}else{8192u64}
+    if save {page.block.allowance=std.num.min(SEARCH_BLOCK_MAX,quota*320)}
     let m=Meta {}
     if slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed) {return page}
     if page.handle==0 {
@@ -24,6 +33,14 @@ fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
     let bytes=std.buf.filled<u8>(4096,0)
     for i in 0..limit {
         if i%128==0 && (slot.load(.Relaxed)!=job.id || scanners.stop.load(.Relaxed)) {break}
+        // Leave room for one final UTF-8 name and its folded spelling.
+        if page.found.len()+page.folders.len()>=quota || i>=quota*6 ||
+           (save && page.block.bytes+16384>=page.block.allowance) {
+            if handle!=0 || quota>=4096 || page.block.allowance>=SEARCH_BLOCK_MAX ||
+               allocated.fetch_add(SEARCH_STEP,.Relaxed)>=SEARCH_BATCH {break}
+            quota+=SEARCH_STEP
+            if save {page.block.allowance=std.num.min(SEARCH_BLOCK_MAX,quota*320)}
+        }
         let n=Native.dir_next(page.handle,mut m,mut std.buf.slice_u8_mut(mut bytes,0,4096))
         if n==0 {
             Native.dir_close(page.handle)
@@ -36,13 +53,8 @@ fn read_page(job:Work,terms:Vec<str>,rel:str,handle:u64,
         if name=="" {page.invalid+=1;continue}
         if (m.flags&13)==1 {page.folders.push(join(rel,name))}
         let key=lower(name)
-        // Most entries miss a narrow query. Move their names straight into
-        // the watched listing. Only results also need a copy for display.
-        if !matches_query(terms,key) {
-            if save {page.block.keep(move name,move key,m)}
-            continue
-        }
-        if save {page.block.keep(name.clone(),key.clone(),m)}
+        if save {page.block.keep(name,key,m)}
+        if !matches_query(terms,key) {continue}
         // Sort and find by the displayed filename. Keep the path on the entry.
         if rel!="" {name=join(rel,name)}
         page.found.push(Entry {name,key,flags:m.flags,bytes:m.bytes,stamp:m.stamp})
@@ -68,7 +80,7 @@ priv fn search_order(root:Vec<Entry>) -> Vec<u32> {
 fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
                   output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
     let reply=Reply {id:job.id,listing:Listing {},order:job.order}
-    let terms=std.text.split_whitespace(lower(job.search))
+    let terms=find_terms(job.search)
     let width=std.tasks.Tasks.width()
     // Give each worker several small siblings per dispatch. This is a
     // batch size, not a thread count. Avoid retaining many directory
@@ -108,10 +120,13 @@ fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
         let end=std.num.min(index+count,queue.len())
         let dirs:Vec<str>=[]
         for i in index..end {dirs.push(std.mem.replace(mut queue[i],""))}
-        // Bound speculative names across a wide batch to fewer than
-        // 25,000. A continuation still reads full 1,024-entry pages.
-        let limit=if dirs.len()>24 {384u64}else{1024u64}
-        let pages=std.tasks.par_map(dirs) {dir=>read_page(job,terms,dir,0,slot,scanners,limit,save)}
+        // A shared budget lets large siblings use the space small ones
+        // leave free. Reserve one step per directory, then share the rest.
+        // At most 7.5 MiB of estimated history is in flight in this batch.
+        let allocated=std.sync.Atomic.new<u64>(SEARCH_STEP*dirs.len())
+        let pages=std.tasks.par_map_dynamic(dirs,1) {dir=>
+            read_page(job,terms,dir,0,slot,scanners,allocated,save)
+        }
         count=wide
         for page in move pages {
             let rel=dirs[index-base]
@@ -135,7 +150,7 @@ fn search_folders(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,
                     if reply.listing.files.len()==25000 {capped=true;break}
                 }
                 if capped || page.handle==0 {break}
-                page=read_page(job,terms,rel,page.handle,slot,scanners,1024,save)
+                page=read_page(job,terms,rel,page.handle,slot,scanners,allocated,save)
             }
             if page.handle!=0 {Native.dir_close(page.handle)}
             index+=1

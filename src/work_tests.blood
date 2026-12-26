@@ -382,7 +382,7 @@ test "a repeated search verifies colliding masks, suffixes and original paths" {
 }
 
 test "over-budget searches immediately discard the partial record" {
-    for cap in [0u64,1u64,2u64] {
+    for cap in [0u64,1u64,2u64,3u64] {
         let tree=SearchTree {}
         let one=SearchBlock {}
         one.keep("one","one",Meta {})
@@ -391,8 +391,82 @@ test "over-budget searches immediately discard the partial record" {
         next.keep("two","two",Meta {})
         if cap==0 {tree.bytes=8388608}
         if cap==1 {next.bytes=131073}
+        if cap==3 {next.allowance=SEARCH_BLOCK_MAX+1}
         if cap==2 {for _i in 1..1024u64 {tree.blocks.push(SearchBlock {})}}
         assert !tree.append(move next,"nested")
         assert tree.folders==0 && tree.bytes==0 && tree.blocks.is_empty()
+    }
+}
+
+test "a saved search continues across the byte budget without losing a filename" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("vena-search-page")?
+        defer temp.close_quiet()
+        let root=temp.path()
+        // The first page must fill by bytes, before its record or result limit.
+        let prefix="A LONG TITLE WITH TWO SPELLINGS FOR THE SEARCH HISTORY"
+        for i in 0..151u64 {assert Native.create(join(root,"$prefix $i Éclair.PNG"),0)==0}
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let job=Work {id:3,path:root.clone(),search:"unmatched *.md",order:Sort {}}
+        let terms=find_terms(job.search)
+        let full=std.sync.Atomic.new<u64>(SEARCH_BATCH)
+        // A superseded request cannot open a directory.
+        let cancelled=read_page(job,terms,"",0,q.scans.left,q.scans,full,true)
+        assert cancelled.handle==0 && cancelled.block.entries.is_empty()
+        q.scans.left.store(3,.Release)
+        let handle=0u64
+        let tree=SearchTree {folders:1}
+        loop {
+            let page=read_page(job,terms,"",handle,q.scans.left,q.scans,full,true)
+            handle=page.handle
+            assert page.error==0 && page.invalid==0 && page.found.is_empty()
+            assert !page.block.entries.is_empty() && page.block.bytes<=page.block.allowance
+            assert tree.append(move page.block,"")
+            if handle==0 {break}
+        }
+        assert tree.blocks.len()>=2 && tree.blocks[0].entries.len()<151
+        let replay=Work {id:3,path:root.clone(),order:Sort {},search:"  *.PNG   ÉcLAIR title  ",tree:move tree}
+        let answer=recent_search(replay,q.scans.left,q.scans,q.results,q.host)
+        assert answer.listing.files.len()==151
+        for i in 0..151u64 {
+            let file=answer.listing.files[i]
+            assert file.name=="$prefix $i Éclair.PNG" && file.key==lower(file.name)
+        }
+        q.scans.left.store(4,.Release)
+        let stopped=recent_search(replay,q.scans.left,q.scans,q.results,q.host)
+        assert stopped.listing.files.is_empty() && stopped.note==""
+    }
+}
+
+test "packed search names preserve order, flags and extension rules at the result cap" {
+    provide { Native } {
+        let q=Pipeline.new(true)
+        defer q.release()
+        defer q.close()
+        let tree=SearchTree {folders:8}
+        for dir in 0..7u64 {
+            let block=SearchBlock {allowance:1048576}
+            for i in 0..4096u64 {
+                let name=if i%2==0 {"frame $i.ß.png"} else {"FRAME $i.ß.PNG"}
+                block.keep(name,lower(name),Meta {bytes:i,stamp:dir,flags:if i%2==0 {0u32} else {4u32}})
+            }
+            assert tree.append(move block,"Disc $dir")
+        }
+        assert tree.bytes<8388608
+        q.scans.left.store(4,.Release)
+        let job=Work {id:4,path:"",search:"*.PNG frame *.ß.png",order:Sort {},tree:move tree,early:true}
+        let answer=recent_search(job,q.scans.left,q.scans,q.results,q.host)
+        assert answer.listing.files.len()==25000 && answer.note.starts_with("Showing the first 25,000")
+        if q.results.try_recv() is .Ok(first) {assert first.early && first.listing.files.len()==64}
+        else {assert false}
+        let seen:Set<str>=Set.new()
+        for e in answer.listing.files {
+            let n=e.bytes
+            assert e.stamp*4096+n<25000 && e.link()==(n%2==1)
+            assert e.key=="frame $n.ß.png" && seen.insert(e.name.clone())
+        }
+        assert seen.contains(join("Disc 6","FRAME 423.ß.PNG"))
     }
 }

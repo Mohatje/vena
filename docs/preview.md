@@ -50,6 +50,8 @@ For large Windows folders, Vena can read the next directory block while it proce
 
 On Windows, a second search can reuse the previous traversal on a local fixed drive. Vena remembers one complete traversal in memory for up to 20 seconds, with a budget of 8 MiB for estimated entry and path data. It discards the snapshot if a file changes, the folder is replaced, a subscription fails, you change the hidden-file setting, you switch tabs, or the window regains focus. A skipped directory, invalid name or truncated first search prevents reuse. A manual refresh reads the folder again. A small bit mask per saved name lets a later query skip impossible matches. Vena verifies every remaining name with its regular search rules, including multiple terms and extension patterns. This feature never writes a search index to disk.
 
+Search parses the words and extension patterns once per query. Each reader starts with a small share of the batch and can claim more as it goes. A folder with thousands of files can use space left by a sibling with only a few. Results still merge in breadth-first order, including the first 64 matches and the 25,000-result limit. A saved block packs names together and stores a separate lowercase spelling only when it differs. Reaching the block limit starts another page of the same directory.
+
 When copying a tree, Vena can overlap small files from different branches. It still creates every destination exclusively and checks file identities. Renames and moves retain their normal ordering. Vena never removes a partial tree automatically after a failure.
 
 ## Where the time went

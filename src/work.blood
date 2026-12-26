@@ -62,14 +62,6 @@ fn send_early(job:Work,files:Vec<Entry>,output:std.sync.Channel<Reply>,host:u64)
     let reply=Reply {id:job.id,listing:Listing {files:partial,index},early:true,order:job.order}
     if output.try_send(move reply) is .Ok(_) { wake(host) }
 }
-fn matches_query(terms:Vec<str>,key:str) -> bool {
-    for term in terms {
-        if term.starts_with("*.") {
-            if !key.ends_with(term[1..term.len()]) { return false }
-        } else if !matches_name(key,term) { return false }
-    }
-    true
-}
 
 fn scan(job:Work,slot:std.sync.Atomic<u64>,scanners:Scanners,output:std.sync.Channel<Reply>,host:std.sync.Atomic<u64>) -> Reply needs {Native,std.tasks.Tasks} {
     let reply=Reply {id:job.id,listing:Listing {},order:job.order}
