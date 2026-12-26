@@ -99,6 +99,7 @@ fn context_view(s:State,mut v:ui.View<Msg>,k:Ink) {
                         line_text(mut v,"title",c.label,.Fill,k.normal,12.5)
                         if c.keys!="" {txt(mut v,"keys",key_label(c.keys),k.quiet,11.0,ui.FACE_MONO)}
                     }
+                    if c.act is .DiskSettings {v.on_input(|move e| tool_input("disk","",e))}
                 }
             }
         }

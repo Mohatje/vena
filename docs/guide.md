@@ -14,6 +14,17 @@ For an upgrade, close your windows and run the new installer or replace the extr
 
 Pass a folder or filename to the executable to open that location directly. No compiler or development tools are needed. Screenshots, recordings and sample photos stay out of app downloads. The [online README](https://github.com/Mohatje/vena#readme) includes the walkthroughs.
 
+## Mac folder access
+
+You can use Vena without Full Disk Access. When you open or preview a protected folder such as Documents, macOS may ask to let Vena read its contents. Choose **Allow** for folders you want to browse. To review a decision, open **System Settings → Privacy & Security → Files & Folders → Vena**.
+
+If you prefer broader access and trust this copy of Vena, choose **Vena → Settings…** (**⌘,**) and click **Full Disk Access…** at the bottom. You can also find the command with **⌘P**. This opens Apple's settings. Adding Vena to the list and turning on the switch is up to you.
+
+1. In **System Settings → Privacy & Security → Full Disk Access**, find Vena. If it's missing, use **+** and select `Vena.app` in Applications.
+2. Authenticate if asked, enable Vena and reopen it. Turn the same switch off to revoke access.
+
+[Full Disk Access](https://support.apple.com/en-us/149699) includes private data from other apps. It’s separate from Gatekeeper’s first-launch check. This release has an ad-hoc signature, so macOS may ask again after an update.
+
 ## Win+E
 
 To open a Vena window with **Win+E**, press **Ctrl+comma** and turn on **Use Win+E for Vena**. The switch is off on a fresh install. Enabling it starts a tray process for your account and registers it to run when you sign in. It works even with no Vena windows open. Double-click the tray icon to open a window.

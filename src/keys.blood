@@ -129,7 +129,7 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='i' {act(mut s,if mods.shift {.SelectKind} else {.Invert})}
         else if ch=='s' {act(mut s,if mods.shift {.RestoreSelection} else {.SaveSelection})}
         else if ch=='m' && mods.shift {act(mut s,.SelectMatches)}
-        else if ch=='z' { act(mut s,.Undo) }
+        else if ch=='z' && !(std.os.macos() && mods.shift) { act(mut s,.Undo) }
         else if ch=='n' { act(mut s,if mods.shift {.Create}else{.CreateFile}) }
         else if ch=='c' { act(mut s,if mods.shift {.CopyPath}else{.Copy}) }
         else if ch=='x' { act(mut s,.Cut) }

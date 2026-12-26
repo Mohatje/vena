@@ -18,7 +18,7 @@ Vena draws 32 rows in a 1200 × 750 window at the default zoom. Tiles and Galler
 
 - **Windows** — Run the MSI, then open Vena from Start. The portable ZIP runs after extraction. Both builds are unsigned.
 - **Ubuntu** — In the download folder, run `sudo apt install ./Vena-linux-x64.deb`, then start `vena`.
-- **macOS** — Move `Vena.app` into Applications. This build is ad-hoc signed and unnotarized. [Apple explains how to review a blocked app](https://support.apple.com/en-us/102445).
+- **macOS** — Move `Vena.app` into Applications. This build is ad-hoc signed and unnotarized. [Apple explains how to review a blocked app](https://support.apple.com/en-us/102445). You can grant [folder access](docs/guide.md#mac-folder-access) as you go or open **Vena → Settings → Full Disk Access**.
 
 See [requirements and troubleshooting](docs/guide.md#install) and [release notes and SHA-256 checksums](https://github.com/Mohatje/vena/releases/latest). Vena is early software. Try a disposable folder before moving important files.
 

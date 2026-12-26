@@ -6,6 +6,24 @@ Vim keys are on by default. Press **;** and then **g** to jump to the next name 
 
 Press **F8** or click **Vim keys** in the status bar to switch to type-to-select. The setting persists. In this mode, ordinary letters select a name directly, a repeated initial cycles through matches, and a quickly typed prefix narrows the jump. **Backspace** edits a live prefix. A pause of 1.25 seconds ends it. For commands bound to plain letters use their modified shortcuts or **Ctrl+P**.
 
+## Mac shortcuts
+
+Use the **File**, **Edit**, **View** and **Go** menus for common actions. Right-click or Control-click a file, an empty area, a sidebar folder or a breadcrumb for its own menu.
+
+| Keys | Action |
+| --- | --- |
+| ⌘, | Open Settings, including optional [Full Disk Access](guide.md#mac-folder-access) |
+| ⌘O, ⌘↓ or Return | Open the selected item |
+| ⌘↑ | Go to the enclosing folder |
+| ⌘L | Edit the path. ⇧⌘G also works when there’s no active name match. |
+| ⌥⌘R | Show the selection in Finder |
+| ⇧⌘P / ⇧⌘. | Toggle Preview / hidden items. ⌘H hides Vena. |
+| ⌘C, then ⌘V or ⌥⌘V | Copy items, then paste a copy or move the originals here |
+| ⌥⌘C | Copy paths |
+| ⌘Delete | Ask to move selected items to the Trash |
+| Control+Tab / Control+Shift+Tab | Next / previous tab. ⇧⌘] and ⇧⌘[ also work. |
+| ⌘W / ⇧⌘W | Close the focused split or tab / close the window |
+
 ## Navigate
 
 | Keys | Action |

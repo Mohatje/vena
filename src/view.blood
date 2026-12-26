@@ -12,7 +12,8 @@ fn tool_hint(key:str,shape:str) -> str {
     if key=="split" {return "Pane controls     $mod D   Split right     $mod Shift D   Split down"}
     if key=="close-pane" {return "Close pane     $mod W"}
     if key=="restore-panes" {return "Restore panes     $mod Shift Enter"}
-    if key=="peek" {return "Preview     F3"}
+    if key=="peek" {return "Preview     ${key_label("F3")}"}
+    if key=="disk" {return "Full Disk Access includes private app data. Manage it in System Settings."}
     if key=="back" {return if std.os.macos() {"Back     ⌥ ←"} else {"Back     Alt ←"}}
     if key=="forward" {return if std.os.macos() {"Forward     ⌥ →"} else {"Forward     Alt →"}}
     if key=="up" {return if std.os.macos() {"Parent folder     ⌘ ↑"} else {"Parent folder     Alt ↑"}}
@@ -25,7 +26,7 @@ fn tool_hint(key:str,shape:str) -> str {
     if key=="view" {return "Folder view and columns     $mod 1 – 4"}
     if key=="appearance" {return if std.os.macos() {"Settings     ⌘ ,"} else {"Appearance     $mod ,"}}
     if key=="more" {return "Folder actions"}
-    if shape=="close" {return "Close preview     F3"}
+    if shape=="close" {return "Close preview     ${key_label("F3")}"}
     ""
 }
 fn tool_input(key:str,shape:str,ev:ui.InputEvent) -> ui.Reply<Msg> {
@@ -619,7 +620,12 @@ fn status(s:State,mut v:ui.View<Msg>,k:Ink) {
             txt(mut v,"exit","Esc   Clear",k.quiet,11.5)
         }
         else if s.mode is .Menu && s.popup.kind is .Views | .Columns | .Appearance | .Selection | .Panes | .CopyTo | .MoveTo | .SwitchTo {
-            line_text(mut v,"options",option_hint(s.popup.kind,s.width<850.0,p.search!=""),.Fill,k.muted,11.5)
+            let disk=std.os.macos() && s.popup.kind is .Appearance &&
+                (s.hover_note==tool_hint("disk","") || (s.choice>0 && s.choice+1==appearance_choices(s).len()))
+            let hint=if disk {
+                if s.width<850.0 {"Optional · Opens Full Disk Access in System Settings"} else {tool_hint("disk","")}
+            } else {option_hint(s.popup.kind,s.width<850.0,p.search!="")}
+            line_text(mut v,"options",hint,.Fill,k.muted,11.5)
         }
         else if s.mode is .Find {
             line_text(mut v,"finding",if s.width>=770.0 {"Enter   Keep highlights     ↑ ↓   Previous / next     Esc   Cancel"} else {"Enter   Accept     Esc   Cancel"},.Fill,k.muted,12.0)

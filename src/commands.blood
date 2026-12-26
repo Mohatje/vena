@@ -38,7 +38,7 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Toggle hidden items", keys:"Ctrl H", act:.Hide },
         Choice { label:"Folder view and defaults", keys:"", act:.Views, icon:"grid" },
         Choice { label:"Choose Details columns", keys:"Ctrl Shift ,", act:.Columns, icon:"columns" },
-        Choice { label:"Appearance and zoom", keys:"Ctrl ,", act:.Appearance, icon:"settings" },
+        Choice { label:if std.os.macos() {"Settings · appearance and zoom"} else {"Appearance and zoom"}, keys:"Ctrl ,", act:.Appearance, icon:"settings" },
         Choice { label:"Toggle workspace restore · tabs and panes",keys:"",act:.ResumeWorkspace,icon:"split" },
         Choice { label:"Toggle thumbnail cache on disk", keys:"Up to 1 GiB",act:.SaveTiles,icon:"picture" },
         Choice { label:"Clear saved thumbnails", keys:"",act:.ClearTiles,icon:"trash" },
@@ -62,7 +62,7 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Open folder in new tab", keys:"Ctrl Enter", act:.NewTabHere },
         Choice { label:"Switch to tab", keys:"Ctrl Shift A", act:.TabList, icon:"list" },
         Choice { label:"Reopen closed tab or pane", keys:"Ctrl Shift T", act:.Reopen, icon:"refresh" },
-        Choice { label:"Close tab", keys:"Ctrl Shift W", act:.CloseTab },
+        Choice { label:"Close tab", keys:if std.os.macos() {""} else {"Ctrl Shift W"}, act:.CloseTab },
         Choice { label:"Refresh", keys:"F5", act:.Reload,icon:"refresh" },
         Choice { label:"Parent folder", keys:"Backspace", act:.Up, icon:"up" },
         Choice { label:"Open selection", keys:"Enter", act:.Open,icon:"right" },
@@ -170,6 +170,7 @@ fn set_mode(mut s:State, mode:Mode, value:str="") {
         if mode is .Rename {s.intent=s.active().file_job(.Rename)}
     }
     s.completion=Completion {}
+    s.pointer.wheel=WheelTravel {}
     s.hover_note=""
     s.jump=NameJump {}
     if s.mode is .Find && !(mode is .Find) {s.find_start=FindOrigin {}}

@@ -11,6 +11,7 @@ Welcome to Vena. Start with **Ctrl+P** to see available commands and shortcuts. 
 - **Ctrl+D** splits right. **Ctrl+Shift+D** splits down. **Tab** changes panes. **Ctrl+Shift+T** reopens the last pane or tab you closed.
 - **Ctrl+J** reviews file operations. Try a disposable folder before moving important files.
 - **Ctrl+comma** opens appearance settings. Turn on **Restore workspace on launch** to keep your tabs and splits between visits. On Windows this is also where you can choose to open Vena with **Win+E**.
+- **On Mac**, use **Vena → Settings…** or **⌘,**. You can allow individual folders as you open or preview them. The optional [Full Disk Access](docs/guide.md#mac-folder-access) command opens System Settings. It can grant access to private data from other apps.
 
 The [guide](docs/guide.md) and [shortcut reference](docs/shortcuts.md) are included for offline use. The [project page](https://github.com/Mohatje/vena) has screenshots, short videos and links to the latest release.
 
