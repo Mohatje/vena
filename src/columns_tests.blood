@@ -30,6 +30,11 @@ test "appearance fits at minimum height with both cache controls and the last ac
             // action is serviced in this isolated headless window.
             assert s.mode is .Browse
             if std.os.windows() {assert s.shortcut.toggle;s.shortcut.toggle=false}
+            else if std.os.macos() {
+                assert choices[choices.len()-1].act is .DiskSettings
+                assert s.window.disk_settings && !s.saved_tiles.clear && !s.resume.toggle
+                s.window.disk_settings=false
+            }
             else if enabled {assert s.saved_tiles.clear}
             else {assert s.resume.toggle}
         }
