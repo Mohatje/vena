@@ -11,7 +11,7 @@ enum Action {
     NewTab, CloseTab, TabList, Folders, Reopen, NextTab, PreviousTab, OtherSide, NewTabHere
     SelectionTools, SelectMatches, Invert, SelectKind, SaveSelection, RestoreSelection, ForgetSelection
     SortName, SortType, SortDate, SortSize, ResetSort, SelectAll, Clear, ClearFilter, ClearFind, CancelTransfer, Mark, Pin, CopyPath
-    Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, Terminal, CopyOther, MoveOther, Reveal
+    Create, CreateFile, Rename, Trash, Copy, Cut, Paste, MovePaste, Undo, Context, FolderMenu, Shell, Terminal, CopyOther, MoveOther, Reveal
 }
 
 struct Choice { label: str, keys: str, act: Action, icon: str = "chev", checked:bool = false, divider:bool = false }
@@ -103,7 +103,11 @@ fn commands() -> Vec<Choice> {
 fn filtered_commands(q:str) -> Vec<Choice> {
     let list = commands()
     if std.os.windows() {list.push(Choice {label:"Toggle Win+E at sign-in",keys:"",act:.WinE,icon:"settings"})}
-    if std.os.macos() {list.push(Choice {label:"Open Full Disk Access in System Settings…",keys:"",act:.DiskSettings,icon:"settings"})}
+    if std.os.macos() {
+        list.push(Choice {label:"Open Full Disk Access in System Settings…",keys:"",act:.DiskSettings,icon:"settings"})
+        list.push(Choice {label:"Move copied items here",keys:"⌥ ⌘ V",act:.MovePaste,icon:"paste"})
+        list.push(Choice {label:"Show in Finder",keys:"⌥ ⌘ R",act:.Shell,icon:"folder"})
+    }
     let result: Vec<Choice> = []
     let parts = std.text.split_whitespace(lower(q))
     for c in list {
@@ -219,7 +223,7 @@ fn submit_mode(mut s:State) {
         let cmds=if mode is .Menu {context_choices(s)}else{filtered_commands(value)}
         if s.choice < cmds.len() {
             let item = cmds[s.choice].act
-            if mode is .Palette && (item is .Rename | .Trash | .Copy | .Cut | .Paste | .CopyOther | .MoveOther |
+            if mode is .Palette && (item is .Rename | .Trash | .Copy | .Cut | .Paste | .MovePaste | .CopyOther | .MoveOther |
                 .Open | .NewTabHere | .Create | .CreateFile | .Terminal | .Shell) && !s.popup.source.current(s) {
                 set_mode(mut s,.Browse)
                 s.say("Folder or selection changed · choose again",true)
@@ -349,7 +353,7 @@ fn act(mut s:State,a:Action) {
     let t=s.tab
     let i=s.side()
     let n=s.tabs.len()
-    if s.active().leaving() && a is .Create | .CreateFile | .Rename | .Trash | .Copy | .Paste | .Cut | .CopyOther | .MoveOther | .Terminal | .Shell {
+    if s.active().leaving() && a is .Create | .CreateFile | .Rename | .Trash | .Copy | .Paste | .MovePaste | .Cut | .CopyOther | .MoveOther | .Terminal | .Shell {
         s.say("Reading the destination · Esc to cancel",true)
         return
     }
@@ -532,7 +536,7 @@ fn act(mut s:State,a:Action) {
             s.pointer.menu_y=pane_layout(s,s.active()).top+PATH_H
         }
         .Context => request_context(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
-        .Shell | .Copy | .Paste | .Cut | .Undo => file_action(mut s,a)
+        .Shell | .Copy | .Paste | .MovePaste | .Cut | .Undo => file_action(mut s,a)
     }
     if a is .Compact | .Hide | .Preview | .Sidebar {s.fit_views()}
     if a is .Compact | .Hide | .Preview | .Sidebar | .Pin | .Theme | .SystemTheme {schedule_save(mut s)}

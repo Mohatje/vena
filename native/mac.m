@@ -16,6 +16,7 @@ static NSEvent *lastDown;
 static CGFloat uiZoom=1;
 static uint32_t menuState;
 static uint64_t lights;
+#include "menu_mac.h"
 
 // NSWindow's buttons live outside the content view. Measure their actual
 // frames instead of assuming a particular OS version or display scale.
@@ -251,16 +252,29 @@ uint32_t vena_attach(uint64_t host) {
         NSView *view=owner.contentView;
         if (!view) return ENODEV;
         measureButtons();
+        installMenus();
         drops=[[VenaDrops alloc] initWithFrame:view.bounds];
         drops.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         [drops registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         [view addSubview:drops];
-        NSEventMask mask=NSEventMaskRightMouseUp|NSEventMaskOtherMouseUp|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged;
+        NSEventMask mask=NSEventMaskRightMouseDown|NSEventMaskOtherMouseUp|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged|NSEventMaskSwipe;
         monitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent *e) {
             if (e.window!=owner) return e;
+            if (e.type==NSEventTypeSwipe && e.deltaX!=0 && fabs(e.deltaX)>fabs(e.deltaY)) {
+                emit(e.deltaX>0?204:205,e.locationInWindow,NO);
+                return nil;
+            }
+            if (e.type==NSEventTypeRightMouseDown ||
+                    (e.type==NSEventTypeLeftMouseDown && (e.modifierFlags&NSEventModifierFlagControl))) {
+                NSPoint pt=[owner.contentView convertPoint:e.locationInWindow fromView:nil];
+                if (!owner.contentView.isFlipped) pt.y=NSHeight(owner.contentView.bounds)-pt.y;
+                if (pt.x<(lights>>32) && pt.y<(uint32_t)lights) return e;
+                emit(202,e.locationInWindow,NO);
+                return nil;
+            }
             if (e.type==NSEventTypeLeftMouseDown || e.type==NSEventTypeLeftMouseDragged) {lastDown=e;return e;}
-            if (e.type==NSEventTypeRightMouseUp) emit(202,e.locationInWindow,NO);
-            else if (e.type==NSEventTypeOtherMouseUp) emit(e.buttonNumber==2?203:e.buttonNumber==3?204:205,e.locationInWindow,NO);
+            if (e.type==NSEventTypeOtherMouseUp && e.buttonNumber>=2 && e.buttonNumber<=4)
+                emit(e.buttonNumber==2?203:e.buttonNumber==3?204:205,e.locationInWindow,NO);
             return e;
         }];
         return 0;

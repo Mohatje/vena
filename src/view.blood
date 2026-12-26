@@ -13,9 +13,9 @@ fn tool_hint(key:str,shape:str) -> str {
     if key=="close-pane" {return "Close pane     $mod W"}
     if key=="restore-panes" {return "Restore panes     $mod Shift Enter"}
     if key=="peek" {return "Preview     F3"}
-    if key=="back" {return "Back     Alt ←"}
-    if key=="forward" {return "Forward     Alt →"}
-    if key=="up" {return "Parent folder     Alt ↑"}
+    if key=="back" {return if std.os.macos() {"Back     ⌥ ←"} else {"Back     Alt ←"}}
+    if key=="forward" {return if std.os.macos() {"Forward     ⌥ →"} else {"Forward     Alt →"}}
+    if key=="up" {return if std.os.macos() {"Parent folder     ⌘ ↑"} else {"Parent folder     Alt ↑"}}
     if key=="filter" {return "Narrow this folder     $mod Shift F"}
     if key=="find" {return "Find names     /"}
     if key=="search" {return "Search subfolders     $mod F"}
@@ -23,7 +23,7 @@ fn tool_hint(key:str,shape:str) -> str {
     if key=="unfilter" {return "Clear filter"}
     if key=="exit" {return "Cancel filter     Esc"}
     if key=="view" {return "Folder view and columns     $mod 1 – 4"}
-    if key=="appearance" {return "Appearance     $mod ,"}
+    if key=="appearance" {return if std.os.macos() {"Settings     ⌘ ,"} else {"Appearance     $mod ,"}}
     if key=="more" {return "Folder actions"}
     if shape=="close" {return "Close preview     F3"}
     ""

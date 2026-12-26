@@ -56,7 +56,8 @@ fn sync_caption(mut s:State) needs {Native} {
         if s.preview_on() {flags|=4}
         if s.hidden {flags|=8}
         if s.split() {flags|=16}
-        if s.active().cursor<s.active().rows.len() && !s.active().leaving() {flags|=32}
+        if s.mode is .Browse && s.active().cursor<s.active().rows.len() && !s.active().leaving() {flags|=32}
+        if s.mode is .Path | .Search | .Filter | .Find | .NewFile | .NewDir | .Rename | .Palette | .Tabs | .Folders {flags|=64}
         let bounds=Native.mac_bar(flags,s.window.applied.to_u32())
         if bounds!=0 {
             s.window.lights_w=(bounds>>32).to_f32()

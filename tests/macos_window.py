@@ -24,16 +24,20 @@ def verify(base):
     # them leaves bright ink in the gaps or immediately below the buttons.
     bar = image.crop((0, 0, round(left * scale), round(bottom * scale)))
     draw = ImageDraw.Draw(bar)
+    background = bar.getpixel((round((left - 3) * scale), round(10 * scale)))
     for x, y, x1, y1 in meta["buttons"]:
         assert 0 < x < x1 <= left - 5 and 0 <= y < y1 <= bottom - 2, meta
         button = bar.crop(tuple(round(a * scale) for a in (x, y, x1, y1)))
         assert max(hi - lo for lo, hi in button.getextrema()) > 35, ("Missing button", base, meta)
-        draw.rectangle((x * scale - 2, y * scale - 2, x1 * scale + 2, y1 * scale + 2), fill="black")
-    bright = sum(bar.convert("L").histogram()[105:])
-    assert bright < 4 * scale * scale, ("Content beneath native window buttons", base, bright, meta)
+        draw.rectangle((x * scale - 2, y * scale - 2, x1 * scale + 2, y1 * scale + 2), fill=background)
+    diff = ImageChops.difference(bar, Image.new("RGB", bar.size, background))
+    # Ignore rounded window corners. Check light and dark themes equally.
+    ink = sum(diff.crop((round(5 * scale), 0, *bar.size)).convert("L").histogram()[64:])
+    assert ink < 4 * scale * scale, ("Content beneath native window buttons", base, ink, meta)
     # A blank Metal surface can still have a perfectly good title bar.
     body = image.crop((0, round(48 * scale), width, height - round(30 * scale)))
-    assert sum(body.convert("L").histogram()[110:]) > 500 * scale, ("Empty content", base)
+    tones = body.convert("L").histogram()
+    assert min(sum(tones[:110]), sum(tones[110:])) > 500 * scale, ("Empty content", base)
     print(f"{base.name}: {width}x{height}, {meta['zoom']:.0%}, reserved {left}x{bottom} pt")
     return image
 

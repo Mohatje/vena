@@ -397,11 +397,13 @@ uint32_t vena_disk_settings(void) {return ENOTSUP;}
 #endif
 uint64_t vena_client_span(uint32_t zoom) {(void)zoom;return 0;}
 void vena_window_action(uint32_t action) {(void)action;}
+#ifndef __APPLE__
 uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
                       uint32_t flags,int32_t x,int32_t y) {
     (void)s;(void)n;(void)labels;(void)length;(void)flags;(void)x;(void)y;
     return (uint64_t)ENOTSUP<<32;
 }
+#endif
 
 // The portable scaled decoder lives in Blood. A zero result selects it.
 uint32_t vena_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,

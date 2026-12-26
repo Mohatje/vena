@@ -65,6 +65,7 @@ fn configure(mut s: State, o: Options) needs { Native } {
     s.width = o.width
     s.height = o.height
     s.dark = if o.theme == "" { Native.dark() != 0 } else { o.theme == "--dark" }
+    if o.no_settings && o.theme!="" {s.theme=if s.dark {"dark"} else {"light"}}
     let names = ["Home","Desktop","Downloads","Documents","Pictures","Music","Videos"]
     let icons = ["home","desktop","download","document","picture","music","video"]
     for i in 0..7u64 {

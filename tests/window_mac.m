@@ -25,14 +25,22 @@ static void nextStage(int index) {
     // Change the real window between captures. No mock titlebar or display.
     switch (index) {
         case 0: sendCommand(@"b",11);break;
-        case 1: sendCommand(@"-",27);break;
+        case 1:
+            for (int i=0;i<3;i++) sendCommand(@"-",27);
+            break;
         case 2:
             sendCommand(@"0",29);sendCommand(@"b",11);
             [owner setContentSize:NSMakeSize(600,384)];break;
         case 3:
             [owner setContentSize:NSMakeSize(960,590)];
             sendCommand(@"=",24);break;
-        case 4: sendCommand(@",",43);break;
+        case 4: {
+            NSMenu *app=[NSApp.mainMenu itemAtIndex:0].submenu;
+            NSInteger index=[app indexOfItemWithTitle:@"Settings…"];
+            checkWindow(index>=0,@"Vena > Settings missing");
+            [app performActionForItemAtIndex:index];
+            break;
+        }
         default: blood_ui_post_event(handle,10,0,0,0);return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -43,12 +51,13 @@ static void nextStage(int index) {
 static void captureStage(int index) {
     checkWindow(owner && owner.isVisible && lights,@"No visible window with standard buttons");
     NSString *name=@[@"normal",@"collapsed",@"small",@"narrow",@"large",@"settings"][index];
-    uint32_t expectedZoom[]={100,100,90,100,110,110};
+    uint32_t expectedZoom[]={100,100,75,100,110,110};
     fprintf(stderr,"AppKit stage %s, zoom %.2f, state %u, frame %s\n",name.UTF8String,uiZoom,
             menuState,NSStringFromRect(owner.frame).UTF8String);
     checkWindow(fabs(uiZoom*100-expectedZoom[index])<0.01,@"Zoom command did not reach Vena");
     checkWindow(((menuState&2)!=0)==(index!=1 && index!=2),@"Unexpected sidebar state");
     checkWindow(((menuState&1)!=0)==(index!=5),@"Settings menu did not open");
+    checkWindow(venaMenus!=nil,@"Native menus not installed");
     NSView *view=owner.contentView;
     NSMutableArray *rects=[NSMutableArray array];
     for (NSWindowButton i=NSWindowCloseButton;i<=NSWindowZoomButton;++i) {
@@ -59,6 +68,7 @@ static void captureStage(int index) {
         [rects addObject:@[@(NSMinX(rect)),@(NSMinY(rect)),@(NSMaxX(rect)),@(NSMaxY(rect))]];
     }
     NSUInteger width=lround(NSWidth(owner.frame)),height=lround(NSHeight(owner.frame));
+    CGFloat scale=owner.backingScaleFactor;
     CGWindowID target=(CGWindowID)owner.windowNumber;
     NSString *base=[NSProcessInfo.processInfo.environment[@"VENA_MAC_FRAMES"] stringByAppendingPathComponent:name];
     NSDictionary *meta=@{@"width":@(width),@"height":@(height),@"buttons":rects,@"zoom":@(uiZoom),
@@ -71,8 +81,8 @@ static void captureStage(int index) {
         checkWindow(window!=nil,error.localizedDescription?:@"Cannot find Vena window");
         SCContentFilter *filter=[[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
         SCStreamConfiguration *config=[SCStreamConfiguration new];
-        config.width=width*2;
-        config.height=height*2;
+        config.width=lround(width*scale);
+        config.height=lround(height*scale);
         config.ignoreShadowsSingleWindow=YES;
         config.showsCursor=NO;
         [SCScreenshotManager captureImageWithFilter:filter configuration:config
