@@ -35,7 +35,8 @@ test "desktop frame routes mouse presses, keyboard chords, text focus and fields
         paint(mut s,mut sh,mut scene)
         assert s.visible_rows()==32
         send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,1185*16,45*16)
-        assert s.hover_note=="Close preview     F3"
+        let close_hint=if std.os.macos() {"Close preview     ⇧ ⌘ P"} else {"Close preview     F3"}
+        assert s.hover_note==close_hint
         send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,881*16,45*16)
         assert s.hover_note=="Folder actions"
         send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,260*16,113*16)

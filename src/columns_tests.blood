@@ -25,6 +25,10 @@ test "appearance fits at minimum height with both cache controls and the last ac
             let (row,height)=menu_size(choices,s.height)
             let top=std.num.min(s.pointer.menu_y,s.height-height-3.0)
             let y=top+height-4.0-row/2.0
+            if std.os.macos() {
+                send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,415*16,y.to_i32()*16)
+                assert s.hover_note.contains("private app data") && !s.window.disk_settings
+            }
             click(mut s,sh,mut scene,415,y.to_i32())
             // The input handler only queues a request. No settings or OS
             // action is serviced in this isolated headless window.
