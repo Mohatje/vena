@@ -90,6 +90,8 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
             code = code.replace("static NSData *incoming", "static NSPasteboard *probeBoard;\nstatic NSData *incoming")
             code = "static void startWindowTest(void);\n"+code.replace(marker, marker+"\n        startWindowTest();")
             adapter.write_text(code+"\n"+(ROOT/"tests/window_mac.m").read_text(encoding="utf-8"), encoding="utf-8")
+            point = "if transfers(mut s,q.writes,q.done) {scene.invalidate()}"
+            path.write_text(content.replace(point, point+'\n        if s.notice!="" {std.sys.Stdio.eprintln("AppKit notice: ${s.notice}")}'), encoding="utf-8")
         elif probe == "settled":
             pass  # Keep the normal entry point and the normal navigation workload.
         elif probe == "showcase":

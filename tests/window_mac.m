@@ -31,7 +31,8 @@ static void checkTransfer(int step,int retries) {
     BOOL original=[fm fileExistsAtPath:source],pasted=[fm fileExistsAtPath:copy];
     BOOL ready=(menuState&VB_BROWSE) && original==(step!=1) && pasted==(step==1 || step==3);
     if (!ready) {
-        checkWindow(retries>0,[NSString stringWithFormat:@"File move, undo or copy stalled at step %d",step]);
+        checkWindow(retries>0,[NSString stringWithFormat:@"File transfer stalled at step %d (state %u, original %d, pasted %d, title %@)",
+                    step,menuState,original,pasted,owner.title]);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             checkTransfer(step,retries-1);
         });
@@ -53,6 +54,9 @@ static void checkTransfer(int step,int retries) {
     NSString *action=@[@"Move Copied Items Here",@"Undo",@"Paste"][step];
     NSInteger index=[edit indexOfItemWithTitle:action];
     checkWindow(edit && index>=0,action);
+    [edit update];
+    checkWindow([edit itemAtIndex:index].enabled,[@"Disabled menu command: " stringByAppendingString:action]);
+    fprintf(stderr,"File check %s, state %d, pasteboard size %lu\n",action.UTF8String,menuState,(unsigned long)payload(probeBoard).length);
     [edit performActionForItemAtIndex:index];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,450*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         checkTransfer(step+1,25);
