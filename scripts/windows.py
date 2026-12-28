@@ -10,11 +10,10 @@ import shutil
 import struct
 import sys
 import tempfile
-import zlib
 
 VERSION = tuple(map(int, (Path(__file__).resolve().parents[1]/"VERSION").read_text().strip().split("."))) + (0,)
-APP = "Vena"
-ICON_SIZES = (16,20,24,32,40,48,64,96,128,256)
+APP = "Harepath"
+ICON_PATH = Path(__file__).resolve().parents[1]/"assets/brand/Harepath.ico"
 pack = struct.pack
 
 
@@ -36,7 +35,7 @@ def version_info():
     version = (a << 16 | b, d << 16 | e)
     fixed = pack("<13I", 0xFEEF04BD, 0x10000, *version, *version, 63, 0, 0x40004, 1, 0, 0, 0)
     version_str = ".".join(map(str, VERSION[:3]))
-    attrs = dict(FileDescription="Vena file explorer", FileVersion=version_str,
+    attrs = dict(FileDescription="Harepath file explorer", FileVersion=version_str,
                  InternalName=APP, OriginalFilename=APP+".exe",
                  ProductName=APP, ProductVersion=version_str)
     values = [chunk(key, utf(value), text=True) for key, value in attrs.items()]
@@ -45,60 +44,31 @@ def version_info():
     return chunk("VS_VERSION_INFO", fixed, strings, trans)
 
 
-def icon(size):
-    # Use small DIBs for shell views and lossless PNG for large sizes.
-    samples = 4 if size <= 48 else 2
-    unit = 24 / (size * samples)
-    pixels = bytearray()
-    png = size >= 64
-    for row in (range(size) if png else reversed(range(size))):
-        if png:
-            pixels.append(0)  # PNG filter type for this scanline
-        for col in range(size):
-            base = red = 0
-            for j in range(samples):
-                y = (row*samples + j + 0.5)*unit
-                for i in range(samples):
-                    x = (col*samples + i + 0.5)*unit
-                    dx, dy = max(0, abs(x-12)-7), max(0, abs(y-12)-7)
-                    if dx*dx + dy*dy > 22.56:
-                        continue
-                    base += 1
-                    h = y-5.0
-                    if 0 <= h < 15:
-                        inset = h*0.47
-                        if 3.35+inset <= x <= 8.15+min(h,10.3)*0.45 and x < 12:
-                            red += 1
-                        elif 3.35+inset <= 24-x <= 8.15+min(h,10.3)*0.45 and x >= 12:
-                            red += 1
-            if base:
-                channels = [(bg*(base-red)+fg*red)//base for bg,fg in [(24,92),(22,100),(22,255)]]
-                if png:
-                    channels.reverse()  # DIB uses BGRA, PNG uses RGBA
-                pixels.extend((*channels, round(255*base/(samples*samples))))
-            else:
-                pixels.extend(bytes(4))
-    if png:
-        def block(tag, data):
-            return pack(">I",len(data)) + tag + data + pack(">I",zlib.crc32(tag+data))
-        header = pack(">IIBBBBB",size,size,8,6,0,0,0)
-        return (b"\x89PNG\r\n\x1a\n" + block(b"IHDR",header)
-                + block(b"IDAT",zlib.compress(pixels,9)) + block(b"IEND",b""))
-    mask = bytes((size+31)//32 * 4 * size)
-    return pack("<IiiHHIIiiII", 40,size,2*size,1,32,0,len(pixels),0,0,0,0) + pixels + mask
-
-
 def icon_file():
-    # Keep a standalone icon for the MSI. Referencing Vena.exe as the icon
-    # would make Windows Installer include an entire second copy of the app.
-    table = pack("<3H",0,1,len(ICON_SIZES))
-    data = bytearray()
-    for size in ICON_SIZES:
-        offset = 6 + 16*len(ICON_SIZES) + len(data)
-        blob = icon(size)
-        table += pack("<BBBBHHII",size%256,size%256,0,0,1,32,len(blob),offset)
-        data.extend(blob)
-    return table + data
+    return ICON_PATH.read_bytes()
+
+
+def icon_images(data):
+    # The small and large sizes have distinct geometry. The standalone
+    # installer icon and PE group must use the exact same PNGs.
+    reserved, kind, count = struct.unpack_from("<3H", data)
+    if (reserved,kind)!=(0,1) or not count:
+        raise ValueError("Invalid Harepath icon directory")
+    result = {}
+    for i in range(count):
+        w,h,_,_,planes,bits,n,offset = struct.unpack_from("<BBBBHHII", data, 6+16*i)
+        size = w or 256
+        png = data[offset:offset+n]
+        if (w!=h or (planes,bits)!=(1,32) or size in result or len(png)!=n or
+                not png.startswith(b"\x89PNG\r\n\x1a\n") or
+                struct.unpack_from(">II",png,16)!=(size,size)):
+            raise ValueError(f"Bad icon image at {size}px")
+        result[size] = png
+    return result
+
+
+ICONS = icon_images(icon_file())
+ICON_SIZES = tuple(ICONS)
 
 
 def resources(path):
@@ -118,7 +88,7 @@ def resources(path):
     try:
         directory = pack("<3H",0,1,len(ICON_SIZES))
         for number, size in enumerate(ICON_SIZES,1):
-            blob = icon(size)
+            blob = ICONS[size]
             update(3,number,blob)
             directory += pack("<BBBBHHIH",size%256,size%256,0,0,1,32,len(blob),number)
         update(14,101,directory)
@@ -157,7 +127,7 @@ def build(src, dest):
         raise ValueError("Supply separate input and output paths")
     dest.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        exe = Path(tmp)/"Vena.exe"
+        exe = Path(tmp)/"Harepath.exe"
         shutil.copyfile(src,exe)
         resources(exe)
         windowed(exe)

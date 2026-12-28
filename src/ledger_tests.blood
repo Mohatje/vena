@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn stop_at_conflict(mut s:State,q:Pipeline) needs {Native,std.tasks.Tasks} {
     let _=transfers(mut s,q.writes,q.done)
@@ -9,7 +9,7 @@ fn stop_at_conflict(mut s:State,q:Pipeline) needs {Native,std.tasks.Tasks} {
 
 test "batch preflight, mixed choices, missing items, report navigation and guarded undo use exact paths" {
     provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,ui.WindowHost,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-report")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-report")?
         let root=temp.path()
         defer temp.close_quiet()
         let from=join(root,"Source")
@@ -89,7 +89,7 @@ test "batch preflight, mixed choices, missing items, report navigation and guard
 
 test "cancel before writing, skip a conflicting copy and detect identical names from different subfolders" {
     provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-cancel")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-cancel")?
         let root=temp.path()
         defer temp.close_quiet()
         let from=join(root,"first")

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Drive the actual Blood app and hit-test the last D3D/Metal/Vulkan scene.
 // No OS key injection, system clipboard writes or dependence on desktop focus.
@@ -27,7 +27,7 @@ test "desktop frame routes mouse presses, keyboard chords, text focus and fields
         let s=State {type_select:false,now_ms:1000}
         s.visit("fixture")
         assert s.tabs[0].panes[0].finish(1,sample(),false)
-        let sh=ui.Window.open(s.width,s.height,"Vena test",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath test",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -161,7 +161,7 @@ test "address uses all fitting ancestors and a focused path uses shaped pointer 
 test "Windows shell integration attaches to a real native window and sends pointer events" {
     if !std.os.windows() {return}
     provide { Native,ui.WindowHost } {
-        let sh=ui.Window.open(1200.0,750.0,"Vena platform test",.Dark,.Standard {start_hidden:true})
+        let sh=ui.Window.open(1200.0,750.0,"Harepath platform test",.Dark,.Standard {start_hidden:true})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,1200.0,750.0)
@@ -202,7 +202,7 @@ test "folder menu, selection menu and clipboard path use the visible pane" {
         let s=State {now_ms:1000,peek:false}
         s.visit("fixture")
         assert accept(mut s,Reply {id:1,listing:sample()})
-        let sh=ui.Window.open(s.width,s.height,"Vena actions",.Light,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath actions",.Light,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -230,7 +230,7 @@ test "Back restores the cached view while a worker reply is withheld" {
     if !std.os.windows() {return}
     provide { Native,ui.WindowHost,std.sys.Host } {
         let s=State {now_ms:1000,peek:false}
-        let sh=ui.Window.open(s.width,s.height,"Vena navigation",.Dark,.Standard {start_hidden:true})
+        let sh=ui.Window.open(s.width,s.height,"Harepath navigation",.Dark,.Standard {start_hidden:true})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -283,7 +283,7 @@ test "Back restores the cached view while a worker reply is withheld" {
 test "closing during a transfer finishes every file and joins the workers" {
     if !std.os.windows() {return}
     provide { Native, ui.WindowHost, std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-session")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-session")?
         let root=temp.path()
         defer temp.close_quiet()
         let paths:Vec<str>=[]

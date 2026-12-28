@@ -27,7 +27,7 @@ __declspec(dllexport) void WINAPI wait_device(void) {
 
 VERIFY = r"""if (gpu_sample(&assist.board.scale,f,edge,out,meta)) {
             uint8_t *ref=malloc(384*384*4);
-            VenaFileInfo info={0};
+            HarepathFileInfo info={0};
             int ok=0;
             if (ref && av_hwframe_transfer_data(d.local,f,0)>=0) {
                 d.local->colorspace=f->colorspace;
@@ -64,11 +64,11 @@ def build(prefix, root):
     edit(pack, header, header + "\n" + COUNTERS)
     edit(pack, "if (gpu_sample(&assist.board.scale,f,edge,out,meta)) return 1;", VERIFY)
     video_pack.ROOT = root
-    video_pack.make_pack(prefix, root / "VenaVideo")
+    video_pack.make_pack(prefix, root / "HarepathVideo")
 
 
 def run(directory, groups):
-    dll = ctypes.WinDLL(str(directory / "VenaVideo/VenaVideo.dll"), winmode=0x900)
+    dll = ctypes.WinDLL(str(directory / "HarepathVideo/HarepathVideo.dll"), winmode=0x900)
     fun = dll.video_tile_v1
     fun.argtypes = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p, ctypes.POINTER(Meta)]
     fun.restype = ctypes.c_int
@@ -114,7 +114,7 @@ if __name__ == "__main__":
     if args.verify:
         run(args.verify, [folder.resolve(strict=True) for folder in args.groups])
     else:
-        with tempfile.TemporaryDirectory(prefix="vena-sampler-") as work:
+        with tempfile.TemporaryDirectory(prefix="harepath-sampler-") as work:
             build(args.prefix.resolve(strict=True), Path(work))
             # Let Windows release the loaded DLLs before removing the build.
             subprocess.run([sys.executable, __file__, "--verify", work, *args.groups],

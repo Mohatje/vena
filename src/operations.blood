@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Accept exactly one mutating batch at a time. Reads, previews and navigation
 // use separate workers. Selection and destination are frozen at command time.
@@ -190,7 +190,7 @@ fn transfers(mut s:State,send:std.sync.Channel<Job>,results:std.sync.Channel<Out
             s.transfer.clipboard=Job {}
             s.say("Could not write files to the clipboard",true)
         }
-        else if seq==18446744073709551615u64 {s.say("Copied $count in Vena · system clipboard unavailable")}
+        else if seq==18446744073709551615u64 {s.say("Copied $count in Harepath · system clipboard unavailable")}
         else {s.say(if cut {"Cut $count · paste to move"}else{"Copied $count to clipboard"})}
         changed=true
     }

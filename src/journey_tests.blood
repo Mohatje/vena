@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Drive the same bounded channels, file adapter and reply application as the
 // desktop loop. The synchronous scheduler makes each step deterministic.
@@ -17,11 +17,11 @@ fn drain(mut s:State,q:Pipeline) needs {Native,std.tasks.Tasks} {
 }
 test "keyboard to worker to both panes on a real directory" {
     provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,ui.WindowHost,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let temp=std.r#test.TempDir.with_prefix("harepath")?
         let dir=temp.path()
         defer temp.close_quiet()
         let s=State {now_ms:1000,peek:false}
-        let sh=ui.Window.open(s.width,s.height,"Vena journey",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath journey",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -166,7 +166,7 @@ test "pointer drag between two panes freezes the selection and observes Shift" {
 
 test "case only renames and their undo keep file identity" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let temp=std.r#test.TempDir.with_prefix("harepath")?
         let dir=temp.path()
         defer temp.close_quiet()
         Native.start()

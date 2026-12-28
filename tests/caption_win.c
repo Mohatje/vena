@@ -23,19 +23,19 @@ int main(void) {
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     WNDCLASSW cls={.lpfnWndProc=DefWindowProcW,.hInstance=GetModuleHandleW(NULL),.lpszClassName=L"BloodUiWindowClass"};
     assert(RegisterClassW(&cls));
-    HWND h=CreateWindowExW(0,cls.lpszClassName,L"Vena caption test",WS_OVERLAPPEDWINDOW,40,40,1200,750,NULL,NULL,cls.hInstance,NULL);
+    HWND h=CreateWindowExW(0,cls.lpszClassName,L"Harepath caption test",WS_OVERLAPPEDWINDOW,40,40,1200,750,NULL,NULL,cls.hInstance,NULL);
     assert(h && !IsWindowVisible(h));
     RECT before,after,full,stable;
     assert(GetClientRect(h,&before));
-    assert(!vena_attach(123));
-    assert(vena_caption(340*16,310*16,110*16,30*16,43*16,100)==1);
+    assert(!harepath_attach(123));
+    assert(harepath_caption(340*16,310*16,110*16,30*16,43*16,100)==1);
     assert(GetClientRect(h,&after) && EqualRect(&before,&after));
     assert(GetWindowRect(h,&full));
     POINT origin={0,0};
     assert(ClientToScreen(h,&origin) && origin.y==full.top);
     UINT dpi=window_dpi(h);
     for (unsigned zoom=75;zoom<=160;zoom+=5) {
-        UINT flags=vena_caption(300*16,220*16,110*16,30*16,43*16,zoom);
+        UINT flags=harepath_caption(300*16,220*16,110*16,30*16,43*16,zoom);
         assert(flags==1);
         int y=screen_pixels(15*16,dpi);
         assert(hit(h,screen_pixels(54*16,dpi),y)==HTCAPTION);
@@ -78,12 +78,12 @@ int main(void) {
         SendMessageW(h,WM_RBUTTONUP,0,MAKELPARAM(screen_pixels(50*16,dpi),y));
         assert(event_kind==V_RIGHT && abs((int)event_x-800)<=12 && abs((int)event_y-240)<=12);
     }
-    vena_window_action(4);
+    harepath_window_action(4);
     assert(SetWindowPos(h,NULL,0,0,1536,962,SWP_NOZORDER|SWP_NOACTIVATE));
-    vena_window_action(5);
+    harepath_window_action(5);
     assert(GetWindowRect(h,&stable) && EqualRect(&stable,&full));
     assert(!IsWindowVisible(h));
-    vena_detach();
+    harepath_detach();
     assert(DestroyWindow(h));
     assert(UnregisterClassW(cls.lpszClassName,cls.hInstance));
     printf("Single Windows caption, header hit tests, zoom and client dimensions verified\n");

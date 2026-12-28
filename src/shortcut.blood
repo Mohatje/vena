@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Native owns the Windows message pump. Blood owns the opt-in, command
 // handling and UI. Shortcut state comes from Windows, never settings.json.
@@ -9,6 +9,7 @@ const KEY_LISTEN:u32=3
 const KEY_UNINSTALL:u32=4
 const KEY_SUSPEND:u32=5
 const KEY_RESUME:u32=6
+const KEY_UPGRADE_MSI:u32=7
 const KEY_OTHER:u32=4
 
 fn shortcut_arg(arg:str) -> Option<u32> {
@@ -19,6 +20,7 @@ fn shortcut_arg(arg:str) -> Option<u32> {
     if arg=="--uninstall-win-e" {return .Some(KEY_UNINSTALL)}
     if arg=="--suspend-win-e" {return .Some(KEY_SUSPEND)}
     if arg=="--resume-win-e" {return .Some(KEY_RESUME)}
+    if arg=="--upgrade-from-msi" {return .Some(KEY_UPGRADE_MSI)}
     .None
 }
 

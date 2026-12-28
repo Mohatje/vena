@@ -92,7 +92,7 @@ def main():
                 build(source.resolve(),"motion",probes/f"{label}-pace{interval}.exe",interval)
     env = dict(os.environ,BLOOD_THREADS="16")
     env.pop("BLOOD_UI_FORCE_WARP",None)
-    env.pop("VENA_TEST",None)
+    env.pop("HAREPATH_TEST",None)
     for name,cases,n,warm in PLAN:
         if name not in selected:
             continue

@@ -1,7 +1,7 @@
-namespace vena
+namespace harepath
 
 // Only executable resources and shortcuts have per-file artwork. Other
-// types use Vena's vector glyphs, without invoking a shell extension.
+// types use Harepath's vector glyphs, without invoking a shell extension.
 fn has_icon_file(e:Entry) -> bool {
     if e.folder() || e.offline() || e.link() || e.bytes==0 {return false}
     let k=e.key

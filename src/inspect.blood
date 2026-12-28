@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only the latest selection is interesting. The worker never owns a GPU handle.
 const SNIPPET: u64 = 16384

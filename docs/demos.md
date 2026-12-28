@@ -1,6 +1,6 @@
-# Inside the Vena demos
+# Inside the Harepath demos
 
-The [split walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/panes.mp4) shows two ways to browse the same folder. The [copy walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/copy.mp4) selects a group of files, resolves two name conflicts and reviews the results. The [selection walkthrough](https://github.com/Mohatje/vena/raw/refs/heads/main/assets/demo/selection.mp4) shows how to mark four photos with **/light** and **Ctrl+Enter**, leave the folder and [restore the selection](guide.md#save-a-selection). All three videos are silent and have captions.
+The [split walkthrough](https://github.com/Mohatje/harepath/raw/refs/heads/main/assets/demo/panes.mp4) shows two ways to browse the same folder. The [copy walkthrough](https://github.com/Mohatje/harepath/raw/refs/heads/main/assets/demo/copy.mp4) selects a group of files, resolves two name conflicts and reviews the results. The [selection walkthrough](https://github.com/Mohatje/harepath/raw/refs/heads/main/assets/demo/selection.mp4) shows how to mark four photos with **/light** and **Ctrl+Enter**, leave the folder and [restore the selection](guide.md#save-a-selection). All three videos are silent and have captions.
 
 ## Switch between projects
 
@@ -8,13 +8,13 @@ Use **Ctrl+E** for [recent folders, pins and open panes](guide.md#switch-folders
 
 Press **Ctrl+Shift+A** to search the paths of all open tabs. This also works when the window is too narrow to show every tab.
 
-![The tab switcher filtering open tabs by name and path](https://raw.githubusercontent.com/Mohatje/vena/main/assets/demo/tabs.png)
+![The tab switcher filtering open tabs by name and path](https://raw.githubusercontent.com/Mohatje/harepath/main/assets/demo/tabs.png)
 
 ## Review a transfer
 
 Press **Ctrl+J** to see where the files landed. **Ctrl+C** copies the report, including full paths. Check the contents before sharing it.
 
-![A report showing the names Vena kept, skipped or changed during a copy](https://raw.githubusercontent.com/Mohatje/vena/main/assets/demo/history.png)
+![A report showing the names Harepath kept, skipped or changed during a copy](https://raw.githubusercontent.com/Mohatje/harepath/main/assets/demo/history.png)
 
 ## How to reproduce the captures
 
@@ -28,11 +28,11 @@ python tests/showcase.py
 python tests/encode_showcase.py
 ```
 
-The first script builds an instrumented copy of Vena, fetches the photographs, verifies the hashes in [the manifest](https://github.com/Mohatje/vena/blob/main/tests/space_photos.json) and writes frames under `out/showcase`. The second writes five screenshots, three MP4s and three looping GIFs under `out/demo`. The instrumentation and full photographs stay out of the desktop packages.
+The first script builds an instrumented copy of Harepath, fetches the photographs, verifies the hashes in [the manifest](https://github.com/Mohatje/harepath/blob/main/tests/space_photos.json) and writes frames under `out/showcase`. The second writes five screenshots, three MP4s and three looping GIFs under `out/demo`. The instrumentation and full photographs stay out of the desktop packages.
 
 ## Image credits
 
-The example filenames are fictional. The thumbnails show photographs from the [NASA Image and Video Library](https://images.nasa.gov/). Each image ID links to the original source used for the demos. See [NASA’s media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/). NASA and the photographers do not sponsor or endorse Vena. The Vena software license covers the original code. It does not grant rights to the photographs.
+The example filenames are fictional. The thumbnails show photographs from the [NASA Image and Video Library](https://images.nasa.gov/). Each image ID links to the original source used for the demos. See [NASA’s media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/). NASA and the photographers do not sponsor or endorse Harepath. The Harepath software license covers the original code. It does not grant rights to the photographs.
 
 | Demo filename | NASA image ID | Credit |
 | --- | --- | --- |

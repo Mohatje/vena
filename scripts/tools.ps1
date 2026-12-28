@@ -12,7 +12,7 @@ if (Test-Path -LiteralPath (Join-Path $LlvmDir 'clang.exe')) {
 if (-not $env:BLOOD_CC) {
     $env:BLOOD_CC = (Get-Command 'clang.exe' -ErrorAction Stop).Source
 }
-function Invoke-VenaBuildStep {
+function Invoke-HarepathBuildStep {
     param([string] $Command, [string[]] $Arguments)
     Write-Output "Running $([System.IO.Path]::GetFileName($Command)) $Arguments"
     & $Command @Arguments
@@ -20,13 +20,13 @@ function Invoke-VenaBuildStep {
         throw "$Command exited with $LASTEXITCODE"
     }
 }
-function Initialize-VenaProject {
+function Initialize-HarepathProject {
     New-Item -ItemType Directory -Force -Path (Join-Path $Root 'out') | Out-Null
     # A fresh machine needs the pinned sources and Git provenance receipts
     # before the frozen checks can succeed.
-    Invoke-VenaBuildStep 'blood' @('pkg','fetch')
-    Invoke-VenaBuildStep 'blood' @('--frozen','pkg','fetch')
+    Invoke-HarepathBuildStep 'blood' @('pkg','fetch')
+    Invoke-HarepathBuildStep 'blood' @('--frozen','pkg','fetch')
     # Blood freezes source revisions as well as dependencies. Accept the
     # current revision once, then lint, test and build that exact checkout.
-    Invoke-VenaBuildStep 'blood' @('--all-errors','check')
+    Invoke-HarepathBuildStep 'blood' @('--all-errors','check')
 }

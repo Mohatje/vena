@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 struct Options {
     path: str = ""
@@ -116,6 +116,7 @@ fn measure(path: str) -> u8 needs { Native, std.sys.Stdio } {
 }
 
 fn render_frame(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) -> ui.engine.FrameKind needs {ui.WindowHost} {
+    if sync_badge(mut s,mut sh) {scene.invalidate()}
     prepare_names(mut s,sh)
     if !(s.mode is .Browse) {shape_field(mut s,sh,mut scene)}
     if s.mode is .Conflict | .History {measure_operation(mut s,sh)}
@@ -246,7 +247,7 @@ fn run_window(mut s: State, mut sh: ui.Window, o: Options, q:Pipeline) -> u8
         if s.prefix != "" && s.now_ms >= s.prefix_until { s.prefix = ""; scene.invalidate() }
         if s.active().path != title {
             title = s.active().path.clone()
-            let _ = sh.set_title("${leaf(title)}  —  Vena")
+            let _ = sh.set_title("${leaf(title)}  —  Harepath")
         }
         if shot && s.active().pending.id==0 && !captured {
             prepare_scene(mut s,o.scene)
@@ -315,7 +316,7 @@ fn launch(o: Options) -> u8 needs { Native, ui.WindowHost, std.tasks.Tasks, std.
         if s.active().grid() {resume_saved_tiles(mut s)}
     }
     if o.profile && o.media {
-        let root=sys_path(11,"VENA_BENCH_CACHE")
+        let root=sys_path(11,"HAREPATH_BENCH_CACHE")
         if root!="" {
             s.gallery.disk=open_saved_tiles(root)
             if s.gallery.disk==0 {std.sys.Stdio.eprintln("Could not open benchmark cache");return 2}
@@ -385,7 +386,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
             else {Preload {}}
         }
         if o.software {Native.software(1)}
-        let sh = ui.Window.open(s.width,s.height,"Vena",if s.dark { .Dark } else { .Light },mode)
+        let sh = ui.Window.open(s.width,s.height,"Harepath",if s.dark { .Dark } else { .Light },mode)
         if o.software {Native.software(0)}
         window_ready.store(true,.Release)
         let preload=match pre.join() { .Ok(v) => v, .Err(_) => Preload {} }
@@ -407,6 +408,7 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
             close_watches(mut s)
             let _=persist(mut s,true)
             let _=persist_workspace(mut s,true)
+            if !s.badge.texture.is_none() {sh.release_image(s.badge.texture)}
             if !s.inspect.texture.is_none() {sh.release_image(s.inspect.texture)}
             free_strips(s.gallery,mut sh)
             rc
@@ -443,7 +445,15 @@ fn run_workers(mut s:State,o:Options,q:Pipeline,
 pub fn main() -> u8 {
     provide {std.sys.Host, Native} {
         let args=std.os.args()
-        if args.len()==1 && shortcut_arg(args[0]) is .Some(action) {return shortcut_cli(action)}
+        if args.len()==1 && shortcut_arg(args[0]) is .Some(action) {
+            // Major upgrade runs after the old program has been removed.
+            // Import the profile before resuming the optional tray listener.
+            if action==KEY_UPGRADE_MSI && std.os.windows() {
+                let profile=State {home:sys_path(0)}
+                load_settings(mut profile,sys_path(7))
+            }
+            return shortcut_cli(action)
+        }
         provide {std.tasks.Tasks = std.tasks.PoolTasks, ui.WindowHost} {launch(options(args))}
     }
 }

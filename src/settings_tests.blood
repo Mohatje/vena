@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "portable trial can ignore preferences without saving them" {
     provide { Native } {
@@ -26,7 +26,7 @@ test "captures and benchmarks never use the profile cache" {
 
 test "settings round-trip explicit preferences and pins with no navigation history" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let temp=std.r#test.TempDir.with_prefix("harepath")?
         let dir=temp.path()
         defer temp.close_quiet()
         let s=State {compact:false,hidden:true,bar:false,peek:false,width:1017.0,height:659.0,theme:"light"}

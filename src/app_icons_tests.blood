@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "per-file icons use visible rows only and skip remote or unavailable resources" {
     let list=Listing {}
@@ -60,7 +60,7 @@ test "packed icon strips leave gaps clear and do not steal clicks" {
         }
         s.visit("fixture")
         assert accept(mut s,Reply {id:1,listing:move list})
-        let sh=ui.Window.open(s.width,s.height,"Vena icons",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath icons",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)

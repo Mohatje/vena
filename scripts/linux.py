@@ -18,7 +18,7 @@ DIST = ROOT / "dist"
 def main():
     prefix = Path(os.environ["WGPU_PREFIX"]).resolve() if os.environ.get("WGPU_PREFIX") else None
     env = os.environ.copy()
-    testing = env.get("VENA_TEST") == "1"
+    testing = env.get("HAREPATH_TEST") == "1"
     if prefix and not shutil.which("patchelf"):
         raise SystemExit("Install patchelf to build a bundle with WGPU_PREFIX")
     DIST.mkdir(exist_ok=True)
@@ -41,9 +41,9 @@ def main():
         blood("--all-errors", "check")
         if testing:
             env["BLOOD_NO_VERDICT_CACHE"] = "1"
-            blood("--frozen", "test", "vena", "--release", "--timeout", "180")
-        blood("--frozen", "build", "vena.main", "--release", "-o", "vena-bin")
-        binary = root / "vena-bin"
+            blood("--frozen", "test", "harepath", "--release", "--timeout", "180")
+        blood("--frozen", "build", "harepath.main", "--release", "-o", "harepath-bin")
+        binary = root / "harepath-bin"
         if prefix:
             if testing:
                 subprocess.run(["patchelf", "--replace-needed", runtime, runtime.name, binary], check=True)
@@ -53,7 +53,7 @@ def main():
                 raise SystemExit("Could not verify the portable wgpu-native dependency")
             (DIST / "lib").mkdir(exist_ok=True)
             shutil.copy2(prefix / "lib/libwgpu_native.so", DIST / "lib")
-        binary.replace(DIST / "vena")
+        binary.replace(DIST / "harepath")
 
 
 if __name__ == "__main__":

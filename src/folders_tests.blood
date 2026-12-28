@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "switch folder ranks fuzzy leaves, locations, places, pins and recent visits" {
     let s=State {}

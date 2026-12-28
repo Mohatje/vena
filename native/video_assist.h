@@ -64,7 +64,7 @@ static void CALLBACK start_board(PTP_CALLBACK_INSTANCE i,void *arg,PTP_WORK q) {
 }
 
 static PTP_WORK boot_job(void) {
-    if (GetEnvironmentVariableW(L"VENA_VIDEO_CPU",NULL,0)) return NULL;
+    if (GetEnvironmentVariableW(L"HAREPATH_VIDEO_CPU",NULL,0)) return NULL;
     const AVCodec *codec=avcodec_find_decoder(AV_CODEC_ID_H264);
     if (!codec) return NULL;
     for (int i=0;;i++) {

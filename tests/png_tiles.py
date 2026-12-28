@@ -1,4 +1,4 @@
-"""Differential checks for Vena's bounded PNG thumbnail path.
+"""Differential checks for Harepath's bounded PNG thumbnail path.
 
 Exercise the zlib and filter layers without depending on an encoder's choice
 of scanline predictors, then compare to direct integer pixel coverage.
@@ -97,7 +97,7 @@ def area(pixels, sw, sh, channels, w, h):
 def check(libraries):
     decoders = []
     for path in libraries:
-        func = ctypes.CDLL(path).vena_png_tile
+        func = ctypes.CDLL(path).harepath_png_tile
         func.argtypes = [ctypes.c_char_p, ctypes.c_size_t, *[ctypes.c_uint32]*5,
                          ctypes.c_void_p, ctypes.c_size_t]
         func.restype = ctypes.c_uint32
@@ -124,10 +124,10 @@ def check(libraries):
 
 
 def build(tmp, cc):
-    flags = ["-shared", "-Xlinker", "/EXPORT:vena_png_tile"] if WINDOWS else [
+    flags = ["-shared", "-Xlinker", "/EXPORT:harepath_png_tile"] if WINDOWS else [
         "-dynamiclib" if sys.platform == "darwin" else "-shared", "-fPIC"]
     libraries = []
-    for code, options in [("png", []), ("portable", ["-DVENA_PNG_PORTABLE"])]:
+    for code, options in [("png", []), ("portable", ["-DHAREPATH_PNG_PORTABLE"])]:
         path = tmp / (code + (".dll" if WINDOWS else ".so"))
         subprocess.run([cc, "-O3", "-std=c23", "-Wall", "-Wextra", "-Werror",
                         *options, *flags, ROOT/"native/png_tile.c", "-o", path], cwd=tmp, check=True)

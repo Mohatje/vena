@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 // A second probe for completed UI actions. The script runs in the stock
 // event loop, with an explicit readback before measuring each next input.
 fn bench_key(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,key:i32,mods:u32=0) needs {ui.WindowHost} {

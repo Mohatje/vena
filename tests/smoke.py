@@ -41,7 +41,7 @@ def run(exe, *args, threads=4):
 
 def smoke(exe):
     (ROOT/"out").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="Vena desktop ", dir=ROOT/"out") as tmp:
+    with tempfile.TemporaryDirectory(prefix="Harepath desktop ", dir=ROOT/"out") as tmp:
         base = Path(tmp)
         folder = base/"Documents"
         folder.mkdir()

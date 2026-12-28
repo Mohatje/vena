@@ -1,4 +1,4 @@
-"""Stage Vena and the frozen Blood 0.0.22 packages as local members."""
+"""Stage Harepath and the frozen Blood 0.0.22 packages as local members."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -14,14 +14,14 @@ def stage(root, prefix=None, source_root=ROOT):
     spec = (source_root / "package.lock").read_text(encoding="utf-8")
     if sha256(spec.encode()).hexdigest() != LOCK:
         raise SystemExit("Unexpected package.lock for the Blood 0.0.22 workspace")
-    members = ["vena"]
+    members = ["harepath"]
     for entry in spec.split("LockedDep {")[1:]:
         rel = re.search(r'path: "([^"]+)"', entry)[1]
         digest = re.search(r'hash: "blake3:([0-9a-f]{64})"', entry)[1]
         source = source_root / ".blood" / "pkgs" / digest
         target = root / rel
         members.append(rel)
-        # Only Vena's tests are in scope. Upstream's test-only verify package
+        # Only Harepath's tests are in scope. Upstream's test-only verify package
         # and thousands of upstream tests are absent from our dependency graph.
         shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*tests.blood"))
         # Frozen dependencies are read-only for a normal Unix user. Only
@@ -45,13 +45,13 @@ def stage(root, prefix=None, source_root=ROOT):
         manifest.write_text(text, encoding="utf-8")
 
     for folder in ("src", "native"):
-        shutil.copytree(source_root / folder, root / "vena" / folder)
+        shutil.copytree(source_root / folder, root / "harepath" / folder)
     # Workspace members resolve by name. Callback grants apply to external
-    # packages only. Keep the explicit allow_ffi on Vena's UI dependency.
+    # packages only. Keep the explicit allow_ffi on Harepath's UI dependency.
     app = (source_root / "package.blood").read_text(encoding="utf-8")
     app = app.replace(", source: .Blood", "")
     app = app.replace(', allow_callbacks: ["blood_ui_live_relayout_cb"]', "")
     app = app.replace('    toolchain: "0.0.22"\n', "")
-    (root / "vena/package.blood").write_text(app, encoding="utf-8")
+    (root / "harepath/package.blood").write_text(app, encoding="utf-8")
     workspace = 'Workspace { toolchain: "0.0.22", members: ' + json.dumps(members) + ' }\n'
     (root / "workspace.blood").write_text(workspace, encoding="utf-8")

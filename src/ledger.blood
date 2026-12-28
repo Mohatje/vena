@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Recent operations never retain file handles, restore tokens or directory trees.
 // Reserve most of the budget for problems and changed names, even if they occur

@@ -17,7 +17,7 @@ from showcase import ROOT, SCENES
 # of 40 ms ticks per picture. Slower holds make the small text readable.
 VIDEOS = {
     "panes": [
-        (1, 38, "Vena", "Two views of one folder"),
+        (1, 38, "Harepath", "Two views of one folder"),
         (1, 36, "Ctrl + D", "Split the view to the right"),
         (1, 41, "Ctrl + 4", "Use Gallery in the new pane"),
         (1, 26, "Down", "Move one row down"),
@@ -32,7 +32,7 @@ VIDEOS = {
         (1, 32, "Tab", "Return to the gallery"),
     ],
     "selection": [
-        (1, 25, "Vena", "Select and save a batch of photos"),
+        (1, 25, "Harepath", "Select and save a batch of photos"),
         (1, 20, "/", "Find names in this folder"),
         (1, 40, "light", "Four names match. Other files stay visible."),
         (1, 40, "Ctrl + Enter", "Select all four matches"),
@@ -45,7 +45,7 @@ VIDEOS = {
         (1, 49, "More", "Find these actions under Selection tools"),
     ],
     "copy": [
-        (1, 35, "Vena", "Copy between folders without overwriting files"),
+        (1, 35, "Harepath", "Copy between folders without overwriting files"),
         (21, 2, "Drag", "Start a selection in the row numbers"),
         (1, 25, "Release", "Four photos selected"),
         (1, 52, "Shift + F5", "Copy to the other pane. Two names already exist."),

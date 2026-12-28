@@ -3,10 +3,10 @@
 enum { VB_BROWSE=1, VB_SIDE=2, VB_PEEK=4, VB_HIDDEN=8, VB_SPLIT=16, VB_ITEM=32, VB_EDIT=64 };
 enum { VK_CMD=1, VK_SHIFT=2, VK_OPT=4, VK_CTRL=8 };
 
-@interface VenaMenuTarget : NSObject <NSMenuItemValidation>
+@interface HarepathMenuTarget : NSObject <NSMenuItemValidation>
 @property(nonatomic) NSInteger choice;
 @end
-@implementation VenaMenuTarget
+@implementation HarepathMenuTarget
 - (void)choose:(NSMenuItem *)item { self.choice=item.tag; }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action==@selector(choose:)) return YES;
@@ -27,7 +27,7 @@ enum { VK_CMD=1, VK_SHIFT=2, VK_OPT=4, VK_CTRL=8 };
     blood_ui_post_event(handle,7,wire>>16,wire&0xffff,0);
 }
 @end
-static VenaMenuTarget *venaMenus;
+static HarepathMenuTarget *harepathMenus;
 
 static void shortcut(NSMenuItem *item,unichar key,unsigned mods) {
     NSString *name=[NSString stringWithCharacters:&key length:1];
@@ -38,7 +38,7 @@ static void shortcut(NSMenuItem *item,unichar key,unsigned mods) {
 }
 static NSMenuItem *command(NSString *title,unichar key,unsigned mods,NSInteger enable) {
     NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:title action:@selector(invoke:) keyEquivalent:@""];
-    item.target=venaMenus;
+    item.target=harepathMenus;
     item.representedObject=@((mods<<16)|key);
     item.tag=enable;
     shortcut(item,key,mods);
@@ -54,7 +54,7 @@ static NSMenu *insertMenu(NSMenu *bar,NSString *name,NSInteger index) {
 
 static void installMenus(void) {
     NSMenu *bar=NSApp.mainMenu;
-    if (venaMenus || bar.numberOfItems<4) return;
+    if (harepathMenus || bar.numberOfItems<4) return;
     NSMenu *app=[bar itemAtIndex:0].submenu;
     NSMenu *edit=nil,*view=nil;
     for (NSMenuItem *item in bar.itemArray) {
@@ -62,8 +62,8 @@ static void installMenus(void) {
         if ([item.submenu.title isEqualToString:@"View"]) view=item.submenu;
     }
     if (!app || !edit || !view) return;
-    venaMenus=[VenaMenuTarget new];
-    [app insertItemWithTitle:@"About Vena" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
+    harepathMenus=[HarepathMenuTarget new];
+    [app insertItemWithTitle:@"About Harepath" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
     [app insertItem:NSMenuItem.separatorItem atIndex:1];
     [app insertItem:command(@"Settings…",',',VK_CMD,VB_BROWSE) atIndex:2];
     [app insertItem:NSMenuItem.separatorItem atIndex:3];
@@ -168,7 +168,7 @@ static NSMenu *contextMenu(const uint8_t *labels,size_t length) {
             title=[title substringFromIndex:1];
         }
         NSMenuItem *item=[menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:@""];
-        item.target=venaMenus;
+        item.target=harepathMenus;
         item.tag=tag++;
         contextShortcut(item,parts[1]);
         NSString *symbol=symbols[parts[2]];
@@ -178,18 +178,18 @@ static NSMenu *contextMenu(const uint8_t *labels,size_t length) {
     return menu;
 }
 
-uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
+uint64_t harepath_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
                       uint32_t flags,int32_t x,int32_t y) {
     (void)s;(void)n;(void)flags;
     @autoreleasepool {
         NSView *view=owner.contentView;
-        if (!view || !venaMenus || !length) return (uint64_t)ENOTSUP<<32;
+        if (!view || !harepathMenus || !length) return (uint64_t)ENOTSUP<<32;
         NSMenu *menu=contextMenu(labels,length);
         if (!menu) return (uint64_t)EINVAL<<32;
         NSPoint point=NSMakePoint(x*uiZoom/16,y*uiZoom/16);
         if (!view.isFlipped) point.y=NSHeight(view.bounds)-point.y;
-        venaMenus.choice=0;
+        harepathMenus.choice=0;
         [menu popUpMenuPositioningItem:nil atLocation:point inView:view];
-        return (uint64_t)venaMenus.choice;
+        return (uint64_t)harepathMenus.choice;
     }
 }

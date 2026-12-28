@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // One explicit save per folder (or exact recursive search) in this window.
 // Keep a bounded set of names and metadata, not copies of directory listings.

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn prepare_scene(mut s:State,name:str) {
     if name=="split" {

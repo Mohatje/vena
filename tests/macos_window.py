@@ -1,4 +1,4 @@
-"""Verify Vena's composited NSWindow, including the native titlebar, on macOS."""
+"""Verify Harepath's composited NSWindow, including the native titlebar, on macOS."""
 import json
 import os
 from pathlib import Path
@@ -20,7 +20,7 @@ def verify(base):
     assert abs(height / meta["height"] - scale) < .02, (base, image.size, meta)
     left, bottom = meta["reserved"]
     assert len(meta["buttons"]) == 3 and left > 40 and bottom >= 16, meta
-    # Mask only the actual NSButton frames. A Vena logo or tab underneath
+    # Mask only the actual NSButton frames. A Harepath logo or tab underneath
     # them leaves bright ink in the gaps or immediately below the buttons.
     bar = image.crop((0, 0, round(left * scale), round(bottom * scale)))
     draw = ImageDraw.Draw(bar)
@@ -47,13 +47,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "out") as tmp:
         folder = Path(tmp)
-        app = folder / "Vena.app"
-        if (ROOT / "dist/Vena.app").is_dir():
-            shutil.copytree(ROOT / "dist/Vena.app", app)
+        app = folder / "Harepath.app"
+        if (ROOT / "dist/Harepath.app").is_dir():
+            shutil.copytree(ROOT / "dist/Harepath.app", app)
         else:
             (app / "Contents/MacOS").mkdir(parents=True)
             shutil.copyfile(ROOT / "scripts/Info.plist", app / "Contents/Info.plist")
-        exe = app / "Contents/MacOS/Vena"
+        exe = app / "Contents/MacOS/Harepath"
         build(ROOT, "mac-window", exe)
         subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
         project = folder / "Workspace/Studio/Development/Projects/Archive/Photos"
@@ -62,12 +62,12 @@ def main():
             (project / name).mkdir()
         (project / "Originals/Move test.txt").write_text("test data", encoding="utf-8")
         for i in range(45):
-            (project / f"Frame {i:02}.txt").write_text("Vena\n", encoding="utf-8")
+            (project / f"Frame {i:02}.txt").write_text("Harepath\n", encoding="utf-8")
         frames = folder / "frames"
         frames.mkdir()
         try:
             subprocess.run([exe, "--no-settings", "--dark", "--width", "960", "--height", "590", project],
-                           env={**os.environ, "VENA_MAC_FRAMES": str(frames), "VENA_MAC_PROJECT": str(project)},
+                           env={**os.environ, "HAREPATH_MAC_FRAMES": str(frames), "HAREPATH_MAC_PROJECT": str(project)},
                            timeout=40, check=True)
             assert (project / "Originals/Move test.txt").read_text() == "test data"
             assert (project / "Move test.txt").read_text() == "test data"

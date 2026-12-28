@@ -24,7 +24,7 @@ static void captureStage(int index);
 // Exercise the real native file payload, worker and undo path using only a
 // private pasteboard and the project created by macos_window.py.
 static void checkTransfer(int step,int retries) {
-    NSString *root=NSProcessInfo.processInfo.environment[@"VENA_MAC_PROJECT"];
+    NSString *root=NSProcessInfo.processInfo.environment[@"HAREPATH_MAC_PROJECT"];
     NSString *source=[root stringByAppendingPathComponent:@"Originals/Move test.txt"];
     NSString *copy=[root stringByAppendingPathComponent:@"Move test.txt"];
     NSFileManager *fm=NSFileManager.defaultManager;
@@ -73,7 +73,7 @@ static void openZoomedFolder(void) {
     trackingObserver=[NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
         object:nil queue:nil usingBlock:^(NSNotification *notification) {
         NSMenu *menu=notification.object;
-        if (menu.itemArray.firstObject.target!=venaMenus || menu.itemArray.firstObject.tag<32768) return;
+        if (menu.itemArray.firstObject.target!=harepathMenus || menu.itemArray.firstObject.tag<32768) return;
         NSInteger open=[menu indexOfItemWithTitle:@"Open in new tab"];
         checkWindow(open>=0,@"Expected folder commands at the zoomed pointer");
         [NSRunLoop.currentRunLoop performInModes:@[NSEventTrackingRunLoopMode,NSDefaultRunLoopMode] block:^{
@@ -88,7 +88,7 @@ static void openZoomedFolder(void) {
         location:[view convertPoint:location toView:nil] modifierFlags:0
         timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:owner.windowNumber
         context:nil eventNumber:1 clickCount:1 pressure:1];
-    checkWindow(click.window==owner && !handlePointer(click),@"Vena did not handle its own context click");
+    checkWindow(click.window==owner && !handlePointer(click),@"Harepath did not handle its own context click");
 }
 
 static void nextStage(int index) {
@@ -107,7 +107,7 @@ static void nextStage(int index) {
         case 4: {
             NSMenu *app=[NSApp.mainMenu itemAtIndex:0].submenu;
             NSInteger index=[app indexOfItemWithTitle:@"Settings…"];
-            checkWindow(index>=0,@"Vena > Settings missing");
+            checkWindow(index>=0,@"Harepath > Settings missing");
             [app performActionForItemAtIndex:index];
             break;
         }
@@ -139,18 +139,18 @@ static void captureStage(int index) {
     uint32_t expectedZoom[]={100,100,75,100,110,110,110,110};
     fprintf(stderr,"AppKit stage %s, zoom %.2f, state %u, frame %s\n",name.UTF8String,uiZoom,
             menuState,NSStringFromRect(owner.frame).UTF8String);
-    checkWindow(fabs(uiZoom*100-expectedZoom[index])<0.01,@"Zoom command did not reach Vena");
+    checkWindow(fabs(uiZoom*100-expectedZoom[index])<0.01,@"Zoom command did not reach Harepath");
     NSSize minimum=owner.contentMinSize;
     checkWindow(fabs(minimum.width-590*uiZoom)<1 && fabs(minimum.height-360*uiZoom)<1,
                 [@"Window minimum does not follow zoom: " stringByAppendingString:NSStringFromSize(minimum)]);
     checkWindow(((menuState&2)!=0)==(index!=1 && index!=2),@"Unexpected sidebar state");
     if (index!=6) checkWindow(((menuState&1)!=0)==(index!=5 && index!=7),@"Unexpected mode");
-    checkWindow(venaMenus!=nil,@"Native menus not installed");
+    checkWindow(harepathMenus!=nil,@"Native menus not installed");
     if (index==7) {
         checkWindow([owner.title hasPrefix:@"Photos "] && (menuState&VB_EDIT),@"Expected original tab in path mode");
-        checkWindow(![venaMenus validateMenuItem:command(@"Trash",NSDeleteCharacter,VK_CMD,VB_ITEM)],
+        checkWindow(![harepathMenus validateMenuItem:command(@"Trash",NSDeleteCharacter,VK_CMD,VB_ITEM)],
                     @"File commands must be disabled when editing text");
-        checkWindow([venaMenus validateMenuItem:command(@"Copy",'c',VK_CMD,VB_ITEM|VB_EDIT)],
+        checkWindow([harepathMenus validateMenuItem:command(@"Copy",'c',VK_CMD,VB_ITEM|VB_EDIT)],
                     @"Copy must remain available when editing text");
     }
     NSView *view=owner.contentView;
@@ -165,7 +165,7 @@ static void captureStage(int index) {
     NSUInteger width=lround(NSWidth(owner.frame)),height=lround(NSHeight(owner.frame));
     CGFloat scale=owner.backingScaleFactor;
     CGWindowID target=(CGWindowID)owner.windowNumber;
-    NSString *base=[NSProcessInfo.processInfo.environment[@"VENA_MAC_FRAMES"] stringByAppendingPathComponent:name];
+    NSString *base=[NSProcessInfo.processInfo.environment[@"HAREPATH_MAC_FRAMES"] stringByAppendingPathComponent:name];
     NSDictionary *meta=@{@"width":@(width),@"height":@(height),@"buttons":rects,@"zoom":@(uiZoom),
                          @"reserved":@[@(lights>>32),@((uint32_t)lights)]};
     NSData *data=[NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
@@ -173,7 +173,7 @@ static void captureStage(int index) {
     [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:^(SCShareableContent *content,NSError *error) {
         SCWindow *window=nil;
         for (SCWindow *w in content.windows) if (w.windowID==target) {window=w;break;}
-        checkWindow(window!=nil,error.localizedDescription?:@"Cannot find Vena window");
+        checkWindow(window!=nil,error.localizedDescription?:@"Cannot find Harepath window");
         SCContentFilter *filter=[[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
         SCStreamConfiguration *config=[SCStreamConfiguration new];
         config.width=lround(width*scale);

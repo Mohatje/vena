@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // A name jump only moves the cursor. The listing, filter and sort stay put.
 // The same input path handles direct typing and one-off jumps in Vim mode.

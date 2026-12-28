@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 const WATCH_INTERVAL:u64=180
 struct Watch {

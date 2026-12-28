@@ -1,10 +1,12 @@
-# Testing Vena 0.5.0
+# Testing 0.5.0
 
-Vena is an early desktop application. Use a disposable folder for your first transfers and keep backups. See the [file safety notes](guide.md#file-safety) for the limits of cancellation, moves and undo.
+The Windows results below are from Vena 0.5.0, before the rename to Harepath.
+
+Harepath is an early desktop application. Use a disposable folder for your first transfers and keep backups. See the [file safety notes](guide.md#file-safety) for the limits of cancellation, moves and undo.
 
 ## What we exercised
 
-The Windows candidate passed 139 Blood tests in development, release, guarded, AddressSanitizer and UndefinedBehaviorSanitizer builds. The Windows suite also runs 12 native probes. The separate desktop test resizes a live window 100 times, moves the pointer through 30 caption transitions and checks the result at four zoom levels. The same hidden window receives Windows key messages for Alt+D, Ctrl+L, Ctrl+E, invert, select by extension, save, restore and selecting all find matches. The [CI runs](https://github.com/Mohatje/vena/actions/workflows/build.yml) record the checks on Windows, Ubuntu and Apple silicon macOS. See [the build guide](build.md) for what each runner tests.
+The Windows candidate passed 139 Blood tests in development, release, guarded, AddressSanitizer and UndefinedBehaviorSanitizer builds. The Windows suite also runs 12 native probes. The separate desktop test resizes a live window 100 times, moves the pointer through 30 caption transitions and checks the result at four zoom levels. The same hidden window receives Windows key messages for Alt+D, Ctrl+L, Ctrl+E, invert, select by extension, save, restore and selecting all find matches. The [CI runs](https://github.com/Mohatje/harepath/actions/workflows/build.yml) record the checks on Windows, Ubuntu and Apple silicon macOS. See [the build guide](build.md) for what each runner tests.
 
 - **Browsing** · Reload old settings, use independent sort orders in different folders, change views, navigate back, check a failed read and return from a recursive search. Check that long names show their endings and that opening a shortened result uses the complete path.
 - **Path selection** · Reproduce `C:\Games` with the last component selected. Compare the first frame with independently measured glyph positions at 80%, 100%, 125% and 160%. Replay a drag over letters of different widths, Shift-click in a scrolled field, correct an invalid path, cancel a late reply and complete a path rooted at an environment variable.
@@ -30,7 +32,7 @@ Each process starts fresh. The system disk cache stays warm and other applicatio
 | First rows of a 100,000-file folder in a running window | 13.3 ms | 11.5 ms | 9 |
 | All 100,000 files in order in that window | 34.8 ms | 35.6 ms | 9 |
 | Filter 100,000 names to 12,500 matches, without drawing | 0.71 ms | 0.60 ms | 9 |
-| Start Vena and show all 100,000 in order | 307 ms | 303 ms | 9 |
+| Start Harepath and show all 100,000 in order | 307 ms | 303 ms | 9 |
 | Scroll 120 steps in Details, including readbacks | 446 ms | 429 ms | 9 |
 | Same Details scroll test, second series | 302 ms | 343 ms | 9 |
 | Idle working set with 100,000 files open | 118 MiB | 118 MiB | 5 |
@@ -89,7 +91,7 @@ The set has 40,000 JPEGs, 7,000 PNGs, 2,500 WebPs and 500 short H.264 videos tot
 | --- | ---: | ---: | ---: |
 | First thumbnail in a running window | 17.1 ms | 16.4 ms | 9 |
 | Fill 48 visible cells at 1200 × 750 | 79.7 ms | 80.3 ms | 9 |
-| Start Vena and fill 48 cells | 336 ms | 329 ms | 9 |
+| Start Harepath and fill 48 cells | 336 ms | 329 ms | 9 |
 | Texture uploads over the whole 48-cell run | 131 | 65 | 9 |
 | Peak working set in that run | 180 MiB | 184 MiB | 9 |
 | Scroll samples over 16.67 ms out of 120 at 1200 × 750 | 1 | 1 | 9 |
@@ -140,7 +142,7 @@ Each pair used a fresh temporary tree on the same local volume. These timings in
 | Move 96 files | 52.58 ms | 52.15 ms | 7 |
 | Undo the 96 moves | 51.01 ms | 51.42 ms | 7 |
 
-[Raw Windows trials](https://github.com/Mohatje/vena/blob/v0.5.0/tests/results/0.5.0-windows.csv) include executable hashes. `current` is 0.5.0 and `before` is 0.4.0. Trial 0 is an excluded warm-up. The three full walks had no warm-up. The candidate hash identifies the local benchmark build. For packages, use the SHA-256 file on the release page.
+[Raw Windows trials](https://github.com/Mohatje/harepath/blob/v0.5.0/tests/results/0.5.0-windows.csv) include executable hashes. `current` is 0.5.0 and `before` is 0.4.0. Trial 0 is an excluded warm-up. The three full walks had no warm-up. The candidate hash identifies the local benchmark build. For packages, use the SHA-256 file on the release page.
 
 ## Repeat the checks
 
@@ -155,13 +157,13 @@ python tests/navigation.py
 python tests/fixtures.py --large
 python tests/media_fixtures.py --count 50000 --workers 6
 $env:BLOOD_THREADS = '16'
-python tests/paired.py --build current=dist/Vena.exe --cases scan100 open100 start100 scroll100 mixed grid4k launch --rounds 9 --warmup 1 --output out/navigation.csv
-python tests/paired.py --build current=dist/Vena.exe --cases idle100 --rounds 5 --output out/idle.csv
-python tests/paired.py --build current=dist/Vena.exe --cases scroll100 mixed grid4k --rounds 9 --output out/repeat.csv
-python tests/paired.py --build current=dist/Vena.exe --cases walk_mixed --rounds 3 --warmup 0 --output out/library.csv
+python tests/paired.py --build current=dist/Harepath.exe --cases scan100 open100 start100 scroll100 mixed grid4k launch --rounds 9 --warmup 1 --output out/navigation.csv
+python tests/paired.py --build current=dist/Harepath.exe --cases idle100 --rounds 5 --output out/idle.csv
+python tests/paired.py --build current=dist/Harepath.exe --cases scroll100 mixed grid4k --rounds 9 --output out/repeat.csv
+python tests/paired.py --build current=dist/Harepath.exe --cases walk_mixed --rounds 3 --warmup 0 --output out/library.csv
 ```
 
-To alternate builds, add `--build before=path/to/previous/Vena.exe` before `--build current=...`. Each command writes a second CSV with summary statistics.
+To alternate builds, add `--build before=path/to/previous/Harepath.exe` before `--build current=...`. Each command writes a second CSV with summary statistics.
 
 For the diagnostic trials, build separate executables. To compare with the previous version, repeat the probe builds except `power` using `before-` filenames and `--source path/to/previous-checkout`. The same probe gets compiled into both versions. Use the extra `--build` argument on all comparisons except `power`.
 
@@ -171,10 +173,10 @@ python tests/build_probe.py stages out/perf/current-stages.exe
 python tests/build_probe.py submit out/perf/current-submit.exe
 python tests/build_probe.py operations out/perf/current-ops.exe
 python tests/build_probe.py power out/perf/current-power.exe
-python tests/paired.py --build current=dist/Vena.exe --cases listing scroll_stages scroll_warp submit4k --rounds 9 --output out/stages.csv
-python tests/paired.py --build current=dist/Vena.exe --cases operations --rounds 7 --output out/files.csv
-python tests/paired.py --build current=dist/Vena.exe --cases power --rounds 9 --output out/commands.csv
+python tests/paired.py --build current=dist/Harepath.exe --cases listing scroll_stages scroll_warp submit4k --rounds 9 --output out/stages.csv
+python tests/paired.py --build current=dist/Harepath.exe --cases operations --rounds 7 --output out/files.csv
+python tests/paired.py --build current=dist/Harepath.exe --cases power --rounds 9 --output out/commands.csv
 python tests/check_report.py
 ```
 
-The last command checks the archived trial counts, hashes within each group, frame samples, coverage and published medians. See the [previous release](https://github.com/Mohatje/vena/blob/v0.4.0/docs/validation.md) for the prior session. The [0.2.0 report](performance.md) contains the detailed methodology, codec limits and a broader comparison. Earlier results are available for [0.1.1 media](media.md) and [the first trial](validation-0.1.0.md).
+The last command checks the archived trial counts, hashes within each group, frame samples, coverage and published medians. See the [previous release](https://github.com/Mohatje/harepath/blob/v0.4.0/docs/validation.md) for the prior session. The [0.2.0 report](performance.md) contains the detailed methodology, codec limits and a broader comparison. Earlier results are available for [0.1.1 media](media.md) and [the first trial](validation-0.1.0.md).

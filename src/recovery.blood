@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only path-level state survives a close. Reopen through the scanner with a
 // new request ID, never with stale file handles, marks or directory snapshots.

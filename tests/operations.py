@@ -15,12 +15,12 @@ def digest(path):
 
 def exercise(exe, run):
     OUT.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="vena-operations-",dir=OUT) as work:
+    with tempfile.TemporaryDirectory(prefix="harepath-operations-",dir=OUT) as work:
         root=Path(work)
         for folder in ["Existing","Flat","Copy","Small","Tree/child","Tree/child/deeper","Tree/empty"]:
             (root/folder).mkdir(parents=True)
         (root/".fixture").touch()
-        text=("Vena text preview · År 2026\n"*1200).encode("utf-8")
+        text=("Harepath text preview · År 2026\n"*1200).encode("utf-8")
         (root/"Text.md").write_bytes(text)
         for i in range(1,1001):
             name="Text.md" if i==1 else f"Text ({i}).md"

@@ -1,4 +1,4 @@
-"""Measure Vena's new Vim navigation separately from the paired release timings."""
+"""Measure Harepath's new Vim navigation separately from the paired release timings."""
 import argparse
 import csv
 from hashlib import sha256
@@ -74,7 +74,7 @@ def measure(source, directory):
     if target.exists():
         raise SystemExit(f"{target} already exists. Select a new output directory.")
     os.environ["BLOOD_THREADS"] = "16"
-    for var in ("VENA_TEST", "BLOOD_UI_FORCE_WARP"):
+    for var in ("HAREPATH_TEST", "BLOOD_UI_FORCE_WARP"):
         os.environ.pop(var, None)
     data = io.StringIO(newline="")
     out = csv.writer(data)

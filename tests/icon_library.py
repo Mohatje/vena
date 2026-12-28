@@ -1,4 +1,4 @@
-"""Time the Windows icon path in the unmodified Vena executable."""
+"""Time the Windows icon path in the unmodified Harepath executable."""
 import argparse
 import csv
 from hashlib import sha256
@@ -67,7 +67,7 @@ def measure(exe, output):
         raise SystemExit("Choose a new CSV file")
     exe = exe.resolve()
     digest = sha256(exe.read_bytes()).hexdigest()
-    for key in ("BLOOD_UI_FORCE_WARP", "VENA_TEST"):
+    for key in ("BLOOD_UI_FORCE_WARP", "HAREPATH_TEST"):
         os.environ.pop(key, None)
     (ROOT/"out").mkdir(exist_ok=True)
     records = []
@@ -76,7 +76,7 @@ def measure(exe, output):
         fixtures(seed, exe)
         folder.mkdir()
         for i in range(SETS):
-            for name in ("01 AppLauncher.exe", "02 Play game.lnk", "03 Vena.ico"):
+            for name in ("01 AppLauncher.exe", "02 Play game.lnk", "03 Harepath.ico"):
                 os.link(seed/name, folder/f"{i:04d} {name}")
         for i in range(ROUNDS+1):
             for width, height, count in (reversed(LAYOUTS) if i%2 else LAYOUTS):

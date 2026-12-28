@@ -23,7 +23,7 @@ def directory(case):
     root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix="observed-") as name:
         path = Path(name)
-        (path/"a-anchor.txt").write_text("Vena", encoding="ascii")
+        (path/"a-anchor.txt").write_text("Harepath", encoding="ascii")
         for i in range(COUNTS[case]-1):
             (path/f"z-{i}.txt").touch()
         yield path
@@ -37,7 +37,7 @@ def observe(exe, folder, count, trial):
     data = b"desk"*1024
     env = dict(os.environ, BLOOD_THREADS="16")
     env.pop("BLOOD_UI_FORCE_WARP", None)
-    env.pop("VENA_TEST", None)
+    env.pop("HAREPATH_TEST", None)
     with subprocess.Popen([exe,"--bench-idle",folder], env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as child:
         deadline = Timer(55, child.kill)

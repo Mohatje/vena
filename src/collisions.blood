@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 @derive(Copy,Eq)
 enum CollisionPolicy { Ask, Both, Skip }

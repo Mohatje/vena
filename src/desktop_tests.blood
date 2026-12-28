@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "plain rows inherit the pane while hover, search, cursor and marks retain their fills" {
     let p=Pane {}
@@ -78,7 +78,7 @@ test "typing selects, cycles, corrects a prefix and opens the match in one Enter
     assert action_key(mut s,ui.engine.HOST_KEY_ENTER,ui.Mods {}) && s.active().pending.to.path==join("fixtures","Kit")
 }
 
-test "Vena 0.1.1 preferences still load with the new keyboard setting" {
+test "Harepath 0.1.1 preferences still load with the new keyboard setting" {
     let prev="{\"version\":1,\"theme\":\"dark\",\"pins\":[],\"sidebar\":false,\"preview\":false,\"compact\":false,\"hidden\":false,\"grid\":false,\"width\":1000,\"height\":700}"
     let prefs:Settings=std.json.decode(prev) ?? Settings {version:0}
     assert !prefs.type_select && prefs.version==1 && !prefs.sidebar && !prefs.compact && prefs.width==1000
@@ -91,7 +91,7 @@ test "the Windows tab strip routes system buttons and zoom keeps the same drawin
         let s=State {now_ms:1000,width:800.0,height:500.0}
         s.visit("fixture")
         assert s.tabs[0].panes[0].finish(1,sample(),false)
-        let sh=ui.Window.open(s.width,s.height,"Vena caption",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
+        let sh=ui.Window.open(s.width,s.height,"Harepath caption",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -139,7 +139,7 @@ test "context actions follow the clicked sidebar place, drive and multi-selectio
         s.places.push(Place {name:"Drive",path:"volume",icon:"drive"})
         s.visit("fixture")
         assert accept(mut s,Reply {id:1,listing:sample()})
-        let sh=ui.Window.open(s.width,s.height,"Vena context",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath context",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -187,7 +187,7 @@ test "sidebar actions use the currently painted row after scrolling" {
     provide { Native,ui.WindowHost } {
         let s=State {now_ms:1000}
         for i in 0..80u64 {s.places.push(Place {name:"Pin $i",path:"dir-$i",pinned:true})}
-        let sh=ui.Window.open(s.width,s.height,"Vena places",.Light,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath places",.Light,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -241,7 +241,7 @@ test "view changes belong to their folder across navigation, failures and tabs" 
 
 test "folder view settings migrate, stay bounded and survive restarts" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let temp=std.r#test.TempDir.with_prefix("harepath")?
         let dir=temp.path()
         defer temp.close_quiet()
         let s=State {}
@@ -273,7 +273,7 @@ test "list and gallery agree about painted cells, keyboard moves and thumbnail b
         let s=State {type_select:false,now_ms:1000}
         s.visit("photos")
         assert accept(mut s,Reply {id:1,listing:mock_pictures(125)})
-        let sh=ui.Window.open(s.width,s.height,"Vena layouts",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath layouts",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -334,7 +334,7 @@ test "slash highlights the whole list, accepts, wraps n N and clears without los
         s.visit("fixtures")
         assert accept(mut s,Reply {id:1,listing:names_fixture()})
         s.tabs[0].panes[0].mark(4)
-        let sh=ui.Window.open(s.width,s.height,"Vena find",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath find",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)

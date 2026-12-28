@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "overflow counter opens a searchable tab list with working mouse and keyboard choices" {
     provide { Native,ui.WindowHost } {
@@ -12,7 +12,7 @@ test "overflow counter opens a searchable tab list with working mouse and keyboa
             assert accept(mut s,Reply {id:s.seq,listing:sample()})
             i+=1
         }
-        let sh=ui.Window.open(s.width,s.height,"Vena tabs",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath tabs",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
         paint(mut s,mut sh,mut scene)

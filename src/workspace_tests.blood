@@ -1,8 +1,8 @@
-namespace vena
+namespace harepath
 
 test "workspace opt-in persists nested splits but never marks, search or navigation history" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-session")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-session")?
         let dir=temp.path()
         defer temp.close_quiet()
         let photos=join(dir,"流星 & L'été")
@@ -85,7 +85,7 @@ test "workspace opt-in persists nested splits but never marks, search or navigat
 
 test "workspace rejects malformed split trees and leaves a corrupt restore file untouched" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-invalid")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-invalid")?
         let dir=temp.path()
         defer temp.close_quiet()
         let ok=WorkspaceTab {folders:[dir.clone(),dir.clone(),dir.clone()],

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only linked by tests/session.py. One native window, one set of workers,
 // and one cache stay alive across all rounds. Never change the fixtures.

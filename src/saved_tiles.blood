@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only a valid settings profile supplies the preference. Benchmarks, captures
 // and --no-settings start in memory and never borrow the user's cache.
@@ -24,7 +24,7 @@ fn cache_root(s:State) -> str needs {Native} {
         if root_len(base)==0 {base=join(s.home,".cache")}
     }
     if root_len(base)==0 {return ""}
-    join(base,"Vena")
+    join(base,"Harepath")
 }
 fn prepare_tile_file(dir:str) -> str needs {Native,std.sys.Fs} {
     if root_len(dir)==0 || dir.starts_with("\\\\") {return ""}
@@ -129,7 +129,7 @@ fn service_saved_tiles(mut s:State) -> bool needs {Native,std.sys.Fs} {
         s.saved_tiles.changed=true
         schedule_save(mut s)
     }
-    if !removed {s.say("Could not clear thumbnails · close other Vena windows and try again",true)}
+    if !removed {s.say("Could not clear thumbnails · close other Harepath windows and try again",true)}
     else if clear {s.say("Saved thumbnails cleared")}
     else {s.say("Thumbnails in memory only · saved copies cleared")}
     true

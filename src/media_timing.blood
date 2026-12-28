@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Both workload modes use the ordinary event loop, queue, cache and renderer.
 // Read pixels after each timed frame so measuring submission alone cannot win.

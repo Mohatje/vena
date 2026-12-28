@@ -18,12 +18,12 @@ from archive import ROOT, DIST, VERSION, contents, windows, linux, source
 
 OUTPUT = ROOT / "out" / "release"
 ARTIFACTS = {
-    "Vena-windows-x64.msi",
-    "Vena-windows-x64.zip",
-    "Vena-linux-x64.tar.gz",
-    "Vena-linux-x64.deb",
-    "Vena-macos-arm64.zip",
-    "Vena-source.zip",
+    "Harepath-windows-x64.msi",
+    "Harepath-windows-x64.zip",
+    "Harepath-linux-x64.tar.gz",
+    "Harepath-linux-x64.deb",
+    "Harepath-macos-arm64.zip",
+    "Harepath-source.zip",
 }
 
 
@@ -61,7 +61,7 @@ def check_docs():
         if name == "README.md" or name == "notices/README.md" or name.startswith("docs/") and name.endswith(".md"):
             links(name, path, installed)
     readme = files["README.md"].read_text(encoding="utf-8")
-    for item in ARTIFACTS - {"Vena-source.zip"}:
+    for item in ARTIFACTS - {"Harepath-source.zip"}:
         if "/releases/latest/download/"+item not in readme:
             raise SystemExit(f"README missing latest release link for {item}")
     for asset in re.findall(r"/main/(assets/demo/[^)\s]+)", readme):
@@ -77,10 +77,10 @@ def check():
     with (ROOT/"scripts/Info.plist").open("rb") as file:
         if plistlib.load(file)["CFBundleShortVersionString"] != VERSION:
             raise SystemExit("Update the macOS version to match VERSION")
-    if (ROOT/"RELEASE.md").read_text(encoding="utf-8").splitlines()[0] != f"## Vena {VERSION}":
+    if (ROOT/"RELEASE.md").read_text(encoding="utf-8").splitlines()[0] != f"## Harepath {VERSION}":
         raise SystemExit("Update the version and release notes before tagging")
     check_docs()
-    print("Vena", VERSION, flush=True)
+    print("Harepath", VERSION, flush=True)
 
 
 def included(folder):
@@ -108,31 +108,32 @@ def write_wix(filename, exe, *, prior_id=None):
     """Per-user only. No shell extensions, elevation or file associations."""
     upgrade = "7D206106-6F35-439C-9C51-4E41153251DF"
     def identity(name):
-        return str(uuid.uuid5(uuid.UUID(upgrade), name)).upper()
+        # Keep the UpgradeCode, but use new component identities for new key paths.
+        return str(uuid.uuid5(uuid.UUID(upgrade), "Harepath/" + name)).upper()
     add = ET.SubElement
     top = ET.Element("Wix", xmlns="http://schemas.microsoft.com/wix/2006/wi")
-    product = add(top, "Product", Name="Vena", Id=prior_id or "*", Manufacturer="Mohatje",
+    product = add(top, "Product", Name="Harepath", Id=prior_id or "*", Manufacturer="Mohatje",
                   Version="0.0.1" if prior_id else VERSION, Language="1033", UpgradeCode=upgrade)
     add(product, "Package", InstallerVersion="500", Compressed="yes", InstallScope="perUser",
         InstallPrivileges="limited")
-    add(product, "MajorUpgrade", DowngradeErrorMessage="A newer Vena is already installed.")
+    add(product, "MajorUpgrade", DowngradeErrorMessage="A newer Harepath is already installed.")
     add(product, "MediaTemplate", EmbedCab="yes")
     from windows import icon_file
     icon = filename.with_suffix(".ico")
     icon.write_bytes(icon_file())
-    add(product, "Icon", Id="Vena.ico", SourceFile=str(icon))
-    add(product, "Property", Id="ARPPRODUCTICON", Value="Vena.ico")
-    add(product, "Property", Id="ARPURLINFOABOUT", Value="https://github.com/Mohatje/vena")
+    add(product, "Icon", Id="Harepath.ico", SourceFile=str(icon))
+    add(product, "Property", Id="ARPPRODUCTICON", Value="Harepath.ico")
+    add(product, "Property", Id="ARPURLINFOABOUT", Value="https://github.com/Mohatje/harepath")
     root = add(product, "Directory", Id="TARGETDIR", Name="SourceDir")
     add(root, "Directory", Id="ProgramMenuFolder")
     local = add(root, "Directory", Id="LocalAppDataFolder")
-    feature = add(product, "Feature", Id="Main", Title="Vena", Level="1")
+    feature = add(product, "Feature", Id="Main", Title="Harepath", Level="1")
     nodes = {}
     def directory(name):
         if name in nodes:
             return nodes[name]
         if not name:
-            folder = add(local, "Directory", Id="APPLICATIONFOLDER", Name="Vena")
+            folder = add(local, "Directory", Id="APPLICATIONFOLDER", Name="Harepath")
         else:
             parent, _, stub = name.rpartition("/")
             mkdir, _ = directory(parent)
@@ -140,20 +141,20 @@ def write_wix(filename, exe, *, prior_id=None):
         key = "C"+identity(name).replace("-","")
         unit = add(folder, "Component", Id=key, Guid=identity(name), Win64="yes")
         add(unit, "RemoveFolder", Id="R"+key, On="uninstall")
-        add(unit, "RegistryValue", Root="HKCU", Key=r"Software\Mohatje\Vena\Components",
+        add(unit, "RegistryValue", Root="HKCU", Key=r"Software\Mohatje\Harepath\Components",
             Name=key, Type="integer", Value="1", KeyPath="yes")
         add(feature, "ComponentRef", Id=key)
         nodes[name] = (folder, unit)
         return folder, unit
-    for name, path in [("Vena.exe", exe), *contents()]:
+    for name, path in [("Harepath.exe", exe), *contents()]:
         parent, _, stub = name.rpartition("/")
         _, unit = directory(parent)
-        main = name == "Vena.exe"
-        file = add(unit, "File", Id="VenaExe" if main else "F"+identity(name).replace("-",""),
+        main = name == "Harepath.exe"
+        file = add(unit, "File", Id="HarepathExe" if main else "F"+identity(name).replace("-",""),
                    Name=stub, Source=str(path))
         if main:
-            add(file, "Shortcut", Id="VenaShortcut", Directory="ProgramMenuFolder", Name="Vena",
-                WorkingDirectory="APPLICATIONFOLDER", Advertise="no", Icon="Vena.ico")
+            add(file, "Shortcut", Id="HarepathShortcut", Directory="ProgramMenuFolder", Name="Harepath",
+                WorkingDirectory="APPLICATIONFOLDER", Advertise="no", Icon="Harepath.ico")
     if prior_id:
         # Only the disposable upgrade fixture has this file. A successful
         # upgrade must remove it and leave the unowned settings file intact.
@@ -161,19 +162,19 @@ def write_wix(filename, exe, *, prior_id=None):
         retired.write_bytes(b"CI fixture")
         _, unit = directory("")
         add(unit, "File", Id="OldDocumentation", Name=retired.name, Source=str(retired))
-    # The per-user listener owns a file handle on Vena.exe. Stop it
+    # The per-user listener owns a file handle on Harepath.exe. Stop it
     # before removal. A major upgrade preserves an existing opt-in and
     # only resumes it after the replacement executable is in place.
     seq = add(product,"InstallExecuteSequence")
     for action, arg, step, when in (
-        ("VenaStopShortcut", "--uninstall-win-e", {"Before":"RemoveFiles"},
+        ("HarepathStopShortcut", "--uninstall-win-e", {"Before":"RemoveFiles"},
          'Installed AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE'),
-        ("VenaSuspendShortcut", "--suspend-win-e", {"Before":"VenaStopShortcut"},
+        ("HarepathSuspendShortcut", "--suspend-win-e", {"Before":"HarepathStopShortcut"},
          'Installed AND UPGRADINGPRODUCTCODE'),
-        ("VenaResumeShortcut", "--resume-win-e", {"After":"InstallFinalize"},
+        ("HarepathUpgrade", "--upgrade-from-msi", {"After":"InstallFinalize"},
          'WIX_UPGRADE_DETECTED AND NOT REMOVE~="ALL"'),
     ):
-        add(product,"CustomAction", Id=action, FileKey="VenaExe", ExeCommand=arg,
+        add(product,"CustomAction", Id=action, FileKey="HarepathExe", ExeCommand=arg,
             Execute="immediate", Impersonate="yes", Return="ignore")
         add(seq,"Custom",Action=action,**step).text=when
     ET.ElementTree(top).write(filename, encoding="utf-8", xml_declaration=True)
@@ -195,7 +196,7 @@ def shortcut_lifecycle(installed, temp):
     if not hosted_runner():
         raise RuntimeError("The installer lifecycle check requires a fresh GitHub-hosted desktop")
     path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-    name = "VenaWinE"
+    name = "HarepathWinE"
     command = f'"{installed}" --win-e-listen'
 
     def registered():
@@ -254,8 +255,8 @@ def exercise_msi(temp, exe, msi):
     # Only called in a fresh hosted Windows VM. Never install on a developer PC.
     import ctypes
 
-    installed = Path(os.environ["LOCALAPPDATA"])/"Vena/Vena.exe"
-    link = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Vena.lnk"
+    installed = Path(os.environ["LOCALAPPDATA"])/"Harepath/Harepath.exe"
+    link = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/Harepath.lnk"
     settings = installed.with_name("settings.json")
     workspace = installed.with_name("workspace.json")
     marker = installed.with_name("obsolete-test-file.txt")
@@ -298,9 +299,9 @@ def exercise_msi(temp, exe, msi):
             run("powershell.exe", "-NonInteractive", "-NoProfile", "-Command",
                 "$ErrorActionPreference='Stop'; "
                 "$shell=New-Object -ComObject WScript.Shell; "
-                "$link=$shell.CreateShortcut($env:VENA_TEST_LINK); "
-                "if ($link.TargetPath -ne $env:VENA_TEST_TARGET) {throw 'Wrong target'}",
-                env=dict(os.environ,VENA_TEST_LINK=str(link),VENA_TEST_TARGET=str(installed)))
+                "$link=$shell.CreateShortcut($env:HAREPATH_TEST_LINK); "
+                "if ($link.TargetPath -ne $env:HAREPATH_TEST_TARGET) {throw 'Wrong target'}",
+                env=dict(os.environ,HAREPATH_TEST_LINK=str(link),HAREPATH_TEST_TARGET=str(installed)))
             verify_contents(installed.parent)
             smoke(installed)
             check_upgrade()
@@ -310,7 +311,7 @@ def exercise_msi(temp, exe, msi):
         if state(code)==5:
             run("msiexec.exe", "/x", previous, "/qn", "/norestart")
     if shortcut_entry() is not None:
-        raise RuntimeError("Uninstall left a Vena shortcut at sign-in")
+        raise RuntimeError("Uninstall left a Harepath shortcut at sign-in")
     if installed.exists() or link.exists():
         raise RuntimeError("Uninstall failed to remove app or shortcut")
     if settings.read_bytes()!=sentinel:
@@ -321,91 +322,95 @@ def exercise_msi(temp, exe, msi):
 
 
 def package_windows(temp):
-    exe = DIST/"Vena.exe"
-    shutil.copyfile(windows(exe), OUTPUT/"Vena-windows-x64.zip")
-    msi = OUTPUT/"Vena-windows-x64.msi"
+    exe = DIST/"Harepath.exe"
+    shutil.copyfile(windows(exe), OUTPUT/"Harepath-windows-x64.zip")
+    msi = OUTPUT/"Harepath-windows-x64.msi"
     compile_msi(temp, exe, msi)
     run(sys.executable, ROOT/"tests/icons_win.py", exe, msi)
     print(f"Windows package {msi.stat().st_size:,} bytes for {exe.stat().st_size:,} executable bytes")
     if hosted_runner():
+        run(sys.executable, ROOT/"tests/upgrade_win.py", msi)
         exercise_msi(temp, exe, msi)
-    with zipfile.ZipFile(OUTPUT/"Vena-windows-x64.zip") as z:
+    with zipfile.ZipFile(OUTPUT/"Harepath-windows-x64.zip") as z:
         z.extractall(temp/"portable")
     verify_contents(temp/"portable")
-    smoke(temp/"portable/Vena.exe")
+    smoke(temp/"portable/Harepath.exe")
 
 
 def package_linux(temp):
-    exe, runtime = DIST/"vena", DIST/"lib/libwgpu_native.so"
-    shutil.copyfile(linux(exe, runtime), OUTPUT/"Vena-linux-x64.tar.gz")
-    shutil.copyfile(source(), OUTPUT/"Vena-source.zip")
+    exe, runtime = DIST/"harepath", DIST/"lib/libwgpu_native.so"
+    shutil.copyfile(linux(exe, runtime), OUTPUT/"Harepath-linux-x64.tar.gz")
+    shutil.copyfile(source(), OUTPUT/"Harepath-source.zip")
     root = temp/"debian"
-    app = root/"opt/vena"
+    app = root/"opt/harepath"
     included(app)
     (app/"lib").mkdir()
-    shutil.copy2(exe, app/"vena")
+    shutil.copy2(exe, app/"harepath")
     shutil.copy2(runtime, app/"lib"/runtime.name)
     (root/"usr/bin").mkdir(parents=True)
-    (root/"usr/bin/vena").symlink_to("../../opt/vena/vena")
-    for path in ["applications/vena.desktop", "icons/hicolor/scalable/apps/vena.svg"]:
+    (root/"usr/bin/harepath").symlink_to("../../opt/harepath/harepath")
+    for path, src in [("applications/harepath.desktop", "scripts/harepath.desktop"),
+                      ("icons/hicolor/scalable/apps/harepath.svg", "assets/brand/app.svg")]:
         dest = root/"usr/share"/path
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT/"scripts"/dest.name, dest)
-    run("desktop-file-validate", root/"usr/share/applications/vena.desktop")
+        shutil.copyfile(ROOT/src, dest)
+    run("desktop-file-validate", root/"usr/share/applications/harepath.desktop")
     control = root/"DEBIAN"
     control.mkdir()
-    (control/"control").write_text(f"""Package: vena
+    (control/"control").write_text(f"""Package: harepath
 Version: {VERSION}
+Conflicts: vena (<< 0.7.0)
+Replaces: vena (<< 0.7.0)
 Architecture: amd64
 Section: utils
 Priority: optional
 Maintainer: Mohatje <57041822+Mohatje@users.noreply.github.com>
-Homepage: https://github.com/Mohatje/vena
+Homepage: https://github.com/Mohatje/harepath
 Depends: libc6 (>= 2.38), libgcc-s1, libstdc++6, libvulkan1, libfontconfig1, libfreetype6, libharfbuzz0b, libwayland-client0, libxcb1, libxcb-randr0, libxkbcommon0, xkb-data, xdg-utils
 Recommends: wl-clipboard, xclip, libavformat60, libswscale7
 Description: Keyboard-driven graphical file explorer built with Blood
  Browse directories, manage files across split panes and preview media.
  This build requires x86-64-v3 and Vulkan.
 """, encoding="utf-8")
-    deb = OUTPUT/"Vena-linux-x64.deb"
+    deb = OUTPUT/"Harepath-linux-x64.deb"
     run("dpkg-deb", "--root-owner-group", "--build", root, deb)
     run("dpkg-deb", "--extract", deb, temp/"installed")
-    verify_contents(temp/"installed/opt/vena")
-    smoke(temp/"installed/usr/bin/vena")
+    verify_contents(temp/"installed/opt/harepath")
+    smoke(temp/"installed/usr/bin/harepath")
     if hosted_runner():
-        command = Path("/usr/bin/vena")
-        if command.exists() or command.is_symlink() or Path("/opt/vena").exists():
+        command = Path("/usr/bin/harepath")
+        if command.exists() or command.is_symlink() or Path("/opt/harepath").exists():
             raise SystemExit("Unexpected pre-existing install on the runner")
         run("sudo", "-n", "dpkg", "--install", deb)
         try:
-            if command.resolve()!=Path("/opt/vena/vena") or command.read_bytes()!=exe.read_bytes():
+            if command.resolve()!=Path("/opt/harepath/harepath") or command.read_bytes()!=exe.read_bytes():
                 raise RuntimeError("Debian package output differs from build")
-            run("desktop-file-validate", "/usr/share/applications/vena.desktop")
+            run("desktop-file-validate", "/usr/share/applications/harepath.desktop")
             smoke(command)
         finally:
-            run("sudo", "-n", "dpkg", "--remove", "vena")
-        if command.exists() or command.is_symlink() or Path("/opt/vena/vena").exists():
+            run("sudo", "-n", "dpkg", "--remove", "harepath")
+        if command.exists() or command.is_symlink() or Path("/opt/harepath/harepath").exists():
             raise RuntimeError("Installed Debian files were left behind")
         print("Installed, launched and removed the Debian package")
-    run("tar", "-xzf", OUTPUT/"Vena-linux-x64.tar.gz", "-C", temp)
-    smoke(temp/"Vena/vena")
+    run("tar", "-xzf", OUTPUT/"Harepath-linux-x64.tar.gz", "-C", temp)
+    smoke(temp/"Harepath/harepath")
 
 
 def package_mac(temp):
     stage = temp/"staged"
     included(stage)
-    run("ditto", DIST/"Vena.app", stage/"Vena.app")
-    package = OUTPUT/"Vena-macos-arm64.zip"
+    run("ditto", DIST/"Harepath.app", stage/"Harepath.app")
+    package = OUTPUT/"Harepath-macos-arm64.zip"
     run("ditto", "-c", "-k", "--sequesterRsrc", stage, package)
     extracted = temp/"unpacked"
     run("ditto", "-x", "-k", package, extracted)
     verify_contents(extracted)
-    app = extracted/"Vena.app"
+    app = extracted/"Harepath.app"
     run("codesign", "--verify", "--deep", "--strict", app)
-    run("iconutil", "-c", "iconset", app/"Contents/Resources/Vena.icns", "-o", temp/"verify.iconset")
+    run("iconutil", "-c", "iconset", app/"Contents/Resources/Harepath.icns", "-o", temp/"verify.iconset")
     if not (temp/"verify.iconset/icon_512x512@2x.png").is_file():
         raise RuntimeError("Missing large application icon")
-    smoke(app/"Contents/MacOS/Vena")
+    smoke(app/"Contents/MacOS/Harepath")
 
 
 def verify():
@@ -416,8 +421,8 @@ def verify():
         with zipfile.ZipFile(data) as z:
             if not {"README.md", "metadata.json", "report.html"} <= set(z.namelist()):
                 raise SystemExit("Incomplete performance report")
-        shutil.copyfile(data, OUTPUT / "Vena-benchmarks.zip")
-        expected.add("Vena-benchmarks.zip")
+        shutil.copyfile(data, OUTPUT / "Harepath-benchmarks.zip")
+        expected.add("Harepath-benchmarks.zip")
     files = sorted(OUTPUT.iterdir())
     if {p.name for p in files} != expected:
         raise SystemExit(f"Unexpected release files {files}")

@@ -40,7 +40,7 @@ if __name__ == "__main__":
     times = []
     for _ in range(args.rounds):
         for mode in range(3):
-            with tempfile.TemporaryDirectory(prefix="vena-launch-") as work:
+            with tempfile.TemporaryDirectory(prefix="harepath-launch-") as work:
                 switch = trial(args.app.resolve(strict=True), Path(work), mode)
             if mode != 2:
                 times.append(switch)

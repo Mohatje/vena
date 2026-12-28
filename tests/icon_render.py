@@ -1,4 +1,4 @@
-"""Read actual Windows app/shortcut icon pixels in Vena's native renderer."""
+"""Read actual Windows app/shortcut icon pixels in Harepath's native renderer."""
 import argparse
 import os
 from pathlib import Path
@@ -21,11 +21,11 @@ def fixtures(folder,exe):
     shortcut=folder/"02 Play game.lnk"
     subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",
         "$ErrorActionPreference='Stop'; $s=New-Object -ComObject WScript.Shell; "
-        "$l=$s.CreateShortcut($env:VENA_LINK); $l.TargetPath=$env:VENA_TARGET; $l.Save()"],
-        env=dict(os.environ,VENA_LINK=str(shortcut),VENA_TARGET=str(target)),
+        "$l=$s.CreateShortcut($env:HAREPATH_LINK); $l.TargetPath=$env:HAREPATH_TARGET; $l.Save()"],
+        env=dict(os.environ,HAREPATH_LINK=str(shortcut),HAREPATH_TARGET=str(target)),
         check=True,timeout=30,creationflags=subprocess.CREATE_NO_WINDOW)
     assert shortcut.stat().st_size>0
-    (folder/"03 Vena.ico").write_bytes(icon_file())
+    (folder/"03 Harepath.ico").write_bytes(icon_file())
     for name in ("04 unins000.dat","05 Invalid.exe","06 Broken.lnk","07 Setup.msi","08 Project.zip",
                  "09 Git.ps1","10 Sales.csv","11 Options.cfg","12 Data.db","13 Report.pdf","14 Readme.md",
                  "15 App.dll","16 Font.ttf","17 Image.iso","18 Code.blood","19 URL.url","20 Film.webm",

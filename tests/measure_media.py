@@ -53,7 +53,7 @@ def profile(exe, folder, walk, software, trace, start=False, resolution=(1200,75
         wall_ms = int((time.monotonic()-started)*1000)
     output = stdout.decode("utf-8", "replace")
     if app.returncode != 0:
-        raise RuntimeError(f"Vena exited with {app.returncode}\n{output}")
+        raise RuntimeError(f"Harepath exited with {app.returncode}\n{output}")
     raw = {}
     progress = []
     samples_us = []

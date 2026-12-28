@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 @derive(Copy,Eq) enum ToolTone { Plain, Active, Dim }
 fn active_tone(on:bool) -> ToolTone {if on {.Active}else{.Plain}}
@@ -62,9 +62,14 @@ fn tab_strip(s:State,mut v:ui.View<Msg>,k:Ink,m:Layout) {
                 tool(mut v,"side","sidebar",.Do(.Sidebar),k)
             }
         } else if m.side>0.0 {
-            v.row("brand",ui.Box{w:.Fixed(m.side-2.0),align:.Center,gap:8.0,pad:ui.Insets.xy(10.0,0.0)}) { mut v =>
-                icon(mut v,"logo","vena",k.accent,17.0)
-                txt(mut v,"brand","Vena",k.text,13.0,ui.FACE_SEMIBOLD)
+            v.row("brand",ui.Box{w:.Fixed(m.side-2.0),h:.Fixed(height),align:.Center,
+                pad:ui.Insets{left:s.badge.left,right:10.0,top:0.0,bottom:0.0}}) { mut v =>
+                v.row("aligned",ui.Box{w:.Fixed(s.badge.side),h:.Fixed(height),
+                    pad:ui.Insets{left:0.0,right:0.0,top:s.badge.top,bottom:0.0}}) { mut v =>
+                    if !s.badge.texture.is_none() {
+                        v.image("logo",ui.Size {w:s.badge.side,h:s.badge.side},s.badge.texture)
+                    }
+                }
                 v.space()
                 tool(mut v,"side","sidebar",.Do(.Sidebar),k)
             }

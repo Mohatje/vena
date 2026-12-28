@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Individual files are created exclusively on every platform. Keep both
 // identity checks even when siblings within one new folder are in flight.

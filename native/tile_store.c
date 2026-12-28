@@ -118,16 +118,16 @@ typedef struct {
 _Static_assert(sizeof(Record)==48 && sizeof(Header)==32,"tile cache version");
 
 #define MAGIC UINT64_C(0x0153454c49544e56)
-#ifndef VENA_TILE_RECORDS
-#define VENA_TILE_RECORDS 65536u
+#ifndef HAREPATH_TILE_RECORDS
+#define HAREPATH_TILE_RECORDS 65536u
 #endif
-#ifndef VENA_TILE_BYTES
-#define VENA_TILE_BYTES (1024u*1024u*1024u)
+#ifndef HAREPATH_TILE_BYTES
+#define HAREPATH_TILE_BYTES (1024u*1024u*1024u)
 #endif
-#define BUCKETS (2u*VENA_TILE_RECORDS)
-#define START (4096u+VENA_TILE_RECORDS*sizeof(Record))
-#define RING (VENA_TILE_BYTES-START)
-_Static_assert((BUCKETS&(BUCKETS-1))==0 && START+384*384*4<VENA_TILE_BYTES,"tile limits");
+#define BUCKETS (2u*HAREPATH_TILE_RECORDS)
+#define START (4096u+HAREPATH_TILE_RECORDS*sizeof(Record))
+#define RING (HAREPATH_TILE_BYTES-START)
+_Static_assert((BUCKETS&(BUCKETS-1))==0 && START+384*384*4<HAREPATH_TILE_BYTES,"tile limits");
 
 typedef struct {
     File file;
@@ -142,8 +142,8 @@ typedef struct {
     File reads[16];
 #endif
     // Hash chains refer to record number + 1. Zero is an empty link.
-    uint32_t head[BUCKETS], link[VENA_TILE_RECORDS];
-    Record records[VENA_TILE_RECORDS];
+    uint32_t head[BUCKETS], link[HAREPATH_TILE_RECORDS];
+    Record records[HAREPATH_TILE_RECORDS];
 } Store;
 
 static Store *store;
@@ -189,7 +189,7 @@ static Key identify(const uint8_t *s,size_t n,uint64_t bytes,uint64_t stamp,uint
     return (Key){folder_id(s,dir),hash_bytes(s,n,bytes),hash_bytes(version,sizeof(version),MAGIC)};
 }
 static unsigned bucket(Key key) {return (unsigned)(key.name^key.version)&(BUCKETS-1);}
-static unsigned ordinal(Store *d,unsigned pos) {return (d->first+pos)&(VENA_TILE_RECORDS-1);}
+static unsigned ordinal(Store *d,unsigned pos) {return (d->first+pos)&(HAREPATH_TILE_RECORDS-1);}
 static uint32_t length(Record r) {return r.width*(uint32_t)r.height*r.channels;}
 static uint64_t offset(Record r) {return START+r.start%RING;}
 static void insert(Store *d,unsigned i) {
@@ -237,9 +237,9 @@ static int allowed(Store *d,const uint8_t *s,size_t n) {
 static int load_index(Store *d,uint64_t size) {
     Header h={.magic=MAGIC};
     if (!size) return write_at(d->file,0,&h,sizeof(h));
-    if (size>VENA_TILE_BYTES || size<sizeof(h) ||
+    if (size>HAREPATH_TILE_BYTES || size<sizeof(h) ||
         !read_at(d->file,0,&h,sizeof(h)) || h.magic!=MAGIC) return 0;
-    if (!h.count || h.count>VENA_TILE_RECORDS || h.cursor>UINT64_MAX/2) return 1;
+    if (!h.count || h.count>HAREPATH_TILE_RECORDS || h.cursor>UINT64_MAX/2) return 1;
     size_t bytes=h.count*sizeof(Record);
     if (!read_at(d->file,sizeof(h),d->records,bytes) ||
         hash_bytes(d->records,bytes,h.cursor)!=h.checksum) return 1;
@@ -286,7 +286,7 @@ static int save_index(Store *d) {
 }
 
 // Epochs prevent old workers from writing across a clear, refresh or toggle.
-uint64_t vena_tiles_open(const uint8_t *path,size_t n) {
+uint64_t harepath_tiles_open(const uint8_t *path,size_t n) {
     if (!path || !n) return 0;
     enter();
     uint64_t epoch=0;
@@ -315,7 +315,7 @@ uint64_t vena_tiles_open(const uint8_t *path,size_t n) {
     return epoch;
 }
 
-uint32_t vena_tiles_close(uint64_t epoch,uint32_t clear) {
+uint32_t harepath_tiles_close(uint64_t epoch,uint32_t clear) {
     enter();
     Store *d=store;
     int ok=d && epoch==d->epoch;
@@ -334,7 +334,7 @@ uint32_t vena_tiles_close(uint64_t epoch,uint32_t clear) {
     return ok;
 }
 
-uint64_t vena_tiles_forget(uint64_t epoch,const uint8_t *folder,size_t n) {
+uint64_t harepath_tiles_forget(uint64_t epoch,const uint8_t *folder,size_t n) {
     if (!folder || !n) return 0;
     uint64_t id=folder_id(folder,n), result=0;
     enter();
@@ -355,8 +355,8 @@ static uint64_t check(Record r,const uint8_t *p) {
     return hash_bytes(p,length(r),r.key.version^r.key.name^r.key.folder^shape);
 }
 
-uint32_t vena_tile_get(uint64_t epoch,const uint8_t *path,size_t n,uint64_t bytes,uint64_t stamp,
-                       uint32_t w,uint32_t h,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+uint32_t harepath_tile_get(uint64_t epoch,const uint8_t *path,size_t n,uint64_t bytes,uint64_t stamp,
+                       uint32_t w,uint32_t h,uint8_t *out,size_t cap,HarepathFileInfo *meta) {
     if (!epoch || !path || !n || !stamp || !bytes || !w || !h || w>384 || h>384 ||
         !out || !meta || cap<4u*w*h) return 0;
     Key key=identify(path,n,bytes,stamp,w,h);
@@ -395,7 +395,7 @@ uint32_t vena_tile_get(uint64_t epoch,const uint8_t *path,size_t n,uint64_t byte
             out[4*i]=a;out[4*i+1]=b;out[4*i+2]=c;out[4*i+3]=r.alpha;
         }
     }
-    *meta=(VenaFileInfo){.bytes=r.width,.stamp=r.height};
+    *meta=(HarepathFileInfo){.bytes=r.width,.stamp=r.height};
     return 1;
 }
 
@@ -404,14 +404,14 @@ uint32_t vena_tile_get(uint64_t epoch,const uint8_t *path,size_t n,uint64_t byte
 static int append(Store *d,Record r,const uint8_t *payload) {
     uint32_t bytes=length(r);
     r.start=d->cursor;
-    if (offset(r)+bytes>VENA_TILE_BYTES) r.start+=VENA_TILE_BYTES-offset(r);
+    if (offset(r)+bytes>HAREPATH_TILE_BYTES) r.start+=HAREPATH_TILE_BYTES-offset(r);
     uint64_t end=r.start+bytes;
     // Large folders can evict an entire sequential pass just before its
     // next read. Under pressure in one folder and size class, keep tiles
     // that saved more work per byte than the current mean. Give a skipped
     // key a second chance on a quick revisit, and let the ring age slowly.
     if ((r.cost&4095u) && d->count &&
-        (d->count==VENA_TILE_RECORDS || end-d->records[d->first].start>RING)) {
+        (d->count==HAREPATH_TILE_RECORDS || end-d->records[d->first].start>RING)) {
         Record oldest=d->records[d->first];
         if (oldest.width && r.key.folder==oldest.key.folder && (r.cost>>12)==(oldest.cost>>12) &&
             (r.cost&4095u)*d->count <= d->total_cost) {
@@ -423,7 +423,7 @@ static int append(Store *d,Record r,const uint8_t *payload) {
             }
         }
     }
-    while (d->count && (d->count==VENA_TILE_RECORDS || end-d->records[d->first].start>RING)) {
+    while (d->count && (d->count==HAREPATH_TILE_RECORDS || end-d->records[d->first].start>RING)) {
         forget(d,d->first);
         d->first=ordinal(d,1);
         --d->count;
@@ -442,7 +442,7 @@ static int append(Store *d,Record r,const uint8_t *payload) {
     return 1;
 }
 
-uint32_t vena_tile_put(uint64_t epoch,const uint8_t *path,size_t n,uint64_t bytes,uint64_t stamp,
+uint32_t harepath_tile_put(uint64_t epoch,const uint8_t *path,size_t n,uint64_t bytes,uint64_t stamp,
                        uint32_t w,uint32_t h,uint32_t width,uint32_t height,
                        const uint8_t *pixels,size_t count,uint64_t us) {
     if (!epoch || !path || !n || !stamp || !bytes || !width || !height || !pixels ||

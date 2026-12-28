@@ -1,7 +1,7 @@
 #include "win.h"
 
-uint64_t vena_mac_bar(uint32_t state,uint32_t zoom) {(void)state;(void)zoom;return 0;}
-uint32_t vena_disk_settings(void) {return ERROR_NOT_SUPPORTED;}
+uint64_t harepath_mac_bar(uint32_t state,uint32_t zoom) {(void)state;(void)zoom;return 0;}
+uint32_t harepath_disk_settings(void) {return ERROR_NOT_SUPPORTED;}
 
 wchar_t *wide(const uint8_t *s, size_t n) {
     if (!n || n > 131068 || memchr(s, 0, n)) return NULL;
@@ -50,7 +50,7 @@ wchar_t *extended(const uint8_t *s, size_t n, size_t spare) {
 DWORD win_hresult(HRESULT hr) {
     return SUCCEEDED(hr) ? ERROR_SUCCESS : HRESULT_FACILITY(hr)==FACILITY_WIN32 ? HRESULT_CODE(hr) : (DWORD)hr;
 }
-uint64_t vena_path(uint32_t what, const uint8_t *src, size_t n, uint8_t *out, size_t cap) {
+uint64_t harepath_path(uint32_t what, const uint8_t *src, size_t n, uint8_t *out, size_t cap) {
     if (what==VP_ENV) {
         wchar_t *key=wide(src,n);
         if (!key) return 0;
@@ -76,7 +76,7 @@ uint64_t vena_path(uint32_t what, const uint8_t *src, size_t n, uint8_t *out, si
 }
 // A window holds this handle only while restoring or saving its workspace.
 // The exclusive writer lease expires even if the process exits abnormally.
-uint64_t vena_workspace_lock(const uint8_t *s,size_t n) {
+uint64_t harepath_workspace_lock(const uint8_t *s,size_t n) {
     wchar_t *path=extended(s,n,0);
     if (!path) return 0;
     HANDLE h=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,NULL,
@@ -84,24 +84,24 @@ uint64_t vena_workspace_lock(const uint8_t *s,size_t n) {
     free(path);
     return h==INVALID_HANDLE_VALUE?0:(uint64_t)(uintptr_t)h;
 }
-void vena_workspace_unlock(uint64_t handle) {
+void harepath_workspace_unlock(uint64_t handle) {
     if (handle) CloseHandle((HANDLE)(uintptr_t)handle);
 }
 
-uint64_t vena_error(uint32_t code, uint8_t *out, size_t cap) {
+uint64_t harepath_error(uint32_t code, uint8_t *out, size_t cap) {
     wchar_t text[1024]={0};
     FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
         code, 0, text, 1024, NULL);
     return utf8(text,out,cap);
 }
-uint32_t vena_drives(void) { return GetLogicalDrives(); }
-uint32_t vena_dark(void) {
+uint32_t harepath_drives(void) { return GetLogicalDrives(); }
+uint32_t harepath_dark(void) {
     DWORD light=0, size=sizeof(light);
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
     return !light;
 }
-uint64_t vena_local(uint64_t stamp) {
+uint64_t harepath_local(uint64_t stamp) {
     ULARGE_INTEGER t={.QuadPart=stamp};
     FILETIME ft={t.LowPart,t.HighPart};
     SYSTEMTIME utc, local;
@@ -126,7 +126,7 @@ static size_t counted_utf8(const wchar_t *s, DWORD count, uint8_t *out, size_t c
     }
     return count;
 }
-uint64_t vena_dir_open(const uint8_t *s, size_t n, VenaFileInfo *meta) {
+uint64_t harepath_dir_open(const uint8_t *s, size_t n, HarepathFileInfo *meta) {
     wchar_t *w=extended(s,n,3);
     if (!w) { meta->error=ERROR_INVALID_NAME;return 0; }
     // Wildcards and device paths must not be interpreted as directory names.
@@ -160,7 +160,7 @@ uint64_t vena_dir_open(const uint8_t *s, size_t n, VenaFileInfo *meta) {
     it->first=1;
     return (uintptr_t)it;
 }
-uint64_t vena_dir_next(uint64_t ref, VenaFileInfo *meta, uint8_t *out, size_t cap) {
+uint64_t harepath_dir_next(uint64_t ref, HarepathFileInfo *meta, uint8_t *out, size_t cap) {
     DirCursor *it=(DirCursor *)(uintptr_t)ref;
     if (!it) return 0;
     for (;;) {
@@ -216,7 +216,7 @@ uint64_t vena_dir_next(uint64_t ref, VenaFileInfo *meta, uint8_t *out, size_t ca
         return used;
     }
 }
-void vena_dir_close(uint64_t ref) {
+void harepath_dir_close(uint64_t ref) {
     DirCursor *it=(DirCursor *)(uintptr_t)ref;
     if (!it) return;
     if (it->block) { finish_fetch(it); CloseHandle(it->h); put_block(it->block); }
@@ -224,7 +224,7 @@ void vena_dir_close(uint64_t ref) {
     free(it);
 }
 
-uint32_t vena_is_file(const uint8_t *s, size_t n) {
+uint32_t harepath_is_file(const uint8_t *s, size_t n) {
     wchar_t *w=extended(s,n,0);
     if (!w) return 0;
     DWORD a=GetFileAttributesW(w); free(w);
@@ -242,7 +242,7 @@ static DWORD terminal_start(const wchar_t *exe,wchar_t *args,const wchar_t *dir,
     CloseHandle(process.hProcess);
     return 0;
 }
-uint32_t vena_terminal(const uint8_t *s,size_t n) {
+uint32_t harepath_terminal(const uint8_t *s,size_t n) {
     wchar_t *dir=absolute_path(s,n);
     if (!dir) return ERROR_INVALID_NAME;
     wchar_t *local=NULL;
@@ -273,7 +273,7 @@ uint32_t vena_terminal(const uint8_t *s,size_t n) {
     return error;
 }
 
-uint32_t vena_launch(const uint8_t *s, size_t n) {
+uint32_t harepath_launch(const uint8_t *s, size_t n) {
     wchar_t *w = absolute_path(s,n);
     if (!w) return ERROR_INVALID_NAME;
     SHELLEXECUTEINFOW info={0};
@@ -287,7 +287,7 @@ uint32_t vena_launch(const uint8_t *s, size_t n) {
     return code;
 }
 
-uint64_t vena_read_at(const uint8_t *s, size_t n, uint64_t offset, uint8_t *out, size_t cap, VenaFileInfo *meta) {
+uint64_t harepath_read_at(const uint8_t *s, size_t n, uint64_t offset, uint8_t *out, size_t cap, HarepathFileInfo *meta) {
     wchar_t *path=extended(s,n,0);
     if (!path || cap>MAXDWORD) { free(path);meta->error=ERROR_INVALID_NAME;return 0; }
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,
@@ -313,12 +313,12 @@ uint64_t vena_read_at(const uint8_t *s, size_t n, uint64_t offset, uint8_t *out,
     return got;
 }
 
-uint64_t vena_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, VenaFileInfo *meta) {
-    return vena_read_at(s,n,0,out,cap,meta);
+uint64_t harepath_read(const uint8_t *s, size_t n, uint8_t *out, size_t cap, HarepathFileInfo *meta) {
+    return harepath_read_at(s,n,0,out,cap,meta);
 }
 
 // Honor the user's renderer environment. The override only spans window creation.
-void vena_software(uint32_t enable) {
+void harepath_software(uint32_t enable) {
     static BOOL overridden=FALSE;
     if (enable && !GetEnvironmentVariableW(L"BLOOD_UI_PREFER_WARP",NULL,0)) {
         overridden=SetEnvironmentVariableW(L"BLOOD_UI_PREFER_WARP",L"1");

@@ -59,8 +59,8 @@ def check_highlight(base, frame, start, end, center, zoom):
 
 def workspace(exe, base, project):
     """Fresh processes with a disposable settings folder and a missing drive."""
-    (base/".vena-input").touch()
-    path = base/"settings/Vena/workspace.json"
+    (base/".harepath-input").touch()
+    path = base/"settings/Harepath/workspace.json"
     size = (1340, 710)
     replay(exe, base, "session-save", 8, project/"Frames", size)
     state = json.loads(path.read_text(encoding="utf-8"))
@@ -122,9 +122,9 @@ def main():
     parser.add_argument("--frames", type=Path, help="Keep four representative frames for visual review")
     parser.add_argument("--skip-wheel",action="store_true")
     args=parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="vena-input-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="harepath-input-") as tmp:
         # Keep the CI screenshots on descriptive ancestors only, even when
-        # Vena has room for a long breadcrumb trail. Resolve macOS /var links.
+        # Harepath has room for a long breadcrumb trail. Resolve macOS /var links.
         base = Path(tmp).resolve()/"Earth observations/Photo library/Editorial projects/Mission 74/October 2025/Studio/Workspace"
         base.mkdir(parents=True)
         if args.probe:
@@ -135,7 +135,7 @@ def main():
         try:
             src=base/"src"
             src.mkdir()
-            (src/"example.txt").write_text("Vena", encoding="utf-8")
+            (src/"example.txt").write_text("Harepath", encoding="utf-8")
             replay(exe, base, "drag", 13, src)
             replay(exe, base, "path", 13, src)
             replay(exe, base, "long", 6, src)

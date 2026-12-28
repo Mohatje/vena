@@ -1,4 +1,4 @@
-"""Sample a single long-lived Vena window using only generated test data."""
+"""Sample a single long-lived Harepath window using only generated test data."""
 import argparse
 import csv
 from hashlib import sha256
@@ -27,7 +27,7 @@ def session(app, rounds):
     recent = []
     env = dict(os.environ, BLOOD_THREADS="16")
     env.pop("BLOOD_UI_FORCE_WARP", None)
-    env.pop("VENA_TEST", None)
+    env.pop("HAREPATH_TEST", None)
     args = [app, "--bench-navigation", ROOT/".local/fixtures/100000"]
     with subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW) as child:

@@ -13,21 +13,21 @@ RECORDS = 64
 START = 4096 + RECORDS * 48
 # Exactly twenty 96x96 RGBA tiles. Also exercise the padding before a wrap.
 LIMIT = START + 20 * 96 * 96 * 4
-EXPORTS = ("vena_tiles_open", "vena_tiles_close", "vena_tiles_forget",
-           "vena_tile_get", "vena_tile_put")
+EXPORTS = ("harepath_tiles_open", "harepath_tiles_close", "harepath_tiles_forget",
+           "harepath_tile_get", "harepath_tile_put")
 
 
 def check(library):
     api = c.CDLL(str(library))
     u, n, b, q = c.c_uint32, c.c_size_t, c.c_void_p, c.c_uint64
     key = [q, b, n, q, q, u, u]
-    api.vena_tiles_open.argtypes = [b, n]
-    api.vena_tiles_open.restype = q
-    api.vena_tiles_close.argtypes = [q, u]
-    api.vena_tiles_forget.argtypes = [q, b, n]
-    api.vena_tiles_forget.restype = q
-    api.vena_tile_get.argtypes = [*key, b, n, b]
-    api.vena_tile_put.argtypes = [*key, u, u, b, n, q]
+    api.harepath_tiles_open.argtypes = [b, n]
+    api.harepath_tiles_open.restype = q
+    api.harepath_tiles_close.argtypes = [q, u]
+    api.harepath_tiles_forget.argtypes = [q, b, n]
+    api.harepath_tiles_forget.restype = q
+    api.harepath_tile_get.argtypes = [*key, b, n, b]
+    api.harepath_tile_put.argtypes = [*key, u, u, b, n, q]
     folder = library.parent
     cache = folder/"test.bin"
 
@@ -36,12 +36,12 @@ def check(library):
         return raw, len(raw)
 
     def start():
-        token = api.vena_tiles_open(*path(cache))
-        assert token and not api.vena_tiles_open(*path(cache))
+        token = api.harepath_tiles_open(*path(cache))
+        assert token and not api.harepath_tiles_open(*path(cache))
         return token
 
     def stop(epoch, clear=False):
-        assert api.vena_tiles_close(epoch, clear)
+        assert api.harepath_tiles_close(epoch, clear)
         assert cache.stat().st_size <= LIMIT
         if clear:
             assert cache.stat().st_size == 0
@@ -58,12 +58,12 @@ def check(library):
 
     def write(epoch, i, side=96, alpha=True, cost=0, box=96):
         data = pixels(i, side, alpha)
-        return api.vena_tile_put(*record(epoch, i, w=box), side, side, data, len(data), cost)
+        return api.harepath_tile_put(*record(epoch, i, w=box), side, side, data, len(data), cost)
 
     def read(epoch, i, side=96, alpha=True, **version):
         buffer = c.create_string_buffer(version.get("w", 96) * 96 * 4)
         meta = (q * 3)()
-        success = api.vena_tile_get(*record(epoch, i, **version), buffer, len(buffer), meta)
+        success = api.harepath_tile_get(*record(epoch, i, **version), buffer, len(buffer), meta)
         if success:
             assert tuple(meta) == (side, side, 0), (i, tuple(meta))
             assert buffer.raw[:4 * side**2] == pixels(i, side, alpha), i
@@ -94,10 +94,10 @@ def check(library):
     old = epoch
     epoch = start()
     assert not write(old, 999)
-    assert not api.vena_tiles_close(old, 1)
+    assert not api.harepath_tiles_close(old, 1)
     for i in range(172):
         assert read(epoch, i, 5, i % 3 == 0) == (i >= 172 - RECORDS)
-    changed = api.vena_tiles_forget(epoch, *path(folder/"one"))
+    changed = api.harepath_tiles_forget(epoch, *path(folder/"one"))
     assert changed and not write(epoch, 888)
     stop(changed)
     epoch = start()
@@ -151,7 +151,7 @@ def check(library):
     stop(epoch, clear=True)
     foreign = b"unrelated file" * 24
     cache.write_bytes(foreign)
-    assert not api.vena_tiles_open(*path(cache))
+    assert not api.harepath_tiles_open(*path(cache))
     assert cache.read_bytes() == foreign
     print("Tile storage passed wraparound, eviction, concurrency, version and corruption checks.")
 
@@ -172,8 +172,8 @@ def build_and_test():
     with tempfile.TemporaryDirectory(dir=ROOT/"out") as tmp:
         library = Path(tmp)/("store.dll" if windows else "store.so")
         subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-O2", "-std=c23", "-Wall",
-                        "-Wextra", "-Werror", f"-DVENA_TILE_RECORDS={RECORDS}u",
-                        f"-DVENA_TILE_BYTES={LIMIT}u", *flags, ROOT/"native/tile_store.c",
+                        "-Wextra", "-Werror", f"-DHAREPATH_TILE_RECORDS={RECORDS}u",
+                        f"-DHAREPATH_TILE_BYTES={LIMIT}u", *flags, ROOT/"native/tile_store.c",
                         "-o", library], cwd=tmp, check=True)
         subprocess.run([sys.executable, Path(__file__).resolve(), library], check=True)
 

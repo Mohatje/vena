@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // A history entry is deliberately small. Only live panes retain directory contents.
 struct Spot {
@@ -87,6 +87,7 @@ struct Place { name: str, path: str, icon: str = "folder", pinned: bool = false 
 enum Mode { Browse, Path, Find, Filter, Search, Palette, Tabs, Folders, Conflict, History, Rename, NewDir, NewFile, Trash, Menu }
 
 struct State {
+    badge:Badge = Badge {}
     tabs: Vec<Tab> = [Tab {}]
     closed:Vec<Closed> = []
     recovery_id:u64 = 0

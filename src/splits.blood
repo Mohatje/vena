@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Pane ordinals are also slots for the directory watchers and thumbnail
 // strips. Branches are stored separately, in parent-before-child order.

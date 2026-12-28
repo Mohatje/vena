@@ -1,0 +1,101 @@
+namespace harepath
+
+test "upgrade preserves Vena settings, pins, opt-out and workspace without taking unrelated files" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("harepath-upgrade")?
+        let base=temp.path()
+        defer temp.close_quiet()
+        let old=join(base,"Vena")
+        let dir=join(base,"Harepath")
+        std.sys.Fs.make_dir_all(old)?
+        std.sys.Fs.make_dir_all(dir)?
+        let pin=join(base,"流星 & L'été")
+        let prefs=Settings {theme:"light",pins:[pin.clone()],zoom:125,save_thumbnails:false}
+        let doc=Workspace {version:1,tabs:[WorkspaceTab {folders:[pin.clone()]}]}
+        let settings_text=std.json.encode(prefs)
+        let layout=std.json.encode(doc)
+        std.sys.write_text(join(old,"settings.json"),settings_text)?
+        std.sys.write_text(join(old,"workspace.json"),layout)?
+        std.sys.write_text(join(old,"workspace.lock"),"do not copy")?
+        std.sys.write_text(join(old,"Vena.exe"),"do not copy")?
+        let s=State {home:base.clone()}
+        load_settings(mut s,base)
+        assert s.settings_file==join(dir,"settings.json") && !s.dark && s.zoom==125
+        assert s.places.len()==1 && s.places[0].path==pin && !s.saved_tiles.enabled
+        assert std.sys.Fs.read_text(s.settings_file)?==settings_text
+        assert missing(status_of(join(dir,"workspace.lock")).error) && missing(status_of(join(dir,"Vena.exe")).error)
+        assert resume_launch(mut s,false) && s.active().pending.to.path==pin
+        release_workspace(mut s.resume)
+        assert std.sys.Fs.read_text(join(dir,"workspace.json"))?==layout
+        std.sys.write_text(s.settings_file,std.json.encode(Settings {theme:"dark",zoom:110}))?
+        let next=State {}
+        load_settings(mut next,base)
+        assert next.dark && next.zoom==110 && next.places.is_empty()
+        assert std.sys.Fs.read_text(join(old,"settings.json"))?==settings_text
+        assert std.sys.Fs.read_text(join(old,"workspace.json"))?==layout
+    }
+}
+
+test "upgrade never replaces an existing Harepath workspace and rejects invalid settings" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("harepath-profile")?
+        let base=temp.path()
+        defer temp.close_quiet()
+        let old=join(base,"Vena")
+        let dir=join(base,"Harepath")
+        std.sys.Fs.make_dir_all(old)?
+        std.sys.write_text(join(old,"settings.json"),"damaged")?
+        assert !import_profile(base) && missing(status_of(dir).error)
+        std.sys.write_text(join(old,"settings.json"),std.json.encode(Settings {version:2}))?
+        assert !import_profile(base) && missing(status_of(dir).error)
+        std.sys.write_text(join(old,"settings.json"),std.json.encode(Settings {}))?
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(join(dir,"workspace.json"),"mine")?
+        assert !import_profile(base) && missing(status_of(join(dir,"settings.json")).error)
+        assert std.sys.Fs.read_text(join(dir,"workspace.json"))?=="mine"
+    }
+}
+
+test "a saved Vena workspace works even without a settings file" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("harepath-layout")?
+        let base=temp.path()
+        defer temp.close_quiet()
+        let old=join(base,"Vena")
+        std.sys.Fs.make_dir_all(old)?
+        let doc=Workspace {version:1,tabs:[WorkspaceTab {folders:[base.clone()]}]}
+        std.sys.write_text(join(old,"workspace.json"),std.json.encode(doc))?
+        let s=State {home:base.clone()}
+        load_settings(mut s,base)
+        assert resume_launch(mut s,false) && s.active().pending.to.path==base
+        release_workspace(mut s.resume)
+        assert missing(status_of(s.settings_file).error)
+    }
+}
+
+test "a compatible thumbnail store transfers once and remains readable" {
+    provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
+        let temp=std.r#test.TempDir.with_prefix("harepath-cache")?
+        let base=temp.path()
+        defer temp.close_quiet()
+        let old=join(base,"Vena")
+        let dir=join(base,"Harepath")
+        let name="thumbnails-v1.bin"
+        let path=join(base,"photo.jpg")
+        let id=open_saved_tiles(old)
+        let pixels:Vec<u8>=[1,2,3,200,7,8,9,200]
+        assert id!=0 && Native.tile_put(id,path,8754,143,96,56,2,1,pixels.view_of(),200)==1
+        assert Native.tiles_close(id,0)==1
+        let first=status_of(join(old,name))
+        import_thumbnails(dir)
+        assert missing(status_of(join(old,name)).error) && first.same(status_of(join(dir,name)))
+        let other=open_saved_tiles(old)
+        assert other!=0 && Native.tiles_close(other,0)==1
+        import_thumbnails(dir)
+        assert status_of(join(old,name)).error==0 && first.same(status_of(join(dir,name)))
+        let second=open_saved_tiles(dir)
+        let item=Thumbnail {path:path.clone(),key:"",bytes:8754,stamp:143,kind:.Picture,epoch:1,disk:second}
+        assert second!=0 && read_saved_tile(item,96,56).pixels.view_of().eq(pixels.view_of())
+        assert Native.tiles_close(second,0)==1
+    }
+}

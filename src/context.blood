@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only an explicit context request goes to the desktop. Keep the toolbar
 // actions and the portable menu available without shell integration.

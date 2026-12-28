@@ -48,7 +48,7 @@ def append(out, value):
 def main():
     if platform.machine().lower() not in (("arm64",) if sys.platform=="darwin" else ("amd64","x86_64")):
         raise SystemExit(f"Unsupported architecture {platform.machine()}")
-    temp = Path(os.environ["RUNNER_TEMP"]) / "vena-sdk"
+    temp = Path(os.environ["RUNNER_TEMP"]) / "harepath-sdk"
     suffix, digest = ASSETS[sys.platform]
     fetch("anomalyco/blood", BLOOD, f"blood-{BLOOD}-{suffix}", digest, temp/"blood")
     if sys.platform == "win32":

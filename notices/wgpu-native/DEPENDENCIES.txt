@@ -4,7 +4,7 @@ Rust dependency notices for the Linux graphics library
 The Linux packages include the upstream libwgpu_native.so from wgpu-native
 v29.0.1.1. This file covers the Rust crates in that release's Cargo.lock,
 including optional, build-only and other platform entries. The shipped
-library uses a subset. None of these terms replace Vena's own license.
+library uses a subset. None of these terms replace Harepath's own license.
 
 Version and checksum source
 https://github.com/gfx-rs/wgpu-native/blob/v29.0.1.1/Cargo.lock

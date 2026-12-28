@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 const OPTIONS_W:f32=276.0
 
@@ -60,7 +60,7 @@ fn appearance_choices(s:State) -> Vec<Choice> {
     }
     if std.os.windows() {
         choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})
-        choices.push(Choice {label:"Use Win+E for Vena",keys:"At sign-in",act:.WinE,icon:"",checked:(s.shortcut.state&3)!=0})
+        choices.push(Choice {label:"Use Win+E for Harepath",keys:"At sign-in",act:.WinE,icon:"",checked:(s.shortcut.state&3)!=0})
     }
     if std.os.macos() {
         choices.push(Choice {label:"Full Disk Access…",keys:"Optional",act:.DiskSettings,icon:"settings",divider:true})

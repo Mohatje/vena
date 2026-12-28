@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern uint32_t vena_jpeg_tile(const uint8_t *,size_t,uint32_t,uint32_t,
+extern uint32_t harepath_jpeg_tile(const uint8_t *,size_t,uint32_t,uint32_t,
                               uint32_t,uint32_t,uint8_t *,size_t);
 
 int main(int argc,char **argv) {
@@ -25,7 +25,7 @@ int main(int argc,char **argv) {
         size_t cap=dims[3]*dims[4]*4;
         uint8_t *bytes=malloc(n),*pixels=malloc(cap);
         if (!bytes || !pixels || fread(bytes,1,n,f)!=n) return 3;
-        if (!vena_jpeg_tile(bytes,n,dims[1],dims[2],dims[3],dims[4],pixels,cap)) return 4;
+        if (!harepath_jpeg_tile(bytes,n,dims[1],dims[2],dims[3],dims[4],pixels,cap)) return 4;
         size_t cut[]={1,8,15,n/3,n/2,n-2,n-1};
         for (size_t j=0;j<sizeof cut/sizeof *cut;j++) {
             size_t k=cut[j];
@@ -33,7 +33,7 @@ int main(int argc,char **argv) {
             uint8_t *prefix=malloc(k);
             if (!prefix) return 5;
             memcpy(prefix,bytes,k);
-            if (vena_jpeg_tile(prefix,k,dims[1],dims[2],dims[3],dims[4],pixels,cap)) return 6;
+            if (harepath_jpeg_tile(prefix,k,dims[1],dims[2],dims[3],dims[4],pixels,cap)) return 6;
             free(prefix);
         }
         free(pixels);

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn description(e:Entry) -> str {
     if e.folder() { return if e.link() {"Folder link"} else {"Folder"} }

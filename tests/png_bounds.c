@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-extern uint32_t vena_png_tile(const uint8_t *,size_t,uint32_t,uint32_t,uint32_t,
+extern uint32_t harepath_png_tile(const uint8_t *,size_t,uint32_t,uint32_t,uint32_t,
                               uint32_t,uint32_t,uint8_t *,size_t);
 
 int main(int argc,char **argv) {
@@ -25,7 +25,7 @@ int main(int argc,char **argv) {
         size_t cap=dims[4]*dims[5]*4;
         uint8_t *bytes=malloc(n),*pixels=malloc(cap);
         if (!bytes || !pixels || fread(bytes,1,n,f)!=n) return 3;
-        if (!vena_png_tile(bytes,n,dims[1],dims[2],dims[3],dims[4],dims[5],pixels,cap)) return 4;
+        if (!harepath_png_tile(bytes,n,dims[1],dims[2],dims[3],dims[4],dims[5],pixels,cap)) return 4;
         size_t cut[]={1,7,8,15,n/3,n/2,n-2,n-1};
         for (size_t j=0;j<sizeof cut/sizeof *cut;j++) {
             size_t k=cut[j];
@@ -33,7 +33,7 @@ int main(int argc,char **argv) {
             uint8_t *shorter=malloc(k);
             if (!shorter) return 5;
             memcpy(shorter,bytes,k);
-            if (vena_png_tile(shorter,k,dims[1],dims[2],dims[3],dims[4],dims[5],pixels,cap)) return 6;
+            if (harepath_png_tile(shorter,k,dims[1],dims[2],dims[3],dims[4],dims[5],pixels,cap)) return 6;
             free(shorter);
         }
         // Some valid streams have unused bits. The decoder may accept
@@ -41,7 +41,7 @@ int main(int argc,char **argv) {
         for (size_t j=2;j<n-4;j+=1+n/80) {
             uint8_t mask=(uint8_t)(1u<<(j%8));
             bytes[j]^=mask;
-            vena_png_tile(bytes,n,dims[1],dims[2],dims[3],dims[4],dims[5],pixels,cap);
+            harepath_png_tile(bytes,n,dims[1],dims[2],dims[3],dims[4],dims[5],pixels,cap);
             bytes[j]^=mask;
         }
         free(pixels);

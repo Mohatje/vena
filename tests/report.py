@@ -261,6 +261,8 @@ def generate(directory, output, partial=False):
     repeat=repeat_media(directory,bundle,metadata)
     icons=windows_icons(directory,bundle,metadata)
     bundle["metadata.json"]=(json.dumps(metadata,indent=2,ensure_ascii=False)+"\n").encode("utf-8")
+    # The 0.2.0 templates keep the original Vena brand so check_report can
+    # reproduce the published historical archive byte for byte.
     bundle["README.md"]=(HERE/"report_readme.md").read_bytes()
     source=(HERE/"report.html").read_text(encoding="utf-8")
     payload=json.dumps(dict(rows=rows,charts=pair_details(sets,rows),sessions=sessions,keyboard=keyboard,

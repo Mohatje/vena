@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn key_label(keys:str) -> str {
     if !std.os.macos() {return keys.clone()}

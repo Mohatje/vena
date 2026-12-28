@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "native traffic lights reserve logical space with and without a sidebar at Retina scale" {
     provide { Native,ui.WindowHost } {
@@ -9,7 +9,7 @@ test "native traffic lights reserve logical space with and without a sidebar at 
         assert accept(mut s,Reply {id:s.seq,listing:sample()})
         s.add_tab("another")
         assert accept(mut s,Reply {id:s.seq,listing:sample()})
-        let sh=ui.Window.open(s.width,s.height,"Vena title",.Dark,.Headless {scale:.Retina2x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath title",.Dark,.Headless {scale:.Retina2x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)

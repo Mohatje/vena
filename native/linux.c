@@ -34,7 +34,7 @@ static int find_terminal(const char *paths,char *exe,size_t length) {
     return ENOENT;
 }
 
-uint32_t vena_terminal(const uint8_t *s,size_t n) {
+uint32_t harepath_terminal(const uint8_t *s,size_t n) {
     char *dir=posix_path(s,n);
     if (!dir) return errno;
     if (*dir!='/') {free(dir);return EINVAL;}
@@ -56,7 +56,7 @@ uint32_t vena_terminal(const uint8_t *s,size_t n) {
     return err;
 }
 
-uint32_t vena_launch(const uint8_t *s,size_t n) {
+uint32_t harepath_launch(const uint8_t *s,size_t n) {
     char *path=posix_path(s,n);
     if (!path) return errno;
     if (*path!='/') {free(path);return EINVAL;}
@@ -67,7 +67,7 @@ uint32_t vena_launch(const uint8_t *s,size_t n) {
     if (!err) reap_async(pid);
     return err;
 }
-uint32_t vena_dark(void) {
+uint32_t harepath_dark(void) {
     const char *theme=getenv("GTK_THEME");
     if (theme) return strcasestr(theme,"dark")!=NULL;
     if (getenv("DBUS_SESSION_BUS_ADDRESS") && access("/usr/bin/gsettings",X_OK)==0) {
@@ -127,11 +127,11 @@ static int trash_paths(char *info,char *dest,const char *name) {
         snprintf(dest,PATH_MAX,"%s/files/%s",base,name)>=PATH_MAX) return ENAMETOOLONG;
     return 0;
 }
-uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+uint64_t harepath_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,HarepathFileInfo *meta) {
     char *path=posix_path(s,n),info[PATH_MAX],dest[PATH_MAX],name[96];
     if (!path || *path!='/' || !path[1]) {free(path);meta->error=EINVAL;return 0;}
     struct timespec now;clock_gettime(CLOCK_REALTIME,&now);
-    snprintf(name,sizeof(name),"vena-%ld-%ld-%ld",(long)now.tv_sec,now.tv_nsec,(long)getpid());
+    snprintf(name,sizeof(name),"harepath-%ld-%ld-%ld",(long)now.tv_sec,now.tv_nsec,(long)getpid());
     int error=trash_paths(info,dest,name);
     if (!error && strlen(name)>cap) error=ENAMETOOLONG;
     if (!error) {
@@ -155,10 +155,10 @@ uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileIn
     free(path);meta->error=error;
     return error?0:emit_string(name,out,cap);
 }
-uint32_t vena_restore(const uint8_t *s,size_t n,const uint8_t *token,size_t size) {
+uint32_t harepath_restore(const uint8_t *s,size_t n,const uint8_t *token,size_t size) {
     char *path=posix_path(s,n),*name=posix_path(token,size);
     char info[PATH_MAX],from[PATH_MAX];
-    int e=(!path || !name || strncmp(name,"vena-",5) || strchr(name,'/'))?EINVAL:trash_paths(info,from,name);
+    int e=(!path || !name || strncmp(name,"harepath-",sizeof("harepath-")-1) || strchr(name,'/'))?EINVAL:trash_paths(info,from,name);
     if (!e) e=rename_exclusive(from,path);
     if (!e) (void)unlink(info);
     free(name);free(path);return e;
@@ -192,7 +192,7 @@ static int exchange(int writing,FILE *file) {
     }
     kill(pid,SIGKILL);waitpid(pid,&status,0);return 0;
 }
-uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
+uint64_t harepath_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
     if (!n || n>LIMIT) return 0;
     uint8_t *paths=malloc(n);
     if (!paths) return 0;
@@ -240,7 +240,7 @@ static void read_uri_file(FILE *file) {
         }
     }
 }
-uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
+uint64_t harepath_payload(uint32_t dropped,HarepathFileInfo *meta) {
     if (dropped) return 0;
     free(clip.loaded);clip.loaded=NULL;clip.size=0;
     if (clip.local && !clip.external) {
@@ -255,17 +255,17 @@ uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
     }
     return clip.size;
 }
-uint64_t vena_take(uint32_t dropped,uint8_t *out,size_t cap) {
+uint64_t harepath_take(uint32_t dropped,uint8_t *out,size_t cap) {
     if (dropped || cap<clip.size) return 0;
     size_t n=clip.size;
     if (n) memcpy(out,clip.loaded,n);
     free(clip.loaded);clip.loaded=NULL;clip.size=0;
     return n;
 }
-void vena_clip_finish(uint64_t seq) {
+void harepath_clip_finish(uint64_t seq) {
     if (seq==clip.stamp) {free(clip.local);clip.local=NULL;clip.cut=0;clip.len=0;}
 }
-uint32_t vena_attach(uint64_t host) {(void)host;return 0;}
-void vena_detach(void) {free(clip.local);free(clip.loaded);memset(&clip,0,sizeof(clip));}
-uint32_t vena_menu(const uint8_t *s,size_t n) {(void)s;(void)n;return ENOTSUP;}
-uint32_t vena_drag(const uint8_t *s,size_t n) {(void)s;(void)n;return ENOTSUP;}
+uint32_t harepath_attach(uint64_t host) {(void)host;return 0;}
+void harepath_detach(void) {free(clip.local);free(clip.loaded);memset(&clip,0,sizeof(clip));}
+uint32_t harepath_menu(const uint8_t *s,size_t n) {(void)s;(void)n;return ENOTSUP;}
+uint32_t harepath_drag(const uint8_t *s,size_t n) {(void)s;(void)n;return ENOTSUP;}

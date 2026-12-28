@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 // Exercise a real hidden composition window. Interleave uploads, releases,
 // resizes, font atlas writes and synchronous readbacks.
 fn verify_startup(looping:bool,closing:bool) -> u8 needs {Native,ui.WindowHost,std.sys.Stdio} {
@@ -11,7 +11,7 @@ fn verify_startup(looping:bool,closing:bool) -> u8 needs {Native,ui.WindowHost,s
     }
     if !s.tabs[0].panes[0].finish(1,move listing,false) {return 1}
     act(mut s,.Grid)
-    let sh=ui.Window.open(s.width,s.height,"Vena startup test",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
+    let sh=ui.Window.open(s.width,s.height,"Harepath startup test",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
     defer sh.close()
     if !sh.is_open() {return 2}
     let scene=ui.Scene.open<Msg>(512,s.width,s.height)

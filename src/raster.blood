@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only small, straight RGBA frames leave a worker. Tiles are sized for a
 // 2x display. A very large original never becomes a full-size GPU resource.

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 priv fn png_test_part(mut file:Vec<u8>,name:[u8],bytes:[u8]) {
     let n=bytes.len()

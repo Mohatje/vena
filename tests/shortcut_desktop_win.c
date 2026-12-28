@@ -56,9 +56,9 @@ static BOOL system_action(HWND app,WPARAM action,BOOL maximized,BOOL minimized) 
 int wmain(int argc,wchar_t **argv) {
     if (argc!=2 || !on_runner(L"GITHUB_ACTIONS",L"true") ||
         !on_runner(L"RUNNER_ENVIRONMENT",L"github-hosted") ||
-        !on_runner(L"RUNNER_OS",L"Windows") || !on_runner(L"VENA_TEST",L"1")) return 1;
-    HWND listener=FindWindowW(L"Mohatje.Vena.WinE.1",argv[1]);
-    if (!listener || !GetPropW(listener,L"VenaWinEReady") || !FindWindowW(L"Shell_TrayWnd",NULL)) return 2;
+        !on_runner(L"RUNNER_OS",L"Windows") || !on_runner(L"HAREPATH_TEST",L"1")) return 1;
+    HWND listener=FindWindowW(L"Mohatje.Harepath.WinE.1",argv[1]);
+    if (!listener || !GetPropW(listener,L"HarepathWinEReady") || !FindWindowW(L"Shell_TrayWnd",NULL)) return 2;
     Screen before=inventory(argv[1]);
     if (before.windows) return 3;
     INPUT chord[]={
@@ -72,7 +72,7 @@ int wmain(int argc,wchar_t **argv) {
     for (unsigned i=0;i<200 && !after.app;i++) {Sleep(60);after=inventory(argv[1]);}
     Sleep(400);
     after=inventory(argv[1]);
-    printf("Win+E opened %u Vena window(s), Explorer count %u -> %u\n",after.windows,before.explorer,after.explorer);
+    printf("Win+E opened %u Harepath window(s), Explorer count %u -> %u\n",after.windows,before.explorer,after.explorer);
     if (!after.app) return 5;
     DWORD pid;
     GetWindowThreadProcessId(after.app,&pid);
@@ -88,6 +88,6 @@ int wmain(int argc,wchar_t **argv) {
         WaitForSingleObject(child,12000)==WAIT_OBJECT_0 && GetExitCodeProcess(child,&code) && !code;
     CloseHandle(child);
     if (!closed || !ok) return closed?7:8;
-    puts("Installed Vena maximized, restored, minimized, restored and closed cleanly.");
+    puts("Installed Harepath maximized, restored, minimized, restored and closed cleanly.");
     return 0;
 }

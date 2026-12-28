@@ -7,8 +7,8 @@ typedef struct {
     unsigned hot, pressed;
     int left, right, logo, height, button;
     UINT zoom;
-} VenaCaption;
-static VenaCaption frame;
+} HarepathCaption;
+static HarepathCaption frame;
 
 static UINT window_dpi(HWND hwnd) {
     UINT dpi=GetDpiForWindow(hwnd);
@@ -164,7 +164,7 @@ static LRESULT caption_message(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,BOOL *hand
     return 0;
 }
 
-uint32_t vena_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int32_t button,uint32_t zoom) {
+uint32_t harepath_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int32_t button,uint32_t zoom) {
     HWND hwnd=window.hwnd;
     if (!hwnd || !window.subclassed || zoom<75 || zoom>160) return 0;
     frame.left=left;
@@ -195,7 +195,7 @@ uint32_t vena_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int
 
 // Measure the real content area. A monitor can clamp the initial request,
 // and repeated fractional zoom steps must not accumulate rounding errors.
-uint64_t vena_client_span(uint32_t zoom) {
+uint64_t harepath_client_span(uint32_t zoom) {
     HWND hwnd=window.hwnd;
     RECT rc;
     if (!hwnd || zoom<75 || zoom>160 || !GetClientRect(hwnd,&rc) ||
@@ -206,7 +206,7 @@ uint64_t vena_client_span(uint32_t zoom) {
     return ((uint64_t)(uint32_t)w<<32)|(uint32_t)h;
 }
 
-void vena_window_action(uint32_t action) {
+void harepath_window_action(uint32_t action) {
     HWND hwnd=window.hwnd;
     if (!hwnd) return;
     if (action==1) PostMessageW(hwnd,WM_SYSCOMMAND,SC_MINIMIZE,0);

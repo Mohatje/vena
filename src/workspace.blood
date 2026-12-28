@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only absolute folder paths and split geometry belong on disk. A search
 // restores its containing folder. Never persist marks, typed text, file
@@ -226,7 +226,7 @@ fn workspace_toggle(mut s:State) needs {Native,std.sys.Fs} {
     try {std.sys.Fs.make_dir_all(parent(s.resume.file))?} catch {
         std.sys.IoError {..} => {s.say("Could not create the preferences folder",true);return}
     }
-    if !acquire_workspace(mut s.resume) {s.say("Workspace locked · check other Vena windows",true);return}
+    if !acquire_workspace(mut s.resume) {s.say("Workspace locked · check other Harepath windows",true);return}
     if !read_workspace(s.resume.file).valid() {
         release_workspace(mut s.resume)
         s.say("Unreadable workspace.json · existing file left untouched",true)

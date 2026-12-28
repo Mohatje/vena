@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn terminal_choice(folder:bool=false) -> Choice {
     Choice {label:"Open terminal here",keys:if folder {"Ctrl Alt T"} else {""},act:.Terminal,icon:"terminal"}

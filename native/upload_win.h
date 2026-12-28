@@ -7,29 +7,29 @@ typedef struct {
     ID3D12Resource *stage;
     uint8_t *mapped;
     uint64_t after, capacity;
-} VenaUpload;
+} HarepathUpload;
 
-struct VenaTransfers {
-    VenaUpload ring[RING_COUNT];
+struct HarepathTransfers {
+    HarepathUpload ring[RING_COUNT];
     uint32_t next;
 };
 
-static void vena_drop_upload(VenaUpload *slot) {
+static void harepath_drop_upload(HarepathUpload *slot) {
     if (slot->stage && slot->mapped) ID3D12Resource_Unmap(slot->stage,0,NULL);
     COM_RELEASE(slot->stage);
     COM_RELEASE(slot->commands);
     COM_RELEASE(slot->allocator);
-    *slot=(VenaUpload){0};
+    *slot=(HarepathUpload){0};
 }
 
-static void vena_drop_transfers(UiGpu *g) {
+static void harepath_drop_transfers(UiGpu *g) {
     if (!g->transfers) return;
-    for (unsigned i=0; i<RING_COUNT; i++) vena_drop_upload(&g->transfers->ring[i]);
+    for (unsigned i=0; i<RING_COUNT; i++) harepath_drop_upload(&g->transfers->ring[i]);
     free(g->transfers);
     g->transfers=NULL;
 }
 
-static bool vena_update_image(UiGpu *g,ID3D12Resource *tex,const uint8_t *rgba,uint32_t w,uint32_t h) {
+static bool harepath_update_image(UiGpu *g,ID3D12Resource *tex,const uint8_t *rgba,uint32_t w,uint32_t h) {
     const uint32_t row=w*4;
     const uint32_t pitch=(uint32_t)align_up(row,D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
     const uint64_t bytes=(uint64_t)pitch*h;
@@ -40,12 +40,12 @@ static bool vena_update_image(UiGpu *g,ID3D12Resource *tex,const uint8_t *rgba,u
         g->transfers=calloc(1,sizeof *g->transfers);
         if (!g->transfers) return false;
     }
-    VenaUpload *slot=&g->transfers->ring[(g->transfers->next++)%RING_COUNT];
+    HarepathUpload *slot=&g->transfers->ring[(g->transfers->next++)%RING_COUNT];
     wait_fence_value(g,slot->after);
     uint64_t done=ID3D12Fence_GetCompletedValue(g->fence);
     if (done==UINT64_MAX || done<slot->after) return false;
     if (slot->capacity<bytes) {
-        vena_drop_upload(slot);
+        harepath_drop_upload(slot);
         slot->capacity=align_up(bytes,65536);
         slot->stage=create_buffer(dev,D3D12_HEAP_TYPE_UPLOAD,slot->capacity,
                                   D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -55,12 +55,12 @@ static bool vena_update_image(UiGpu *g,ID3D12Resource *tex,const uint8_t *rgba,u
                 &IID_ID3D12CommandAllocator,(void**)&slot->allocator)) ||
             FAILED(ID3D12Device_CreateCommandList(dev,0,D3D12_COMMAND_LIST_TYPE_DIRECT,slot->allocator,
                 NULL,&IID_ID3D12GraphicsCommandList,(void**)&slot->commands))) {
-            vena_drop_upload(slot);
+            harepath_drop_upload(slot);
             return false;
         }
     } else if (FAILED(ID3D12CommandAllocator_Reset(slot->allocator)) ||
                FAILED(ID3D12GraphicsCommandList_Reset(slot->commands,slot->allocator,NULL))) {
-        vena_drop_upload(slot);
+        harepath_drop_upload(slot);
         return false;
     }
     if (pitch==row) memcpy(slot->mapped,rgba,(size_t)bytes);
@@ -79,7 +79,7 @@ static bool vena_update_image(UiGpu *g,ID3D12Resource *tex,const uint8_t *rgba,u
     ID3D12GraphicsCommandList_CopyTextureRegion(cmd,&dst,0,0,0,&src,NULL);
     barrier_transition(cmd,tex,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     if (FAILED(ID3D12GraphicsCommandList_Close(cmd))) {
-        vena_drop_upload(slot);
+        harepath_drop_upload(slot);
         return false;
     }
     ID3D12CommandList *batch[]={(ID3D12CommandList*)cmd};

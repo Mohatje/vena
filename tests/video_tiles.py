@@ -1,6 +1,6 @@
 """Exercise the optional Windows video adapter directly and through the UI.
 
-Usage: python tests/video_tiles.py path/to/Vena.exe
+Usage: python tests/video_tiles.py path/to/Harepath.exe
 Requires Pillow and imageio-ffmpeg. All files are generated in a new directory.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -55,8 +55,8 @@ def cases(root):
 
 
 def check(exe, root):
-    runtime = exe.parent / "VenaVideo"
-    dll = C.WinDLL(str(runtime / "VenaVideo.dll"), winmode=0x100 | 0x800)
+    runtime = exe.parent / "HarepathVideo"
+    dll = C.WinDLL(str(runtime / "HarepathVideo.dll"), winmode=0x100 | 0x800)
     tile = dll.video_tile_v1
     tile.argtypes = [C.c_wchar_p, C.c_uint32, C.c_void_p, C.POINTER(Meta)]
     tile.restype = C.c_int
@@ -119,7 +119,7 @@ def check(exe, root):
     for folder, include_pack in (("normal", True), ("missing-adapter", False)):
         target = root / folder
         target.mkdir()
-        standalone = exe if include_pack else target / "Vena.exe"
+        standalone = exe if include_pack else target / "Harepath.exe"
         if not include_pack:
             shutil.copyfile(exe, standalone)
         test_video(standalone, target)
@@ -127,7 +127,7 @@ def check(exe, root):
 
 if __name__ == "__main__":
     if sys.platform != "win32" or len(sys.argv) != 2:
-        raise SystemExit("Usage on Windows: python tests/video_tiles.py path/to/media/Vena.exe")
-    with tempfile.TemporaryDirectory(prefix="vena-video-") as work:
+        raise SystemExit("Usage on Windows: python tests/video_tiles.py path/to/media/Harepath.exe")
+    with tempfile.TemporaryDirectory(prefix="harepath-video-") as work:
         check(Path(sys.argv[1]).resolve(strict=True), Path(work))
     print("Video adapter, pixel identity, lifetime, orientation and Windows fallback passed")

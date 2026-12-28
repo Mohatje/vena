@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // A plan covers only the visible rows and a short lookahead. Neither the
 // worker queue nor the decoded cache scales with the number of files on disk.

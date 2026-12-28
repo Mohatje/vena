@@ -1,4 +1,4 @@
-"""Compare Vena's reduced decoder to an independent full JPEG decode.
+"""Compare Harepath's reduced decoder to an independent full JPEG decode.
 
 This exercises the fast path directly. The renderer tests separately cover
 format fallbacks, orientations, thumbnail identity and the path to the GPU.
@@ -46,7 +46,7 @@ def examples():
 
 def load_decoder(library):
     api = ctypes.CDLL(str(library))
-    decode = api.vena_jpeg_tile
+    decode = api.harepath_jpeg_tile
     decode.restype = ctypes.c_uint32
     decode.argtypes = [ctypes.c_char_p, ctypes.c_size_t, *[ctypes.c_uint32]*4,
                        ctypes.c_void_p, ctypes.c_size_t]
@@ -137,12 +137,12 @@ def test(library, portable=None):
 
 def build_and_test():
     windows = sys.platform == "win32"
-    flags = ["-shared", "-Xlinker", "/EXPORT:vena_jpeg_tile"] if windows else [
+    flags = ["-shared", "-Xlinker", "/EXPORT:harepath_jpeg_tile"] if windows else [
         "-dynamiclib" if sys.platform == "darwin" else "-shared", "-fPIC"]
     (ROOT/"out").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT/"out") as tmp:
         libraries = []
-        for name, options in [("tiles", []), ("portable", ["-DVENA_JPEG_PORTABLE"])]:
+        for name, options in [("tiles", []), ("portable", ["-DHAREPATH_JPEG_PORTABLE"])]:
             library = Path(tmp)/(name + (".dll" if windows else ".so"))
             subprocess.run([os.environ.get("BLOOD_CC", "clang"), "-O3", "-std=c23", "-Wall",
                             "-Wextra", "-Werror", *options, *flags, ROOT/"native/jpeg_tile.c",

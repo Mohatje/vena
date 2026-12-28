@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // A separate writer owns the temporary folder. Acknowledge only a new
 // directory listing with the expected name and size on the visible page.

@@ -1,4 +1,4 @@
-# Vena keyboard reference
+# Harepath keyboard reference
 
 Press the keys in sequence for commands with spaces, such as **g d**. A plus sign means hold the keys together. On macOS, use Command for the primary modifier where the desktop allows it.
 
@@ -17,7 +17,7 @@ Use the **File**, **Edit**, **View** and **Go** menus for common actions. Right-
 | ⌘↑ | Go to the enclosing folder |
 | ⌘L | Edit the path. ⇧⌘G also works when there’s no active name match. |
 | ⌥⌘R | Show the selection in Finder |
-| ⇧⌘P / ⇧⌘. | Toggle Preview / hidden items. ⌘H hides Vena. |
+| ⇧⌘P / ⇧⌘. | Toggle Preview / hidden items. ⌘H hides Harepath. |
 | ⌘C, then ⌘V or ⌥⌘V | Copy items, then paste a copy or move the originals here |
 | ⌥⌘C | Copy paths |
 | ⌘Delete | Ask to move selected items to the Trash |
@@ -62,7 +62,7 @@ Entering a filename with **Ctrl+L** selects it in its folder. A directly address
 | Ctrl+F or s | Search filenames below the current folder. All space-separated words must match. A term like `*.md` matches the suffix. |
 | Alt+Enter | Show a result in its containing folder |
 
-For example, type **/report**, press **Enter**, then use **n** and **N** to move between reports without losing sight of neighboring files. The status bar shows your position among the matches and has buttons to step or clear. Each pane keeps its own highlights. Sorting and refreshing rebuild the matches in display order. [See the highlighted rows in Vena](https://github.com/Mohatje/vena/blob/v0.2.0/assets/find.png).
+For example, type **/report**, press **Enter**, then use **n** and **N** to move between reports without losing sight of neighboring files. The status bar shows your position among the matches and has buttons to step or clear. Each pane keeps its own highlights. Sorting and refreshing rebuild the matches in display order. [See the highlighted rows in Harepath](https://github.com/Mohatje/harepath/blob/main/assets/demo/workspace.png).
 
 ## View and appearance
 
@@ -80,7 +80,7 @@ For example, type **/report**, press **Enter**, then use **n** and **N** to move
 | Shift+F10 | Actions for the selection, or the folder if empty |
 | Esc | Back out of a field, stop work, clear marks or filter, or leave search |
 
-The view button in each path bar offers **Use default view** to clear that folder’s choice and **Make this the default** for folders without a saved choice. Vena remembers each folder’s sort column and direction separately. **Reset folder sort** restores name order without changing the view. View and sort changes in recursive results are temporary. Density, zoom, column widths and column order apply throughout the app.
+The view button in each path bar offers **Use default view** to clear that folder’s choice and **Make this the default** for folders without a saved choice. Harepath remembers each folder’s sort column and direction separately. **Reset folder sort** restores name order without changing the view. View and sort changes in recursive results are temporary. Density, zoom, column widths and column order apply throughout the app.
 
 In the columns menu, use ↑ / ↓ to choose a field, **Space** or **Enter** to toggle it, ← / → to change its width, and **Shift+← / →** to change its position. You can also drag a heading or its divider. **Name** fills the available space. **Narrow** means a checked column will return when space permits. You can select Type, Modified, Size, Extension, Bytes, Attributes and Location. The attributes are directory (D), read-only (R), hidden (H), system (S), archive (A), compressed (C), link (L) and offline (O), where the platform reports them.
 
@@ -150,6 +150,6 @@ Double-click to open. Shift-click selects a range and Ctrl-click toggles individ
 
 Drag from whitespace, a row number, an unused part of a row or a tile edge to select a rectangle. **Ctrl+drag** toggles the items inside the rectangle. **Shift+drag** adds to the original marks. The box stays in its starting pane. Hold near the top or bottom to scroll and press **Esc** before releasing to cancel. To drag files, start on a name, icon or selected item. Add Shift after you start dragging to request a move.
 
-On Windows, right-click a file, selection, empty area, breadcrumb, tab, preview child, sidebar folder or drive for the classic shell menu. **Shift+right-click** requests extended commands. The **Vena** submenu contains app actions for that target. Shell extensions vary by installation. If the shell cannot supply a menu, Vena can fall back to its own actions. Commands run directly by the shell have their own confirmation and undo behavior.
+On Windows, right-click a file, selection, empty area, breadcrumb, tab, preview child, sidebar folder or drive for the classic shell menu. **Shift+right-click** requests extended commands. The **Harepath** submenu contains app actions for that target. Shell extensions vary by installation. If the shell cannot supply a menu, Harepath can fall back to its own actions. Commands run directly by the shell have their own confirmation and undo behavior.
 
 The Windows title bar shares the tab row. Drag a free area to move the window, double-click to maximize or restore, and use the standard window buttons at the right. Middle-click a folder for a new tab or a tab to close it. Mouse side buttons navigate history. Drag into a folder or the other pane to copy. Hold Shift while dropping to request a move. An external destination controls its own drop behavior.

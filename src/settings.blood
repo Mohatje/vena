@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only explicit preferences and pins persist. No browsing or search history.
 @derive(std.Json)
@@ -77,8 +77,10 @@ fn read_preferences(path:str,info:FileStatus) -> Settings needs {Native} {
 }
 fn load_settings(mut s:State,base:str) needs {Native} {
     if base=="" {return}
-    let path=join(join(base,"Vena"),"settings.json")
+    let path=join(join(base,"Harepath"),"settings.json")
     let info=status_of(path)
+    let imported=missing(info.error) && import_profile(base)
+    if imported {info=status_of(path)}
     if missing(info.error) {
         // A fresh profile gets the same default as a pre-cache settings file.
         // Leave the caller's window geometry and other initial state alone.
@@ -91,6 +93,7 @@ fn load_settings(mut s:State,base:str) needs {Native} {
         s.settings_file=move path
         s.saved_tiles.source=info
         apply_settings(mut s,prefs)
+        if imported && s.saved_tiles.enabled {import_thumbnails(cache_root(s))}
         return
     }
     s.now_ms=std.perf.now_ns()/1000000

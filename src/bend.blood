@@ -1,0 +1,120 @@
+namespace harepath
+
+// The title bar uses the open, small-size drawing in assets/brand/header.svg.
+// Rasterize it once per physical size so fractional desktop scaling keeps the
+// gap between the ears and the taper in the path. No asset I/O on startup.
+@derive(Copy)
+struct Badge {
+    texture:ui.ImageId = ui.ImageId.none()
+    width:u64 = 0
+    side:f32 = 22.0
+    left:f32 = 6.0
+    top:f32 = 4.0
+    dark:bool = true
+    scale:u64 = 0
+}
+
+struct Bend {
+    edge:u64
+    delta:Vec<f32>
+    x:f32
+    y:f32
+}
+
+// Each sub-row crossing adds signed coverage from x to the right edge.
+// Split the first pixel at the exact intersection. A prefix sum fills
+// both contours in a single pass, with one padding cell per scanline.
+fn Bend.segment(mut path:Bend,x:f32,y:f32) {
+    let factor=path.edge.to_f32()/22.0
+    let x0=(path.x*0.2124183+0.438277)*factor
+    let x1=(x*0.2124183+0.438277)*factor
+    let y0=(path.y*0.2124183+0.5702614)*factor*8.0
+    let y1=(y*0.2124183+0.5702614)*factor*8.0
+    path.x=x
+    path.y=y
+    let start=(std.num.min(y0,y1)+0.5).to_u64()
+    let stop=(std.num.max(y0,y1)+0.5).to_u64()
+    if start==stop {return}
+    let sign=if y1>y0 {1.0f32} else {-1.0f32}
+    let slope=(x1-x0)/(y1-y0)
+    for sub in start..stop {
+        let at=x0+(sub.to_f32()+0.5-y0)*slope
+        let col=at.to_u64()
+        let part=at-col.to_f32()
+        let i=(sub/8)*(path.edge+1)+col
+        path.delta[i]+=sign*(1.0-part)
+        path.delta[i+1]+=sign*part
+    }
+}
+fn Bend.curve(mut path:Bend,a:f32,b:f32,c:f32,d:f32,x:f32,y:f32) {
+    let x0=path.x
+    let y0=path.y
+    for i in 1..17u64 {
+        let t=i.to_f32()/16.0
+        let u=1.0-t
+        path.segment(u*u*u*x0+3.0*u*t*(u*a+t*c)+t*t*t*x,
+                     u*u*u*y0+3.0*u*t*(u*b+t*d)+t*t*t*y)
+    }
+}
+fn Bend.quad(mut path:Bend,a:f32,b:f32,x:f32,y:f32) {
+    path.curve((path.x+2.0*a)/3.0,(path.y+2.0*b)/3.0,(x+2.0*a)/3.0,(y+2.0*b)/3.0,x,y)
+}
+fn bend_pixels(n:u64,dark:bool) -> Vec<u8> {
+    let p=Bend {edge:n,delta:Vec.filled<f32>(n*(n+1),0.0),x:5.2,y:95.0}
+    p.quad(0.0,62.7,28.0,47.1)
+    p.curve(15.0,39.9,10.1,26.4,12.6,5.9)
+    p.curve(32.3,14.4,38.6,32.0,38.9,43.0)
+    p.quad(44.0,42.4,49.6,43.0)
+    p.curve(48.1,24.3,57.8,11.2,70.0,3.2)
+    p.curve(74.0,24.3,67.7,37.6,60.5,45.4)
+    p.quad(72.0,48.6,81.0,58.0)
+    p.curve(44.0,58.2,19.0,68.0,31.7,81.0)
+    p.quad(39.0,89.2,17.0,95.0)
+    // The closing edges on the baseline are horizontal.
+    p.x=58.5
+    p.curve(73.5,83.5,28.0,81.1,54.3,70.7)
+    p.quad(68.7,65.2,86.8,65.2)
+    p.quad(97.0,78.9,94.6,95.0)
+    let rgba=Vec.filled<u8>(n*n*4,0)
+    let red=if dark {255u8} else {192u8}
+    let green=if dark {118u8} else {60u8}
+    let blue=if dark {104u8} else {48u8}
+    for y in 0..n {
+        let sum=0.0f32
+        for x in 0..n {
+            sum+=p.delta[y*(n+1)+x]
+            let coverage=if sum<0.0 {-sum} else {sum}
+            let i=(y*n+x)*4
+            rgba[i]=red
+            rgba[i+1]=green
+            rgba[i+2]=blue
+            rgba[i+3]=std.num.min(coverage*(255.0/8.0)+0.5,255.0f32).to_u8()
+        }
+    }
+    rgba
+}
+
+fn bend_snap(val:f32) -> f32 { (val+0.5).to_u64().to_f32() }
+fn sync_badge(mut s:State,mut sh:ui.Window) -> bool needs {ui.WindowHost} {
+    if std.os.macos() || !s.bar {return false}
+    let px=sh.pixel_size()
+    if px.w==0 || s.width<=0.0 {return false}
+    let scale=std.num.clamp((px.w.to_f32()*100.0/s.width+0.5).to_u64(),50u64,640u64)
+    if s.badge.scale==scale && s.badge.dark==s.dark {return false}
+    let density=scale.to_f32()/100.0
+    let n=(22.0*density+0.5).to_u64()
+    if n!=s.badge.width || s.badge.dark!=s.dark {
+        let pixels=bend_pixels(n,s.dark)
+        let image=sh.upload_image(pixels.view_of(),n,n)
+        if image.is_none() {return false}
+        if !s.badge.texture.is_none() {sh.release_image(s.badge.texture)}
+        s.badge.texture=image
+        s.badge.width=n
+        s.badge.dark=s.dark
+    }
+    s.badge.scale=scale
+    s.badge.side=n.to_f32()/density
+    s.badge.top=bend_snap(4.0*density)/density
+    s.badge.left=bend_snap(7.0*density)/density-EDGE
+    true
+}

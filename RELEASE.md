@@ -1,25 +1,13 @@
-## Vena 0.6.2
+## Harepath 0.7.0
 
-This release focuses on Mac. Vena now measures the red, yellow and green window buttons and keeps the sidebar toggle and first tab clear of them, including when you resize the window or change zoom.
+**Vena is now Harepath.** Look for the hare with a path running through it. The new mark, Bend, sits on its own in the sidebar so the tabs have room. The name and artwork have changed across the app, installers, desktop launchers and [walkthroughs](https://github.com/Mohatje/harepath#work-in-two-places).
 
-- **Menus** · Find file actions under File, Edit, View and Go. Right-click or Control-click a file, folder or sidebar location for its native context menu.
-- **Keyboard** · Open with **⌘O**, toggle the preview with **⇧⌘P** and switch tabs with **Control+Tab**. After copying files, **⌘V** pastes a copy and **⌥⌘V** moves the originals.
-- **Trackpad** · Precise scrolling follows the distance you move and the height of the rows. Context clicks and drops use the current zoom.
+### Upgrading from Vena
 
-### Mac folder permissions
+Close Vena’s windows first. Harepath imports your preferences, pins, per-folder views and sorts, and any saved workspace into a fresh profile. Your original settings and workspace stay in place. If you already have a Harepath profile, it wins.
 
-Vena can ask for individual folders when you browse or preview them. If you prefer broader access, **Vena → Settings… → Full Disk Access…** opens System Settings. You control the switch. Read [what that permission includes](https://github.com/Mohatje/vena/blob/v0.6.2/docs/guide.md#mac-folder-access) before enabling it.
+- **Windows x64** · Run the [installer](https://github.com/Mohatje/harepath/releases/download/v0.7.0/Harepath-windows-x64.msi) over the existing installation. It replaces the Start menu shortcut and keeps Win+E if you enabled it in the installed copy. If you use the [portable ZIP](https://github.com/Mohatje/harepath/releases/download/v0.7.0/Harepath-windows-x64.zip), restore Explorer from Vena’s tray menu before switching. Both builds are unsigned.
+- **Ubuntu 24.04 x64** · Install the [Debian package](https://github.com/Mohatje/harepath/releases/download/v0.7.0/Harepath-linux-x64.deb) with `sudo apt install ./Harepath-linux-x64.deb` or extract the [tarball](https://github.com/Mohatje/harepath/releases/download/v0.7.0/Harepath-linux-x64.tar.gz). The command is now `harepath`.
+- **macOS 15+ on Apple silicon** · Unzip the [app](https://github.com/Mohatje/harepath/releases/download/v0.7.0/Harepath-macos-arm64.zip) and move it to Applications. This build is ad-hoc signed and unnotarized. macOS may ask for folder access again.
 
-[Watch the walkthroughs](https://github.com/Mohatje/vena/tree/v0.6.2#work-in-two-places) · [Keyboard reference](https://github.com/Mohatje/vena/blob/v0.6.2/docs/shortcuts.md) · [File safety](https://github.com/Mohatje/vena/blob/v0.6.2/docs/guide.md#file-safety)
-
-### Install
-
-- **Windows x64** · [Install for this user](https://github.com/Mohatje/vena/releases/download/v0.6.2/Vena-windows-x64.msi) or extract the [portable ZIP](https://github.com/Mohatje/vena/releases/download/v0.6.2/Vena-windows-x64.zip) and open `Vena.exe`. Requires AVX2, Direct3D 12 and the Microsoft Visual C++ x64 runtime. Both the installer and the app are unsigned.
-- **Ubuntu 24.04 x64** · Download the [Debian package](https://github.com/Mohatje/vena/releases/download/v0.6.2/Vena-linux-x64.deb) and run `sudo apt install ./Vena-linux-x64.deb`. To use the [portable tarball](https://github.com/Mohatje/vena/releases/download/v0.6.2/Vena-linux-x64.tar.gz), extract it and start `Vena/vena`. Requires x86-64-v3 and Vulkan.
-- **macOS 15+ on Apple silicon** · Extract the [app ZIP](https://github.com/Mohatje/vena/releases/download/v0.6.2/Vena-macos-arm64.zip) and move Vena.app to Applications. This is an ad-hoc signed build without Developer ID or notarization. Gatekeeper may block it.
-
-### Upgrading
-
-Close Vena windows before installing. The Windows MSI keeps your preferences and an existing Win+E opt-in. On a new install the shortcut is off. Press **Ctrl+comma** to enable it, or use **Restore File Explorer** in the tray to turn it off.
-
-Vena’s original code is licensed under [MIT](https://github.com/Mohatje/vena/blob/v0.6.2/LICENSE). [Third-party notices](https://github.com/Mohatje/vena/blob/v0.6.2/notices/README.md) ship with the packages. Earlier releases keep their original license.
+[Upgrade guide](https://github.com/Mohatje/harepath/blob/v0.7.0/docs/guide.md#upgrading-from-vena) · [Keyboard shortcuts](https://github.com/Mohatje/harepath/blob/v0.7.0/docs/shortcuts.md) · [SHA-256 checksums](https://github.com/Mohatje/harepath/releases/download/v0.7.0/SHA256SUMS.txt)

@@ -3,9 +3,9 @@
 #include "../native/win.h"
 #include <assert.h>
 
-uint64_t vena_dir_open(const uint8_t*,size_t,VenaFileInfo*);
-uint64_t vena_dir_next(uint64_t,VenaFileInfo*,uint8_t*,size_t);
-void vena_dir_close(uint64_t);
+uint64_t harepath_dir_open(const uint8_t*,size_t,HarepathFileInfo*);
+uint64_t harepath_dir_next(uint64_t,HarepathFileInfo*,uint8_t*,size_t);
+void harepath_dir_close(uint64_t);
 
 enum { ITEMS=1439, NAME_BYTES=1024 };
 static char base[96];
@@ -41,13 +41,13 @@ static void boundary_name(char name[32], unsigned i) {
 }
 
 static void check_boundary(unsigned count) {
-    VenaFileInfo info={0};
-    uint64_t dir=vena_dir_open((const uint8_t*)base,strlen(base),&info);
+    HarepathFileInfo info={0};
+    uint64_t dir=harepath_dir_open((const uint8_t*)base,strlen(base),&info);
     assert(dir && !info.error);
     uint8_t seen[552]={0},bytes[128]={0};
     unsigned total=0;
     for (;;) {
-        size_t used=vena_dir_next(dir,&info,bytes,sizeof(bytes)-1);
+        size_t used=harepath_dir_next(dir,&info,bytes,sizeof(bytes)-1);
         assert(!info.error);
         if (!used) break;
         assert(used==16 && !info.bytes);
@@ -67,7 +67,7 @@ static void check_boundary(unsigned count) {
         seen[i]=1;
         total++;
     }
-    vena_dir_close(dir);
+    harepath_dir_close(dir);
     assert(total==count);
 }
 
@@ -107,14 +107,14 @@ int main(void) {
         }
         free(p);
     }
-    VenaFileInfo info={0};
-    uint64_t dir=vena_dir_open((const uint8_t*)base,strlen(base),&info);
+    HarepathFileInfo info={0};
+    uint64_t dir=harepath_dir_open((const uint8_t*)base,strlen(base),&info);
     assert(dir && !info.error);
     uint8_t seen[ITEMS]={0};
     char bytes[4096],want[NAME_BYTES];
     for (;;) {
         memset(bytes,0xCC,sizeof(bytes));
-        size_t used=vena_dir_next(dir,&info,(uint8_t*)bytes,sizeof(bytes)-1);
+        size_t used=harepath_dir_next(dir,&info,(uint8_t*)bytes,sizeof(bytes)-1);
         assert(!info.error);
         if (!used) break;
         assert(used<sizeof(bytes));
@@ -138,7 +138,7 @@ int main(void) {
         assert(info.bytes==(((uint64_t)a.nFileSizeHigh<<32)|a.nFileSizeLow));
         assert(info.stamp==(((uint64_t)a.ftLastWriteTime.dwHighDateTime<<32)|a.ftLastWriteTime.dwLowDateTime));
     }
-    vena_dir_close(dir);
+    harepath_dir_close(dir);
     for (unsigned i=0;i<ITEMS;i++) {
         assert(seen[i]);
         wchar_t *p=path_of(i);

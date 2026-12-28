@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // The first byte partitions directories from files. The next 15 encode a
 // prefix of the natural order. A truncated key is never decisive on a tie.

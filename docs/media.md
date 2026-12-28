@@ -1,6 +1,6 @@
-# Vena 0.1.1 • Browsing large media folders
+# Harepath 0.1.1 • Browsing large media folders
 
-> These results describe Vena 0.1.1. See the [0.2.0 report](performance.md) for updated measurements, current codec limits and packaging tests.
+> These results describe Harepath 0.1.1. See the [0.2.0 report](performance.md) for updated measurements, current codec limits and packaging tests.
 
 Open a folder and press **Ctrl+2**. The first page fills in place, starting with the files on screen. **F3** toggles the inspector. At 1200 × 750 that gives 48 tiles with the inspector or 64 without it. **Space** marks files, **/** filters the folder, **Ctrl+1** switches to details, and **F5** refreshes and retries failed thumbnails.
 
@@ -72,7 +72,7 @@ The separate video folder contained **20,000 distinct 1280 × 720 H.264 MP4s** t
 
 ## What changed during testing?
 
-Vena 0.1.0 displayed generic file icons in the grid. It had a single-file preview in the inspector. The following grid comparisons are between development builds of 0.1.1.
+Harepath 0.1.0 displayed generic file icons in the grid. It had a single-file preview in the inspector. The following grid comparisons are between development builds of 0.1.1.
 
 - The first working prototype took 69.42 s for one mixed pass with four readers and 35 tiles per page. The release took 42.05 s at the median with eight readers and 48 tiles. That is about **39% less elapsed time**. The page count, scheduler, video path and texture reuse all changed, so this is a whole-system comparison.
 - A 48-tile prototype using eight unrestricted video workers took 846 ms for a page of 4K videos and peaked at 833 MiB at the median. Requesting the decoder's thumbnail mode reduced these to 421 ms and 566 MiB. The release limits heavy thumbnail work to four concurrent jobs. It used 356 MiB and took 582 ms. That trades some of the fastest build's speed for about 210 MiB less peak memory on this workload.
@@ -82,7 +82,7 @@ Vena 0.1.0 displayed generic file icons in the grid. It had a single-file previe
 ## Implementation and limits
 
 - Blood manages the grid, file versions, task cancellation, orientation, row packing, drawing and cache. It queues visible tiles before a row on either side. Up to 12 requests can be outstanding, with up to eight thumbnail workers depending on runtime capacity. Video, platform image providers and particularly large stills share a four-job gate. Active decoder calls can finish after a scroll. Stale replies cannot populate unrelated tiles.
-- Decoded tiles fit a 192 × 112 pixel box. The app combines tiles into row textures and reuses rows during scrolling. In memory, the cache holds up to 512 entries or the current screen plus lookahead when that is larger. It shrinks again on a smaller grid. File path, size, modification time and refresh generation distinguish entries. Use **F5** after replacing a file with identical metadata. Closing the process clears Vena's cache. There is no on-disk thumbnail database.
+- Decoded tiles fit a 192 × 112 pixel box. The app combines tiles into row textures and reuses rows during scrolling. In memory, the cache holds up to 512 entries or the current screen plus lookahead when that is larger. It shrinks again on a smaller grid. File path, size, modification time and refresh generation distinguish entries. Use **F5** after replacing a file with identical metadata. Closing the process clears Harepath's cache. There is no on-disk thumbnail database.
 - Blood's image package handles JPEG, PNG, GIF stills, BMP, WebP, QOI and PPM. JPEGs use a scaled decode, with Windows Imaging Component for larger inputs on Windows. The portable input cap is 24 MiB per file, 32 million pixels for JPEG and 12,582,912 pixels for other stills, with a 32,768-pixel side limit. A missing, unsupported or oversized preview leaves an icon. Links and offline placeholders are skipped.
 - Windows first tries a local H.264 path in Media Foundation for MP4, M4V and MOV. It requests a reduced workload, reads video only, checks orientation and tries a later position once if the opening frame is black. Other video and system image thumbnails depend on installed providers. These can include TIFF, HEIF, AVIF and some RAW formats. Windows system previews are restricted to local fixed and removable volumes. The installed AVIF decoder shifted some saturated color patches by up to 33 levels out of 255. Use an appropriate image viewer for color judgments.
 - Linux uses optional in-process FFmpeg libraries. The x64 build looks for the Ubuntu 24.04 ABI, including `libavformat.so.60` and `libswscale.so.7` with matching dependencies. It reads a single regular file with a 16 MiB read budget and a 96-packet limit, so some clips will fall back to icons. The explorer never launches the FFmpeg command. The direct Windows and Linux paths limit video dimensions to 4096 per side and 4096 × 2304 total pixels.
@@ -92,7 +92,7 @@ Vena 0.1.0 displayed generic file icons in the grid. It had a single-file previe
 
 The Windows release was run on Windows 11 Pro build 26300, Ryzen 7 7800X3D, 64 GB RAM, GeForce RTX 3090 with Direct3D 12 and a local WD Black SN770 NVMe drive. Blood 0.0.22 used a 16-thread runtime and eight grid readers. Windows executable SHA-256 `f76408180c868b6956f95bc77df12de6d5d67efcae565596051d4314b16f7d50`.
 
-Each run used a new process and an empty Vena cache, with the system file cache intact. Treat these as warm local storage results. The hidden native window uses normal input, directory, worker and render paths with offscreen presentation. Timers stop after synchronous pixel readback. The navigation test starts after the parent folder has rendered. The launch test starts earlier. The inspector does not have to finish for a grid timing. There is no desktop compositor or monitor delay in the timings.
+Each run used a new process and an empty Harepath cache, with the system file cache intact. Treat these as warm local storage results. The hidden native window uses normal input, directory, worker and render paths with offscreen presentation. Timers stop after synchronous pixel readback. The navigation test starts after the parent folder has rendered. The launch test starts earlier. The inspector does not have to finish for a grid timing. There is no desktop compositor or monitor delay in the timings.
 
 The tables report medians, with p95 taken at the nearest rank, rounding up. The p95 of five or fifteen trials is the maximum. Scroll percentiles pool individual frames. The process sampler captured working set, Windows peak working set, private bytes, handles and CPU time approximately every 20 ms, or 100 ms for full passes. Peak memory uses the largest observed working set or reported high-water mark. It excludes separate system providers and GPU allocations. Cache byte counts include only the stored pixel buffers.
 
@@ -121,13 +121,13 @@ For a single folder, use the following examples. The mixed test needs just the 5
 ```powershell
 $env:BLOOD_THREADS = '16'
 $folder = '.local/fixtures/media-50000/Library'
-python tests/measure_media.py dist/Vena.exe $folder --runs 30 --strict --trace --csv out/media-grid-mixed.csv
-python tests/measure_media.py dist/Vena.exe $folder --runs 3 --walk --strict --trace --csv out/media-grid-walk.csv
+python tests/measure_media.py dist/Harepath.exe $folder --runs 30 --strict --trace --csv out/media-grid-mixed.csv
+python tests/measure_media.py dist/Harepath.exe $folder --runs 3 --walk --strict --trace --csv out/media-grid-walk.csv
 python tests/summarize_media.py out --json out/media-summary.json
-python tests/media_render.py dist/Vena.exe --full --videos --formats
+python tests/media_render.py dist/Harepath.exe --full --videos --formats
 ```
 
 - Omit `--strict` for folders containing non-media or unsupported files. `--strict` expects generated media to decode successfully. In the pixel tests, `--videos` requires H.264 and `--formats` requires AVIF and TIFF support. Omit either flag on machines missing those codecs.
-- `--start` measures launch. `--uhd` on the measurement script uses a fixed 3840 × 2160 offscreen surface, independent of desktop limits. `--software` selects WARP on Windows. `--trace` writes a process trace and app log for the first trial. The frames CSV contains every individual scroll sample. For the complete set of generated cases run `python tests/media_suite.py dist/Vena.exe out/media-run` after generation. The optional `--photos` argument accepts a directory of supported stills.
+- `--start` measures launch. `--uhd` on the measurement script uses a fixed 3840 × 2160 offscreen surface, independent of desktop limits. `--software` selects WARP on Windows. `--trace` writes a process trace and app log for the first trial. The frames CSV contains every individual scroll sample. For the complete set of generated cases run `python tests/media_suite.py dist/Harepath.exe out/media-run` after generation. The optional `--photos` argument accepts a directory of supported stills.
 - Native executable probes are `--bench-media`, `--bench-media-start`, `--bench-library` and `--bench`, followed by the folder. The first three render frames. The last measures the file list only. The helper collects the output of the windowed executable on Windows.
 - With a Blood development environment, `python tests/preview_probe.py $folder --count 300 --passes 3 --csv out/preview.csv` builds an isolated inspector probe. Pass `--source` with another extracted source release to compare versions. On Windows, `--compare-codecs` tests both JPEG decoders on each input.

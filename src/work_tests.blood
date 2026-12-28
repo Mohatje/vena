@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 test "a quiet reload preserves marks, selection, filter, and a scrolled viewport" {
     let p=Pane {}
     p.begin(1,Spot {path:"temp"},.Open)
@@ -16,7 +16,7 @@ test "a quiet reload preserves marks, selection, filter, and a scrolled viewport
 }
 test "working directory notifications and recursive searches track real files" {
     provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let temp=std.r#test.TempDir.with_prefix("harepath")?
         let dir=temp.path()
         defer temp.close_quiet()
         let w=Native.watch(dir)
@@ -72,7 +72,7 @@ test "clicking the first item in an early batch pins it when the full sort arriv
 }
 test "direct paths reveal just the requested hidden file and preserve its spelling" {
     provide { Native,std.tasks.Tasks=std.tasks.PoolTasks,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-dot")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-dot")?
         defer temp.close_quiet()
         let dir=temp.path()
         assert Native.create(join(dir,".Secrets"),0)==0
@@ -100,7 +100,7 @@ test "direct paths reveal just the requested hidden file and preserve its spelli
 
 test "recursive results span page boundaries and keep sibling paths distinct" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-search")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-search")?
         defer temp.close_quiet()
         let root=temp.path()
         for i in 0..8u64 {
@@ -137,7 +137,7 @@ test "recursive results span page boundaries and keep sibling paths distinct" {
 
 test "reusing a searched parent preserves enumeration order, early results and the cap" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-search-order")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-search-order")?
         defer temp.close_quiet()
         let q=Pipeline.new(true)
         defer q.release()
@@ -167,7 +167,7 @@ test "reusing a searched parent preserves enumeration order, early results and t
 test "only a covered and unchanged parent can seed search and children are read live" {
     if std.os.macos() {return}
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-search-watch")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-search-watch")?
         defer temp.close_quiet()
         let dir=sys_path(9,temp.path())
         let child=join(dir,"sub")
@@ -213,7 +213,7 @@ test "only a covered and unchanged parent can seed search and children are read 
 test "replacing a watched directory bypasses the old snapshot and follows the new folder" {
     if std.os.macos() {return}
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-search-replace")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-search-replace")?
         defer temp.close_quiet()
         let root=sys_path(9,temp.path())
         let dir=join(root,"current")
@@ -282,7 +282,7 @@ fn run_query_test(mut s:State,q:Pipeline,term:str,may_reuse:bool=false) -> bool 
 test "follow-up searches cover descendants, Unicode and renames only while the whole tree is unchanged" {
     if !std.os.windows() {return}
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-search-reuse")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-search-reuse")?
         defer temp.close_quiet()
         let root=sys_path(9,temp.path())
         let dir=join(root,"current")
@@ -400,7 +400,7 @@ test "over-budget searches immediately discard the partial record" {
 
 test "a saved search continues across the byte budget without losing a filename" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-search-page")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-search-page")?
         defer temp.close_quiet()
         let root=temp.path()
         // The first page must fill by bytes, before its record or result limit.

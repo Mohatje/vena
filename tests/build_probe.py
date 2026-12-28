@@ -1,4 +1,4 @@
-"""Link a diagnostic entry point into an isolated copy of Vena's sources."""
+"""Link a diagnostic entry point into an isolated copy of Harepath's sources."""
 import argparse
 import os
 from pathlib import Path
@@ -20,7 +20,7 @@ def build_linux(folder, output):
     shutil.copyfile(ROOT/"scripts/linux.py", helper)
     shutil.copyfile(ROOT/"scripts/blood_workspace.py", helper.with_name("blood_workspace.py"))
     subprocess.run([sys.executable, helper], cwd=folder, check=True,
-                   env={**os.environ, "VENA_TEST": "0"})
+                   env={**os.environ, "HAREPATH_TEST": "0"})
     runtime = folder/"dist/lib/libwgpu_native.so"
     if runtime.is_file():
         dest = output.parent/"lib"/runtime.name
@@ -30,7 +30,7 @@ def build_linux(folder, output):
                 raise SystemExit(f"Another graphics runtime exists at {dest}")
         else:
             shutil.copy2(runtime, dest)
-    shutil.copy2(folder/"dist/vena", output)
+    shutil.copy2(folder/"dist/harepath", output)
 
 
 def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, settle_ms=0):
@@ -102,7 +102,7 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
             assert content.count(marker) == 1
             content = content.replace(marker, """    if o.shot!="" && o.scene.starts_with("session-") {
         let sandbox=sys_path(8)
-        if status_of(join(sandbox,".vena-input")).error==0 {
+        if status_of(join(sandbox,".harepath-input")).error==0 {
             s.home=join(sandbox,"Orbit")
             load_settings(mut s,join(sandbox,"settings"))
             if resume_launch(mut s,o.path!="") {return}
@@ -147,7 +147,7 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
             shutil.copyfile(ROOT/"tests"/(probe+"_probe.blood"), folder/"src/bench_probe.blood")
         if probe == "tiles":
             # Use a common square output bound for cross-engine comparisons.
-            # Vena itself uses landscape cells and a prefetching viewport.
+            # Harepath itself uses landscape cells and a prefetching viewport.
             worker = folder / "src/thumbnails.blood"
             code = worker.read_text(encoding="utf-8")
             for axis in "wh":
@@ -169,10 +169,10 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
             # Make the actual handover observable, only in this test build.
             target = folder/"native/launch_win.h"
             code = target.read_text(encoding="utf-8")
-            marker = "    if (!closing) (void)vena_switch_device(g,b);"
+            marker = "    if (!closing) (void)harepath_switch_device(g,b);"
             assert code.count(marker) == 1
             timing = r"""    uint64_t start=now_us();
-    bool active=!closing && vena_switch_device(g,b);
+    bool active=!closing && harepath_switch_device(g,b);
     fprintf(stderr,"GPU handover %d %llu\n",active,(unsigned long long)(now_us()-start));"""
             target.write_text(code.replace(marker, timing), encoding="utf-8")
         if probe == "desktop":

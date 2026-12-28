@@ -53,7 +53,7 @@ int accept_drop(HGLOBAL mem,int move) {
     waiting[1].move=move;
     return 1;
 }
-uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
+uint64_t harepath_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
     HGLOBAL files=build_drop(s,n);
     if (!files) return 0;
     HGLOBAL effect=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DWORD));
@@ -77,7 +77,7 @@ uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
     if (effect) GlobalFree(effect);
     return seq;
 }
-uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
+uint64_t harepath_payload(uint32_t dropped,HarepathFileInfo *meta) {
     Payload *data=&waiting[dropped?1:0];
     if (!dropped) {
         clear(data);
@@ -96,7 +96,7 @@ uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
     meta->stamp=data->stamp;
     return data->len;
 }
-uint64_t vena_take(uint32_t dropped,uint8_t *out,size_t cap) {
+uint64_t harepath_take(uint32_t dropped,uint8_t *out,size_t cap) {
     Payload *data=&waiting[dropped?1:0];
     size_t n=data->len;
     if (n>cap) n=0;
@@ -104,7 +104,7 @@ uint64_t vena_take(uint32_t dropped,uint8_t *out,size_t cap) {
     clear(data);
     return n;
 }
-void vena_clip_finish(uint64_t seq) {
+void harepath_clip_finish(uint64_t seq) {
     if (seq && OpenClipboard(GetActiveWindow())) {
         if (seq==GetClipboardSequenceNumber()) EmptyClipboard();
         CloseClipboard();

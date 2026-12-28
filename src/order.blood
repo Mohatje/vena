@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only copy the selected column to a sorting worker. A pane can keep
 // displaying the previous order without cloning an entire directory.

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Screen captures made at the requested size can't catch stale geometry. Resize
 // one standard window and send clicks to its newly drawn controls instead.
@@ -8,7 +8,7 @@ test "a live window reflows after each resize without another input" {
         let s=State {now_ms:1000,width:800.0,height:500.0}
         s.visit("fixture")
         assert s.tabs[0].panes[0].finish(1,mock_pictures(130),false)
-        let sh=ui.Window.open(s.width,s.height,"Vena resize",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
+        let sh=ui.Window.open(s.width,s.height,"Harepath resize",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)

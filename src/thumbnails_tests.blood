@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "image limits, extreme aspect ratios and malformed orientation segments are bounded" {
     let (a,b)=fit(32768,1,192,112)
@@ -708,7 +708,7 @@ test "rendered thumbnails remain clickable, scroll with the file and survive a g
 // opened. Simulate a replacement after enumeration, before the worker runs.
 test "a queued picture cannot cache a changed file under its old version" {
     provide { Native,std.sys.Host } {
-        let temp=std.r#test.TempDir.with_prefix("vena-media")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-media")?
         let dir=temp.path()
         defer temp.close_quiet()
         let path=join(dir,"photo.ppm")

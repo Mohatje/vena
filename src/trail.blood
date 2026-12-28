@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Build only the ancestors that can fit. Cache their actual text widths
 // alongside the visible row labels, so scrolling never remeasures the path.

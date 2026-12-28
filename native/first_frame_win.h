@@ -171,7 +171,7 @@ static HRESULT receive_frame(FirstFrame *f,IMFSample **image) {
 }
 
 static int first_frame(IMFSourceReader *reader,IMFMediaType *source,UINT64 dims,UINT32 edge,
-                       uint8_t *out,VenaFileInfo *meta) {
+                       uint8_t *out,HarepathFileInfo *meta) {
     if (!new_sample || !new_buffer) return 0;
     IMFSample *packet=NULL,*image=NULL;
     IMFMediaBuffer *buffer=NULL;

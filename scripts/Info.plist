@@ -2,25 +2,25 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleExecutable</key><string>Vena</string>
-    <key>CFBundleIdentifier</key><string>local.vena.explorer</string>
-    <key>CFBundleIconFile</key><string>Vena.icns</string>
-    <key>CFBundleName</key><string>Vena</string>
+    <key>CFBundleExecutable</key><string>Harepath</string>
+    <key>CFBundleIdentifier</key><string>local.harepath.explorer</string>
+    <key>CFBundleIconFile</key><string>Harepath.icns</string>
+    <key>CFBundleName</key><string>Harepath</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.6.2</string>
-    <key>CFBundleVersion</key><string>10</string>
+    <key>CFBundleShortVersionString</key><string>0.7.0</string>
+    <key>CFBundleVersion</key><string>11</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>Vena uses access to browse, preview and manage files in Documents.</string>
+    <string>Harepath uses access to browse, preview and manage files in Documents.</string>
     <key>NSDesktopFolderUsageDescription</key>
-    <string>Vena uses access to browse, preview and manage files on your Desktop.</string>
+    <string>Harepath uses access to browse, preview and manage files on your Desktop.</string>
     <key>NSDownloadsFolderUsageDescription</key>
-    <string>Vena uses access to browse, preview and manage files in Downloads.</string>
+    <string>Harepath uses access to browse, preview and manage files in Downloads.</string>
     <key>NSRemovableVolumesUsageDescription</key>
-    <string>Vena uses access to browse, preview and manage files on removable drives.</string>
+    <string>Harepath uses access to browse, preview and manage files on removable drives.</string>
     <key>NSNetworkVolumesUsageDescription</key>
-    <string>Vena uses access to browse, preview and manage files on network drives.</string>
+    <string>Harepath uses access to browse, preview and manage files on network drives.</string>
 </dict>
 </plist>
