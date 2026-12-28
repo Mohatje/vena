@@ -114,7 +114,7 @@ For a paired comparison, put the [0.5.0 release](https://github.com/Mohatje/hare
 ```powershell
 python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Harepath.exe --cases walk_mixed --warmup 1 --rounds 7 --output out/preview/paired.csv
 python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Harepath.exe --cases mixed grid4k --warmup 1 --rounds 7 --output out/preview/grids.csv
-python tests/paired.py --build release=out/release/Harepath.exe --build preview=out/preview/Harepath.exe --cases walk_grid4k --warmup 1 --rounds 6 --output out/preview/walk4k.csv
+python tests/paired.py --build release=out/release/Vena.exe --build preview=out/preview/Harepath.exe --cases walk_grid4k --warmup 1 --rounds 6 --output out/preview/walk4k.csv
 ```
 
 Use a new private cache for the separate saved run. The first process populates it. The CSV records reads and writes for each process. Keep this environment override scoped to this test.

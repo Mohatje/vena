@@ -369,7 +369,7 @@ New-Item -ItemType Directory -Force -Path out | Out-Null
 git archive --format=zip --output=out/previous.zip 5e1bedb36e8d269c5d9988ee587bfdcd32864b81
 Expand-Archive -LiteralPath out/previous.zip -DestinationPath out/previous
 powershell.exe -NoProfile -File out/previous/scripts/build.ps1
-$builds = @('--old','out/previous/dist/Harepath.exe','--old-source','out/previous.zip','--new','dist/Harepath.exe')
+$builds = @('--old','out/previous/dist/Vena.exe','--old-source','out/previous.zip','--new','dist/Harepath.exe')
 python tests/compare.py @builds --output out/quick --quick --suites desktop actions operations
 ```
 

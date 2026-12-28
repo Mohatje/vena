@@ -33,6 +33,31 @@ def build_linux(folder, output):
     shutil.copy2(folder/"dist/harepath", output)
 
 
+def adapt_previous_project(folder):
+    """Match the current diagnostic namespace in a disposable Vena checkout."""
+    manifest = folder/"package.blood"
+    package = manifest.read_text(encoding="utf-8")
+    if 'name: "vena"' not in package or 'entry: "vena.main"' not in package:
+        return
+    package = package.replace('name: "vena"', 'name: "harepath"', 1)
+    package = package.replace('entry: "vena.main"', 'entry: "harepath.main"', 1)
+    # Retain the old app's FFI symbols. Only new diagnostic exports need a grant.
+    package = package.replace('"vena_*"', '"vena_*", "harepath_test_*"')
+    manifest.write_text(package, encoding="utf-8")
+    for path in (folder/"src").glob("*.blood"):
+        code = path.read_text(encoding="utf-8")
+        path.write_text(code.replace("namespace vena", "namespace harepath", 1), encoding="utf-8")
+    # These three headers are included directly in the staged Blood UI host.
+    # Match the identifiers used by scripts/direct3d.py without changing the
+    # archived executable, user-facing strings or native bridge.
+    for name in ("upload_win.h", "opaque_win.h", "launch_win.h"):
+        path = folder/"native"/name
+        if path.is_file():
+            code = path.read_text(encoding="utf-8")
+            code = code.replace("Vena", "Harepath").replace("vena_", "harepath_")
+            path.write_text(code.replace("VENA_DIRECT_GPU", "HAREPATH_DIRECT_GPU"), encoding="utf-8")
+
+
 def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, settle_ms=0):
     if not 0 <= settle_ms <= 5000 or settle_ms and probe not in ("settled", "interactive"):
         raise ValueError("Use 0–5000 ms with the settled or interactive probe")
@@ -55,6 +80,7 @@ def build(source, probe, output, interval_ms=16, rounds=128, *, video=False, set
                 shutil.copyfile(source/name, folder/name)
             for name in ("src", "native"):
                 shutil.copytree(source/name, folder/name)
+        adapt_previous_project(folder)
         path = folder/"src/main.blood"
         content = path.read_text(encoding="utf-8")
         assert content.count("pub fn main() -> u8 {") == 1
