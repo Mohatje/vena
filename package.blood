@@ -16,7 +16,7 @@ Package {
             frameworks: ["AppKit", "Foundation", "AVFoundation", "CoreMedia", "CoreGraphics", "ImageIO"]
         }
         linux: Link {
-            c_sources: ["native/progress.c", "native/jpeg_tile.c", "native/png_tile.c", "native/tile_store.c", "native/posix.c", "native/linux.c", "native/video_linux.c"]
+            c_sources: ["native/progress.c", "native/jpeg_tile.c", "native/png_tile.c", "native/tile_store.c", "native/posix.c", "native/linux.c", "native/space_linux.c", "native/video_linux.c"]
             c_flags: ["-std=c23", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64"]
             libs: ["pthread", "dl"]
         }

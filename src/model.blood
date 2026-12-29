@@ -81,7 +81,12 @@ struct Tab {
     preview: bool = false
 }
 
-struct Place { name: str, path: str, icon: str = "folder", pinned: bool = false }
+@derive(Eq)
+struct Place {
+    name: str, path: str, icon: str = "folder", pinned: bool = false
+    mount_id:u64 = 0, on_demand:bool = false
+    space:DriveSpace = DriveSpace {}
+}
 
 @derive(Copy, Eq)
 enum Mode { Browse, Path, Find, Filter, Search, Palette, Tabs, Folders, Conflict, History, Rename, NewDir, NewFile, Trash, Menu }
