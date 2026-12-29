@@ -1,6 +1,6 @@
 """Alternate two or more release builds, with optional diagnostic probes.
 
-Inputs are Vena's generated fixtures. File operations and external edit tests
+Inputs are Harepath's generated fixtures. File operations and external edit tests
 use separate disposable directories. Other tests are read-only.
 """
 import argparse

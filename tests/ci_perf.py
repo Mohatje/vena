@@ -47,7 +47,7 @@ def summarize(exe):
         for i in range(256):
             rgb = bytes([i, (7*i)%256, 255-i])
             (media/f"sample {i:04}.ppm").write_bytes(b"P6\n128 96\n255\n"+rgb*128*96)
-        rows = ["### Vena benchmark smoke test",
+        rows = ["### Harepath benchmark smoke test",
                 "Medians of three runs on this runner. Times are informational.",
                 "", "| Workload | Median |", "|:--|--:|"]
         for mode, directory, metrics in [

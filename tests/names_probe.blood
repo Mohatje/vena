@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Keystroke-to-model timings for features absent in 0.1.1. No GPU or disk
 // latency is included. Probe both a distant initial and a progressively

@@ -63,14 +63,14 @@ static void identify_handle(const wchar_t *path,FileStatus *st) {
     }
     CloseHandle(file);
 }
-void vena_identify(const uint8_t *s, size_t n, FileStatus *st) {
+void harepath_identify(const uint8_t *s, size_t n, FileStatus *st) {
     wchar_t *path=extended(s,n,0);
     if (!path) { st->error=ERROR_INVALID_NAME;return; }
     if (!identify_name(path,st)) identify_handle(path,st);
     free(path);
 }
 
-uint32_t vena_create(const uint8_t *s,size_t n,uint32_t folder) {
+uint32_t harepath_create(const uint8_t *s,size_t n,uint32_t folder) {
     wchar_t *path=extended(s,n,0);
     if (!path) return ERROR_INVALID_NAME;
     DWORD code=0;
@@ -84,7 +84,7 @@ uint32_t vena_create(const uint8_t *s,size_t n,uint32_t folder) {
     free(path);
     return code;
 }
-uint32_t vena_move(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
+uint32_t harepath_move(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
     wchar_t *from=extended(a,na,0), *to=extended(b,nb,0);
     // No implicit cross-volume copy/delete. No MOVEFILE_REPLACE_EXISTING.
     DWORD code=!from||!to ? ERROR_INVALID_NAME : MoveFileExW(from,to,MOVEFILE_WRITE_THROUGH)?0:GetLastError();
@@ -95,13 +95,13 @@ static DWORD CALLBACK copy_progress(LARGE_INTEGER total,LARGE_INTEGER bytes,LARG
     LARGE_INTEGER done,DWORD index,DWORD why,HANDLE source,HANDLE dest,LPVOID data) {
     (void)stream;(void)done;(void)index;(void)why;(void)source;(void)dest;(void)data;
     transfer_bytes(bytes.QuadPart,total.QuadPart);
-    return vena_stopped()?PROGRESS_CANCEL:PROGRESS_CONTINUE;
+    return harepath_stopped()?PROGRESS_CANCEL:PROGRESS_CONTINUE;
 }
-uint32_t vena_copy(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
+uint32_t harepath_copy(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
     wchar_t *from=extended(a,na,0), *to=extended(b,nb,0);
     DWORD code=0;
     if (!from || !to) code=ERROR_INVALID_NAME;
-    else if (vena_stopped()) code=ERROR_REQUEST_ABORTED;
+    else if (harepath_stopped()) code=ERROR_REQUEST_ABORTED;
     else if (!CopyFileExW(from,to,copy_progress,NULL,NULL,
         COPY_FILE_FAIL_IF_EXISTS|COPY_FILE_COPY_SYMLINK)) code=GetLastError();
     free(from); free(to);
@@ -126,7 +126,7 @@ static wchar_t *directory_path(const uint8_t *s,size_t n) {
     return out;
 }
 // Resolve directory links before comparing, not just lexical '..' segments.
-uint32_t vena_nested(const uint8_t *source,size_t ns,const uint8_t *target,size_t nt) {
+uint32_t harepath_nested(const uint8_t *source,size_t ns,const uint8_t *target,size_t nt) {
     wchar_t *a=directory_path(source,ns), *b=directory_path(target,nt);
     DWORD result=!a||!b ? 2 : wcslen(a)<=wcslen(b) &&
         CompareStringOrdinal(a,(int)wcslen(a),b,(int)wcslen(a),TRUE)==CSTR_EQUAL;

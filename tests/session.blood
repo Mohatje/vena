@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Intensive, opt-in GUI test. All entries live in memory.
 // Keep this independent of the desktop clipboard, settings and file operations.
@@ -14,7 +14,7 @@ test "long desktop session with repeated split, tab, mark, filter and field cycl
         let s=State {type_select:false,now_ms:1000}
         s.visit("fixture")
         assert s.tabs[0].panes[0].finish(1,listing.clone(),false)
-        let sh=ui.Window.open(s.width,s.height,"Vena session test",.Dark,.Standard {start_hidden:true})
+        let sh=ui.Window.open(s.width,s.height,"Harepath session test",.Dark,.Standard {start_hidden:true})
         assert sh.is_open()
         defer sh.close()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)

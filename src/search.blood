@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Search siblings in small batches. Each reader lends at most one page of
 // entries and one open directory to the scanner. Merge in breadth-first order

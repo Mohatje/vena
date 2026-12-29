@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // A one-point rule with a wider invisible hit target. The portion of the
 // scrollbar nearest the file list remains available for thumb dragging.

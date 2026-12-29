@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Bounded queues give navigation, preview and file changes separate capacity.
 // All workers are joined before the window and their wake handle are released.

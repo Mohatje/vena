@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // mountinfo paths are escaped by the kernel. Decode backslashes last so
 // a literal "\040" in a filename does not turn into a space.

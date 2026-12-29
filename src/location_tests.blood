@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "locations expand one leading directory variable without evaluating text" {
     provide { Native } {
@@ -16,7 +16,7 @@ test "locations expand one leading directory variable without evaluating text" {
             assert resolve_location("",home,"\"$token/Documents\"")==sys_path(9,join(env,"Documents"))
             assert resolve_location(home,home,join(home,token))==sys_path(9,join(home,token))
         }
-        assert resolve_location(home,home,"$$VENA_MISSING_569F07E5/test")==""
+        assert resolve_location(home,home,"$$HAREPATH_MISSING_569F07E5/test")==""
         assert resolve_location(home,home,"~/Photos")==sys_path(9,join(home,"Photos"))
         assert resolve_location(home,home,"\"\"")==""
         let s=State {home:home.clone()}

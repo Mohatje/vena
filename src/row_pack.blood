@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Group ready strips (including decoded lookahead) into one upload.
 // Same-sized packs can update an existing texture. A partially loaded

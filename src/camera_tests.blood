@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn solid_jpeg(w:u32,h:u32,red:bool) -> Vec<u8> {
     let n=w.to_u64()*h.to_u64()

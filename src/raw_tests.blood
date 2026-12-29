@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn raw_test_u32(mut data:Vec<u8>,p:u64,value:u64,le:bool) {
     for k in 0..4u64 {
@@ -44,7 +44,7 @@ test "RAW previews reject truncated directories, sensor strips and out-of-file o
 
 test "camera I/O reads only a bounded JPEG and rotation from the expected file revision" {
     provide { Native,std.sys.Host } {
-        let dir=std.r#test.TempDir.with_prefix("vena-camera")?
+        let dir=std.r#test.TempDir.with_prefix("harepath-camera")?
         defer dir.close_quiet()
         let path=join(dir.path(),"winter 雪.NEF")
         let jpeg=solid_jpeg(643,482,true)

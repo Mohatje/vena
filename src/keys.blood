@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn prepare_scene(mut s:State,name:str) {
     if name=="split" {
@@ -73,7 +73,24 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
     if jump_key(mut s,key,mods) {return true}
     if key==ui.engine.HOST_KEY_ESCAPE && s.count!=0 { s.count=0; return true }
     if key==ui.engine.HOST_KEY_ESCAPE { act(mut s,.Clear); return true }
+    if std.os.macos() && key==ui.engine.HOST_KEY_TAB && mods.ctrl && !mods.cmd && !mods.opt {
+        act(mut s,if mods.shift {.PreviousTab}else{.NextTab})
+        return true
+    }
     if mods.cmd {
+        if std.os.macos() && !mods.ctrl {
+            if mods.opt && !mods.shift && key==118 {act(mut s,.MovePaste);return true}
+            if mods.opt && !mods.shift && key==99 {act(mut s,.CopyPath);return true}
+            if mods.opt && !mods.shift && key==114 {act(mut s,.Shell);return true}
+            if !mods.opt {
+                if key==111 && !mods.shift {act(mut s,.Open);return true}
+                if key==112 && mods.shift {act(mut s,.Preview);return true}
+                if key==103 && mods.shift && s.active().find.query=="" {act(mut s,.Path);return true}
+                if key==46 && mods.shift {act(mut s,.Hide);return true}
+                if key==91 && mods.shift {act(mut s,.PreviousTab);return true}
+                if key==93 && mods.shift {act(mut s,.NextTab);return true}
+            }
+        }
         if (key==116 && mods.opt && !mods.shift) || key==96 {act(mut s,.Terminal);return true}
         let resize=if std.os.macos() {mods.ctrl} else {mods.opt && mods.shift}
         if mods.opt || resize {
@@ -112,7 +129,7 @@ fn action_key(mut s:State,key:i32,mods:ui.Mods) -> bool {
         else if ch=='i' {act(mut s,if mods.shift {.SelectKind} else {.Invert})}
         else if ch=='s' {act(mut s,if mods.shift {.RestoreSelection} else {.SaveSelection})}
         else if ch=='m' && mods.shift {act(mut s,.SelectMatches)}
-        else if ch=='z' { act(mut s,.Undo) }
+        else if ch=='z' && !(std.os.macos() && mods.shift) { act(mut s,.Undo) }
         else if ch=='n' { act(mut s,if mods.shift {.Create}else{.CreateFile}) }
         else if ch=='c' { act(mut s,if mods.shift {.CopyPath}else{.Copy}) }
         else if ch=='x' { act(mut s,.Cut) }
@@ -389,6 +406,34 @@ fn desktop_chord(e:ui.engine.HostEvent) -> ui.engine.HostEvent {
     e
 }
 
+priv fn wheel_steps(mut s:State,e:ui.engine.HostEvent,target:u64,height:f32,discrete:i64) -> i64 {
+    if (e.mods & ui.engine.WHEEL_PRECISE)==0 {
+        s.pointer.wheel=WheelTravel {}
+        return if e.b>0 {-discrete} else {discrete}
+    }
+    let phase=(e.mods & ui.engine.WHEEL_PHASE_MASK)>>ui.engine.WHEEL_PHASE_SHIFT
+    let zoom=target==PANE_LIMIT
+    // AppKit deltas are in 1/16 of a screen point, independent of backing
+    // scale. Keep integer precision while converting to zoomed rows.
+    let unit=(height*16.0).to_i64()*(if zoom {100i64} else {s.window.applied.to_i64()})
+    let snapshot=if target<PANE_LIMIT {s.tabs[s.tab].panes[target].snapshot} else {0u64}
+    let w=s.pointer.wheel
+    if w.tab!=s.tab || w.target!=target || w.snapshot!=snapshot || w.unit!=unit ||
+       phase==ui.engine.WHEEL_PHASE_BEGAN || phase==ui.engine.WHEEL_PHASE_CANCELLED ||
+       e.t_ns<w.last || e.t_ns-w.last>250000000 {
+        w=WheelTravel {tab:s.tab,target,snapshot,unit}
+    }
+    w.last=e.t_ns
+    if zoom && (e.mods & ui.engine.WHEEL_MOMENTUM_MASK)!=0 {return 0}
+    let delta=-e.b.to_i64()*100
+    if (delta<0 && w.distance>0) || (delta>0 && w.distance<0) {w.distance=0}
+    w.distance+=delta
+    let steps=w.distance/unit
+    w.distance%=unit
+    s.pointer.wheel=w
+    steps
+}
+
 fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
     if e.kind==CAPTION_EVENT {
         s.window.maximized=(e.a&1)!=0
@@ -417,6 +462,7 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
     }
     if e.kind>=201 && e.kind<=210 {desktop_event(mut s,e);return true}
     if e.kind==ui.engine.EV_BLUR {
+        s.pointer.wheel=WheelTravel {}
         s.window.hot=0
         s.window.down=false
         cancel_header(mut s)
@@ -471,21 +517,32 @@ fn consume(mut s:State,e:ui.engine.HostEvent) -> bool {
         if handle_pointer(mut s,e.kind) {return true}
 
     }
+    if e.kind==ui.engine.EV_SCROLL && e.b==0 && (e.mods & ui.engine.WHEEL_PRECISE)!=0 {
+        let phase=(e.mods & ui.engine.WHEEL_PHASE_MASK)>>ui.engine.WHEEL_PHASE_SHIFT
+        if phase==ui.engine.WHEEL_PHASE_BEGAN || phase==ui.engine.WHEEL_PHASE_CANCELLED {s.pointer.wheel=WheelTravel {}}
+    }
     if e.kind==ui.engine.EV_SCROLL && e.b!=0 {
         if (s.mode is .Browse | .Filter | .Find) && ui.engine.mac_mods(e.mods).cmd {
-            act(mut s,if e.b>0 {.ZoomIn} else {.ZoomOut})
+            let steps=wheel_steps(mut s,e,PANE_LIMIT,48.0,1)
+            if steps!=0 {act(mut s,if steps<0 {.ZoomIn} else {.ZoomOut})}
             return true
         }
-        if s.mode is .History {history_step(mut s,if e.b>0 {-1i64}else{1i64});return true}
-        if s.mode is .Palette | .Tabs | .Folders | .Menu { choose_relative(mut s,if e.b>0 {-1i64}else{1i64});return true }
+        if s.mode is .History | .Palette | .Tabs | .Folders | .Menu {
+            let steps=wheel_steps(mut s,e,PANE_LIMIT+1,24.0,1)
+            if steps==0 {return true}
+            if s.mode is .History {history_step(mut s,steps)} else {choose_relative(mut s,steps)}
+            return true
+        }
         let m=layout(s,false)
         let side=pane_side(s,s.pointer_x,s.pointer_y)
-        if s.pointer_x<m.start || s.pointer_y<TOP { return false }
+        if s.pointer_x<m.start || s.pointer_y<m.top { return false }
         if s.pointer_y>=s.height-BOTTOM || s.pointer_x>=m.start+m.pane { return false }
         if s.mode is .Browse | .Filter | .Find {
-            let grid=s.tabs[s.tab].panes[side].grid()
-            let steps=if grid { 1i64 } else if (e.mods & ui.engine.WHEEL_PRECISE)!=0 {1i64} else {3i64}
-            scroll_pane(mut s,side,if e.b>0 {-steps}else{steps})
+            let p=s.tabs[s.tab].panes[side]
+            let height=pane_layout(s,p,side).row
+            let discrete=if p.grid() {1i64} else {3i64}
+            let steps=wheel_steps(mut s,e,side,height,discrete)
+            if steps!=0 {scroll_pane(mut s,side,steps)}
         }
         return true
     }

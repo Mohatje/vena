@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Standalone benchmark in a disposable copy of the project. This replaces
 // only its entry point. Production read_preview and file I/O remain intact.

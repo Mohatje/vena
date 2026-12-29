@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 @derive(Copy)
 struct Region {
@@ -26,14 +26,15 @@ fn State.preview_on(s:State) -> bool {
 
 fn workspace(s:State,minimum:Region) -> Region {
     let split=s.split()
-    let h=s.height-TOP-BOTTOM
+    let top=title_height(s)
+    let h=s.height-top-BOTTOM
     let min_w=if split && !s.tabs[s.tab].zoomed {minimum.w} else {260.0f32}
     let side=if s.bar && s.width>=(if split {920.0} else {718.0}) && s.width-SIDE_W-2.0*EDGE>=min_w {SIDE_W} else {0.0}
     let space=s.width-side-2.0*EDGE
     let preview=if s.preview_on() && space>=760.0 && space-min_w>242.0 {
         std.num.min(space-min_w-EDGE,std.num.clamp(s.width*0.25,242.0f32,420.0f32))+EDGE
     } else {0.0}
-    Region {x:EDGE+side,y:TOP,w:space-preview,h}
+    Region {x:EDGE+side,y:top,w:space-preview,h}
 }
 
 priv fn PanePlan.minimum(mut plan:PanePlan,tab:Tab) {

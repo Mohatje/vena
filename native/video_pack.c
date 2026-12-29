@@ -75,7 +75,7 @@ static int video_shape(const AVFrame *f,unsigned edge,VideoShape *t) {
     t->full=f->color_range==AVCOL_RANGE_JPEG || f->format==AV_PIX_FMT_YUVJ420P;
     return w && h;
 }
-static int planar(const AVFrame *f,unsigned edge,uint8_t *out,VenaFileInfo *meta) {
+static int planar(const AVFrame *f,unsigned edge,uint8_t *out,HarepathFileInfo *meta) {
     VideoShape tile;
     if (!video_shape(f,edge,&tile)) return 0;
     const int uv=f->format==AV_PIX_FMT_NV12;
@@ -273,7 +273,7 @@ static int read_packet(AVFormatContext *ctx,unsigned stream,Decoder d,int *recyc
     return 0;
 }
 
-static int decode_tile(Decoder d,unsigned edge,uint8_t *out,VenaFileInfo *meta) {
+static int decode_tile(Decoder d,unsigned edge,uint8_t *out,HarepathFileInfo *meta) {
     if (avcodec_send_packet(d.decoder,d.packet)<0) return 0;
     int ret=avcodec_receive_frame(d.decoder,d.frame);
     if (ret==AVERROR(EAGAIN) && avcodec_send_packet(d.decoder,NULL)>=0)
@@ -293,7 +293,7 @@ static int decode_tile(Decoder d,unsigned edge,uint8_t *out,VenaFileInfo *meta) 
     return planar(f,edge,out,meta);
 }
 
-static int local_frame(VSource *source,unsigned edge,uint8_t *out,VenaFileInfo *meta) {
+static int local_frame(VSource *source,unsigned edge,uint8_t *out,HarepathFileInfo *meta) {
     const AVInputFormat *fmt=av_find_input_format("mov");
     if (!fmt) return 0;
     enum { INPUT_BUFFER=8192 };
@@ -358,7 +358,7 @@ static int local_frame(VSource *source,unsigned edge,uint8_t *out,VenaFileInfo *
     return ok;
 }
 
-__declspec(dllexport) int WINAPI video_tile_v1(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
+__declspec(dllexport) int WINAPI video_tile_v1(const wchar_t *path,UINT32 edge,uint8_t *out,HarepathFileInfo *meta) {
     if (!path || !edge || edge>384 || !out || !meta) return 0;
     if (!InitOnceExecuteOnce(&init,initialize,NULL,NULL) || !timer) return 0;
     HANDLE h=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,

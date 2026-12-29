@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Recent locations live only in this window. A folder becomes eligible
 // after a successful visit, never on a failed or superseded request.

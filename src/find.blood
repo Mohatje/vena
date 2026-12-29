@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Slash searches the current pane, in the order already on screen. Only
 // matching row numbers are stored. No metadata reads, new listing or sort.

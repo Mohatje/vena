@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Native paths remain the authority for operations. Only the search/sort key is folded.
 struct Entry {

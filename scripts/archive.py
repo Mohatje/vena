@@ -8,7 +8,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 VERSION = (ROOT/"VERSION").read_text(encoding="ascii").strip()
-PREFIX = "Vena-" + VERSION
+PREFIX = "Harepath-" + VERSION
 
 
 def collect(folder):
@@ -47,31 +47,31 @@ def source():
 
 
 def windows(exe):
-    return write_zip(DIST/(PREFIX+"-windows-x64.zip"),[("Vena.exe",exe), *contents()])
+    return write_zip(DIST/(PREFIX+"-windows-x64.zip"),[("Harepath.exe",exe), *contents()])
 
 
 def linux(exe, runtime):
-    files = [("vena",exe), ("lib/libwgpu_native.so",runtime), *contents()]
+    files = [("harepath",exe), ("lib/libwgpu_native.so",runtime), *contents()]
     path = DIST/(PREFIX+"-linux-x64.tar.gz")
     with tarfile.open(path,"w:gz") as archive:
         for name, local in files:
-            meta = archive.gettarinfo(str(local),"Vena/"+name)
+            meta = archive.gettarinfo(str(local),"Harepath/"+name)
             meta.uid = meta.gid = 0
             meta.uname = meta.gname = "root"
-            meta.mode = 0o755 if name=="vena" else 0o644
+            meta.mode = 0o755 if name=="harepath" else 0o644
             with local.open("rb") as stream:
                 archive.addfile(meta,stream)
     with tarfile.open(path) as archive:
         for name, local in files:
-            assert archive.extractfile("Vena/"+name).read()==local.read_bytes()
-        assert archive.getmember("Vena/vena").mode==0o755
+            assert archive.extractfile("Harepath/"+name).read()==local.read_bytes()
+        assert archive.getmember("Harepath/harepath").mode==0o755
     return path
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
-    parser.add_argument("--windows", type=Path, help="resource-stamped Vena.exe")
-    parser.add_argument("--linux", type=Path, nargs=2, metavar=("VENA","LIBWGPU"))
+    parser.add_argument("--windows", type=Path, help="resource-stamped Harepath.exe")
+    parser.add_argument("--linux", type=Path, nargs=2, metavar=("HAREPATH","LIBWGPU"))
     args=parser.parse_args()
     DIST.mkdir(exist_ok=True)
     made=[source()]

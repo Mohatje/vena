@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Area filter directly on the padded planes of an opaque 4:2:0 still.
 // Each chroma sample covers two source pixels per axis. The first and

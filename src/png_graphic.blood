@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Native reduction is for highly compressible screenshots and graphics.
 // No full-resolution buffer or platform-specific decoder is needed here.

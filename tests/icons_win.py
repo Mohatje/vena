@@ -28,7 +28,7 @@ def verify_msi(path):
     try:
         out = c.POINTER(handle)
         call("MsiOpenDatabaseW", (w.LPCWSTR,w.LPCWSTR,out), str(path.resolve()),None,c.byref(db))
-        sql = "SELECT `Data` FROM `Icon` WHERE `Name` = 'Vena.ico'"
+        sql = "SELECT `Data` FROM `Icon` WHERE `Name` = 'Harepath.ico'"
         call("MsiDatabaseOpenViewW", (handle,w.LPCWSTR,out), db,sql,c.byref(view))
         call("MsiViewExecute", (handle,handle), view,0)
         call("MsiViewFetch", (handle,out), view,c.byref(row))
@@ -38,7 +38,7 @@ def verify_msi(path):
         call("MsiRecordReadStream", (handle,w.UINT,c_void_p,c.POINTER(w.DWORD)),
              row,1,buf,c.byref(size))
         if buf.raw[:size.value]!=expected:
-            raise ValueError("The MSI must contain the standalone Vena.ico file")
+            raise ValueError("The MSI must contain the standalone Harepath.ico file")
         print(f"Verified the {size.value:,}-byte icon inside the compiled installer")
     finally:
         for obj in row, view, db:
@@ -60,7 +60,7 @@ def verify(exe):
         raise WinError(get_last_error())
     try:
         with tempfile.TemporaryDirectory() as work:
-            path=Path(work)/"Vena.ico"
+            path=Path(work)/"Harepath.ico"
             path.write_bytes(icon_file())
             ico=c_wchar_p(str(path))
             for size in ICON_SIZES:

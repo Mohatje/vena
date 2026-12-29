@@ -5,7 +5,8 @@
 
 static int bits,launches,masks,next_count,queries;
 static BOOL delivery=TRUE;
-static wchar_t entry[1024];
+static wchar_t entry[1024],previous_entry[1024];
+static BOOL previous_active,fail_delete,fail_write;
 static DWORD writes,removes;
 static SHORT test_mod(int key) {
     queries++;
@@ -32,31 +33,39 @@ static UINT test_mask(UINT count,INPUT *keys,int size) {
 }
 static void check_location(HKEY root,LPCWSTR path,LPCWSTR name) {
     assert(root==HKEY_CURRENT_USER && !wcscmp(path,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"));
-    assert(!wcscmp(name,L"VenaWinE"));
+    assert(!wcscmp(name,L"HarepathWinE") || !wcscmp(name,L"VenaWinE"));
 }
 static LSTATUS test_read(HKEY root,LPCWSTR path,LPCWSTR name,DWORD flags,DWORD *type,void *out,DWORD *size) {
     check_location(root,path,name);
     assert(flags==RRF_RT_REG_SZ && !type);
-    if (!entry[0]) return ERROR_FILE_NOT_FOUND;
-    DWORD length=(DWORD)(wcslen(entry)+1)*sizeof(wchar_t);
+    const wchar_t *value=!wcscmp(name,L"VenaWinE")?previous_entry:entry;
+    if (!value[0]) return ERROR_FILE_NOT_FOUND;
+    DWORD length=(DWORD)(wcslen(value)+1)*sizeof(wchar_t);
     if (length>*size) return ERROR_MORE_DATA;
-    memcpy(out,entry,length);*size=length;
+    memcpy(out,value,length);*size=length;
     return 0;
 }
 static LSTATUS test_write(HKEY root,LPCWSTR path,LPCWSTR name,DWORD type,const void *data,DWORD size) {
     check_location(root,path,name);
-    assert(type==REG_SZ && size<=sizeof(entry));
+    assert(!wcscmp(name,L"HarepathWinE") && type==REG_SZ && size<=sizeof(entry));
+    if (fail_write) return ERROR_ACCESS_DENIED;
     memcpy(entry,data,size);
     writes++;
     return 0;
 }
 static LSTATUS test_delete(HKEY root,LPCWSTR path,LPCWSTR name) {
     check_location(root,path,name);
-    entry[0]=0;
+    if (!wcscmp(name,L"VenaWinE")) {
+        if (fail_delete) return ERROR_ACCESS_DENIED;
+        previous_entry[0]=0;
+    } else entry[0]=0;
     removes++;
     return 0;
 }
-static HWND test_find(LPCWSTR cls,LPCWSTR name) {(void)cls;(void)name;return NULL;}
+static HWND test_find(LPCWSTR cls,LPCWSTR name) {
+    (void)name;
+    return previous_active && !wcscmp(cls,L"Mohatje.Vena.WinE.1")?(HWND)1:NULL;
+}
 static BOOL test_spawn(LPCWSTR exe,LPWSTR cmd,LPSECURITY_ATTRIBUTES a,LPSECURITY_ATTRIBUTES b,
     BOOL inherit,DWORD flags,LPVOID env,LPCWSTR cwd,LPSTARTUPINFOW start,LPPROCESS_INFORMATION process) {
     (void)a;(void)b;(void)cwd;(void)env;(void)start;(void)process;
@@ -78,6 +87,33 @@ static BOOL test_spawn(LPCWSTR exe,LPWSTR cmd,LPSECURITY_ATTRIBUTES a,LPSECURITY
 static LRESULT press_test_key(UINT key,WPARAM kind) {
     KBDLLHOOKSTRUCT k={.vkCode=key};
     return shortcut_key(HC_ACTION,kind,(LPARAM)&k);
+}
+
+static void test_upgrade(void) {
+    const Shortcut installed={L"C:\\TEST\\Harepath\\Harepath.exe",L"\"C:\\TEST\\Harepath\\Harepath.exe\" --win-e-listen"};
+    const wchar_t *base=L"C:\\Test";
+    const wchar_t *old=L"\"C:\\Test\\Vena\\Vena.exe\" --win-e-listen";
+    entry[0]=0;
+    assert(!migrate_sign_in(&installed,base) && !entry[0]); // No opt-in
+    wcscpy_s(previous_entry,ARRAYSIZE(previous_entry),L"\"D:\\Vena\\Vena.exe\" --win-e-listen");
+    assert(!migrate_sign_in(&installed,base) && !entry[0] && previous_entry[0]);
+    wcscpy_s(previous_entry,ARRAYSIZE(previous_entry),old);
+    Shortcut portable={L"C:\\Other\\Harepath.exe",L"\"C:\\Other\\Harepath.exe\" --win-e-listen"};
+    assert(!migrate_sign_in(&portable,base) && !entry[0] && !wcscmp(previous_entry,old));
+    assert(!set_registration(&portable,TRUE));
+    assert(migrate_sign_in(&installed,base)==ERROR_ALREADY_EXISTS && !wcscmp(entry,portable.command));
+    assert(!set_registration(&portable,FALSE));
+    previous_active=TRUE;
+    assert(shortcut_status(&installed)==CONFLICT && migrate_sign_in(&installed,base)==ERROR_ALREADY_EXISTS);
+    previous_active=FALSE;
+    fail_write=TRUE;
+    assert(migrate_sign_in(&installed,base)==ERROR_ACCESS_DENIED && !entry[0] && !wcscmp(previous_entry,old));
+    fail_write=FALSE;
+    fail_delete=TRUE;
+    assert(migrate_sign_in(&installed,base)==ERROR_ACCESS_DENIED && !entry[0] && !wcscmp(previous_entry,old));
+    fail_delete=FALSE;
+    assert(!migrate_sign_in(&installed,base) && !previous_entry[0] && !wcscmp(entry,installed.command));
+    assert(!migrate_sign_in(&installed,base) && shortcut_status(&installed)==SIGN_IN);
 }
 
 int main(void) {
@@ -111,19 +147,20 @@ int main(void) {
     assert(!shortcut_target(&here));
     assert(here.command[0]=='"' && !wcsncmp(here.command+1,here.exe,wcslen(here.exe)));
     assert(!wcscmp(here.command+wcslen(here.exe)+1,L"\" --win-e-listen"));
-    assert(vena_win_e(STATUS)==0);
-    assert(vena_win_e(ENABLE)==ERROR_ACCESS_DENIED);
+    assert(harepath_win_e(STATUS)==0);
+    assert(harepath_win_e(ENABLE)==ERROR_ACCESS_DENIED);
     assert(!entry[0] && writes==1 && removes==1); // rolled back failed start
     assert(!set_registration(&here,TRUE) && !set_registration(&here,TRUE));
     assert(writes==2 && shortcut_status(&here)==SIGN_IN);
-    assert(!vena_win_e(SUSPEND) && shortcut_status(&here)==SIGN_IN);
-    assert(vena_win_e(RESUME)==ERROR_ACCESS_DENIED && shortcut_status(&here)==SIGN_IN);
-    assert(!vena_win_e(UNINSTALL) && !entry[0] && removes==2);
-    assert(!vena_win_e(DISABLE) && !vena_win_e(RESUME) && !entry[0]);
-    wcscpy_s(entry,ARRAYSIZE(entry),L"\"C:\\A different copy\\Vena.exe\" --win-e-listen");
-    assert(vena_win_e(STATUS)==CONFLICT && vena_win_e(ENABLE)==ERROR_ALREADY_EXISTS);
-    assert(vena_win_e(DISABLE)==ERROR_ALREADY_EXISTS && vena_win_e(UNINSTALL)==ERROR_ALREADY_EXISTS);
+    assert(!harepath_win_e(SUSPEND) && shortcut_status(&here)==SIGN_IN);
+    assert(harepath_win_e(RESUME)==ERROR_ACCESS_DENIED && shortcut_status(&here)==SIGN_IN);
+    assert(!harepath_win_e(UNINSTALL) && !entry[0] && removes==2);
+    assert(!harepath_win_e(DISABLE) && !harepath_win_e(RESUME) && !entry[0]);
+    wcscpy_s(entry,ARRAYSIZE(entry),L"\"C:\\A different copy\\Harepath.exe\" --win-e-listen");
+    assert(harepath_win_e(STATUS)==CONFLICT && harepath_win_e(ENABLE)==ERROR_ALREADY_EXISTS);
+    assert(harepath_win_e(DISABLE)==ERROR_ALREADY_EXISTS && harepath_win_e(UNINSTALL)==ERROR_ALREADY_EXISTS);
     assert(entry[0] && writes==2 && removes==2);
+    test_upgrade();
     puts("Win+E: 32 modifier combinations, repeat and release, opt-in, rollback and ownership passed");
     return 0;
 }

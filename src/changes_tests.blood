@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn prepared_paths(move paths:Vec<str>) -> Vec<str> {
     let job=Job {kind:.Copy,paths}
@@ -17,7 +17,7 @@ test "copy names retain extensions and do not duplicate descendants" {
 }
 test "real filesystem operations are exclusive and reversible" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let temp=std.r#test.TempDir.with_prefix("harepath")?
         let dir=temp.path()
         defer temp.close_quiet()
         Native.start()
@@ -71,7 +71,7 @@ test "bounded previews handle binary data and a truncated UTF-8 suffix" {
 }
 test "a trash confirmation or rename skips items changed since the prompt opened" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-stale")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-stale")?
         defer temp.close_quiet()
         let root=temp.path()
         let file=join(root,"working.txt")
@@ -102,7 +102,7 @@ test "a trash confirmation or rename skips items changed since the prompt opened
 
 test "small file copies preserve names, identity checks, progress and undo order" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-copy")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-copy")?
         defer temp.close_quiet()
         let root=temp.path()
         let from=join(root,"Source")
@@ -143,7 +143,7 @@ test "small file copies preserve names, identity checks, progress and undo order
 
 test "collision lookup still checks aliases and chooses the first unoccupied slot" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-names")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-names")?
         defer temp.close_quiet()
         let root=temp.path()
         let original=join(root,"Test.txt")
@@ -168,7 +168,7 @@ test "collision lookup still checks aliases and chooses the first unoccupied slo
 // desktop. A 1-carrier runtime services the queue synchronously.
 test "the file worker can finish and join after a nested batch of small copies" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-writer")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-writer")?
         defer temp.close_quiet()
         let source=join(temp.path(),"Sources")
         let target=join(temp.path(),"Dest")
@@ -204,7 +204,7 @@ test "the file worker can finish and join after a nested batch of small copies" 
 
 test "copying a folder records every nested file and refuses to undo later edits" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-tree")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-tree")?
         defer temp.close_quiet()
         let root=temp.path()
         let from=join(root,"Source")
@@ -232,7 +232,7 @@ test "copying a folder records every nested file and refuses to undo later edits
 
 test "batched copies keep every identity across uneven branches and partial batches" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-branches")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-branches")?
         defer temp.close_quiet()
         let root=temp.path()
         let from=join(root,"Source")
@@ -296,7 +296,7 @@ test "selection records stay attached to their paths across deduplication and cl
 
 test "a reordered clipboard still rejects an edited file and copies each other file once" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-paste")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-paste")?
         defer temp.close_quiet()
         let from=join(temp.path(),"source")
         let dest=join(temp.path(),"dest")

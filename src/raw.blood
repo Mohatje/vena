@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Cameras store a rendered JPEG alongside the sensor data. Read only the
 // directories at the front and at most one explicitly referenced preview.

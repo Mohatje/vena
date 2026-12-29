@@ -17,7 +17,7 @@ def capture(exe, gallery):
                     "Desktop Applications"/"Native Apps"/"Blood"/"Projects")
         for workspace in ("Archive","Benchmarks","Design","Media","Notes","Releases"):
             (projects/workspace).mkdir(parents=True)
-        repo = projects/"Vena"
+        repo = projects/"Harepath"
         for name in ("src","native","tests","scripts"):
             shutil.copytree(ROOT/name, repo/name,ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("package.blood","package.lock","README.md","DESIGN.md","LICENSE","RELEASE.md","VERSION"):
@@ -65,7 +65,7 @@ def capture(exe, gallery):
             shutil.copyfile(gallery/(name+".png"),assets/(name+".png"))
         for name in ("Résumé — København.md","報告 02.csv","🧾 2026.txt",
                      "A long filename "+"with details "*10+".pdf", ".env", ".ignored"):
-            (assets/name).write_text("Vena test document\nlocal preview\n",encoding="utf-8")
+            (assets/name).write_text("Harepath test document\nlocal preview\n",encoding="utf-8")
         (assets/"broken.png").write_bytes(b"not an image")
         png = gallery/"gallery.png"
         run(exe,"--headless-daemon","--shot",png,"--dark","--scene","gallery",

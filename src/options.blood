@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 const OPTIONS_W:f32=276.0
 
@@ -12,7 +12,7 @@ fn options_menu(mut s:State,target:MenuTarget) {
     s.pointer.menu_y=m.top+PATH_H
     if target is .Appearance | .Panes | .SwitchTo {
         s.pointer.menu_x=s.width-OPTIONS_W-(if s.window.custom {CAPTION_BUTTON*3.0+2.0} else {4.0f32})
-        s.pointer.menu_y=TOP
+        s.pointer.menu_y=title_height(s)
     }
     if target is .Views {
         let view=s.active().display
@@ -60,7 +60,10 @@ fn appearance_choices(s:State) -> Vec<Choice> {
     }
     if std.os.windows() {
         choices.push(Choice {label:"Windows app icons",keys:"",act:.AppIcons,icon:"",checked:s.app_icons})
-        choices.push(Choice {label:"Use Win+E for Vena",keys:"At sign-in",act:.WinE,icon:"",checked:(s.shortcut.state&3)!=0})
+        choices.push(Choice {label:"Use Win+E for Harepath",keys:"At sign-in",act:.WinE,icon:"",checked:(s.shortcut.state&3)!=0})
+    }
+    if std.os.macos() {
+        choices.push(Choice {label:"Full Disk Access…",keys:"Optional",act:.DiskSettings,icon:"settings",divider:true})
     }
     choices
 }
@@ -121,6 +124,6 @@ fn option_hint(target:MenuTarget,short:bool,search:bool) -> str {
 }
 
 fn keep_popup(s:State,action:Action) -> bool {
-    if s.popup.kind is .Columns | .Appearance {return !(action is .WinE | .ResumeWorkspace | .SaveTiles | .ClearTiles)}
+    if s.popup.kind is .Columns | .Appearance {return !(action is .WinE | .DiskSettings | .ResumeWorkspace | .SaveTiles | .ClearTiles)}
     s.popup.kind is .Views && action is .Compact
 }

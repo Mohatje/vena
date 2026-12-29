@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "terminal shortcut stays with the pane and context actions use the clicked folder or file parent" {
     let root=example_root()

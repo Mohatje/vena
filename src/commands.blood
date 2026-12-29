@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 @derive(Copy,Eq)
 enum Action {
@@ -7,11 +7,11 @@ enum Action {
     FocusPane(u64), SendTo(u64,bool)
     Sidebar, Split, Preview, Grid, Compact, Theme, SystemTheme, Typing, Jump, ZoomIn, ZoomOut, ZoomReset
     Details, Tiles, List, Gallery, UseDefault, SetDefault, Views, Appearance, Columns
-    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE, ResumeWorkspace, SaveTiles, ClearTiles
+    Field(u64), Numbers, ResetColumns, SortField(u64), DarkTheme, LightTheme, AppIcons, WinE, DiskSettings, ResumeWorkspace, SaveTiles, ClearTiles
     NewTab, CloseTab, TabList, Folders, Reopen, NextTab, PreviousTab, OtherSide, NewTabHere
     SelectionTools, SelectMatches, Invert, SelectKind, SaveSelection, RestoreSelection, ForgetSelection
     SortName, SortType, SortDate, SortSize, ResetSort, SelectAll, Clear, ClearFilter, ClearFind, CancelTransfer, Mark, Pin, CopyPath
-    Create, CreateFile, Rename, Trash, Copy, Cut, Paste, Undo, Context, FolderMenu, Shell, Terminal, CopyOther, MoveOther, Reveal
+    Create, CreateFile, Rename, Trash, Copy, Cut, Paste, MovePaste, Undo, Context, FolderMenu, Shell, Terminal, CopyOther, MoveOther, Reveal
 }
 
 struct Choice { label: str, keys: str, act: Action, icon: str = "chev", checked:bool = false, divider:bool = false }
@@ -38,7 +38,7 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Toggle hidden items", keys:"Ctrl H", act:.Hide },
         Choice { label:"Folder view and defaults", keys:"", act:.Views, icon:"grid" },
         Choice { label:"Choose Details columns", keys:"Ctrl Shift ,", act:.Columns, icon:"columns" },
-        Choice { label:"Appearance and zoom", keys:"Ctrl ,", act:.Appearance, icon:"settings" },
+        Choice { label:if std.os.macos() {"Settings · appearance and zoom"} else {"Appearance and zoom"}, keys:"Ctrl ,", act:.Appearance, icon:"settings" },
         Choice { label:"Toggle workspace restore · tabs and panes",keys:"",act:.ResumeWorkspace,icon:"split" },
         Choice { label:"Toggle thumbnail cache on disk", keys:"Up to 1 GiB",act:.SaveTiles,icon:"picture" },
         Choice { label:"Clear saved thumbnails", keys:"",act:.ClearTiles,icon:"trash" },
@@ -62,7 +62,7 @@ fn commands() -> Vec<Choice> {
         Choice { label:"Open folder in new tab", keys:"Ctrl Enter", act:.NewTabHere },
         Choice { label:"Switch to tab", keys:"Ctrl Shift A", act:.TabList, icon:"list" },
         Choice { label:"Reopen closed tab or pane", keys:"Ctrl Shift T", act:.Reopen, icon:"refresh" },
-        Choice { label:"Close tab", keys:"Ctrl Shift W", act:.CloseTab },
+        Choice { label:"Close tab", keys:if std.os.macos() {""} else {"Ctrl Shift W"}, act:.CloseTab },
         Choice { label:"Refresh", keys:"F5", act:.Reload,icon:"refresh" },
         Choice { label:"Parent folder", keys:"Backspace", act:.Up, icon:"up" },
         Choice { label:"Open selection", keys:"Enter", act:.Open,icon:"right" },
@@ -103,6 +103,11 @@ fn commands() -> Vec<Choice> {
 fn filtered_commands(q:str) -> Vec<Choice> {
     let list = commands()
     if std.os.windows() {list.push(Choice {label:"Toggle Win+E at sign-in",keys:"",act:.WinE,icon:"settings"})}
+    if std.os.macos() {
+        list.push(Choice {label:"Open Full Disk Access in System Settings…",keys:"",act:.DiskSettings,icon:"settings"})
+        list.push(Choice {label:"Move copied items here",keys:"⌥ ⌘ V",act:.MovePaste,icon:"paste"})
+        list.push(Choice {label:"Show in Finder",keys:"⌥ ⌘ R",act:.Shell,icon:"folder"})
+    }
     let result: Vec<Choice> = []
     let parts = std.text.split_whitespace(lower(q))
     for c in list {
@@ -165,6 +170,7 @@ fn set_mode(mut s:State, mode:Mode, value:str="") {
         if mode is .Rename {s.intent=s.active().file_job(.Rename)}
     }
     s.completion=Completion {}
+    s.pointer.wheel=WheelTravel {}
     s.hover_note=""
     s.jump=NameJump {}
     if s.mode is .Find && !(mode is .Find) {s.find_start=FindOrigin {}}
@@ -218,7 +224,7 @@ fn submit_mode(mut s:State) {
         let cmds=if mode is .Menu {context_choices(s)}else{filtered_commands(value)}
         if s.choice < cmds.len() {
             let item = cmds[s.choice].act
-            if mode is .Palette && (item is .Rename | .Trash | .Copy | .Cut | .Paste | .CopyOther | .MoveOther |
+            if mode is .Palette && (item is .Rename | .Trash | .Copy | .Cut | .Paste | .MovePaste | .CopyOther | .MoveOther |
                 .Open | .NewTabHere | .Create | .CreateFile | .Terminal | .Shell) && !s.popup.source.current(s) {
                 set_mode(mut s,.Browse)
                 s.say("Folder or selection changed · choose again",true)
@@ -348,7 +354,7 @@ fn act(mut s:State,a:Action) {
     let t=s.tab
     let i=s.side()
     let n=s.tabs.len()
-    if s.active().leaving() && a is .Create | .CreateFile | .Rename | .Trash | .Copy | .Paste | .Cut | .CopyOther | .MoveOther | .Terminal | .Shell {
+    if s.active().leaving() && a is .Create | .CreateFile | .Rename | .Trash | .Copy | .Paste | .MovePaste | .Cut | .CopyOther | .MoveOther | .Terminal | .Shell {
         s.say("Reading the destination · Esc to cancel",true)
         return
     }
@@ -428,6 +434,7 @@ fn act(mut s:State,a:Action) {
         .Columns => options_menu(mut s,.Columns)
         .Appearance => options_menu(mut s,.Appearance)
         .WinE => s.shortcut.toggle=true
+        .DiskSettings => {if std.os.macos() {s.window.disk_settings=true}}
         .AppIcons => {s.app_icons=!s.app_icons;schedule_save(mut s)}
         .DarkTheme | .LightTheme => {
             s.dark=a is .DarkTheme
@@ -530,7 +537,7 @@ fn act(mut s:State,a:Action) {
             s.pointer.menu_y=pane_layout(s,s.active()).top+PATH_H
         }
         .Context => request_context(mut s,if s.active().rows.is_empty() {.Folder}else{.Item},true)
-        .Shell | .Copy | .Paste | .Cut | .Undo => file_action(mut s,a)
+        .Shell | .Copy | .Paste | .MovePaste | .Cut | .Undo => file_action(mut s,a)
     }
     if a is .Compact | .Hide | .Preview | .Sidebar {s.fit_views()}
     if a is .Compact | .Hide | .Preview | .Sidebar | .Pin | .Theme | .SystemTheme {schedule_save(mut s)}

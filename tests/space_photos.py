@@ -1,4 +1,4 @@
-"""Fetch the optional 55-photo benchmark. No images are bundled with Vena."""
+"""Fetch the optional 55-photo benchmark. No images are bundled with Harepath."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json

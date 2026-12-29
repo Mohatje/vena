@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Two complete reads of the same fixture. The second keeps the entries.
 // Report directory calls, materialization and the following sort separately.

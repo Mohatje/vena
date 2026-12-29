@@ -59,7 +59,7 @@ static void open_scale(VideoScale *s,HMODULE driver,AVBufferRef *dev) {
         s->module=module;
         CUfunction kernel;
         CUdeviceptr buf;
-        if (s->find(&kernel,module,"vena_sample")==CUDA_SUCCESS &&
+        if (s->find(&kernel,module,"harepath_sample")==CUDA_SUCCESS &&
             s->alloc(&buf,384*384*4)==CUDA_SUCCESS) {
             s->kernel=kernel;
             s->buf=buf;
@@ -69,7 +69,7 @@ static void open_scale(VideoScale *s,HMODULE driver,AVBufferRef *dev) {
     s->pop(&previous);
 }
 
-static int gpu_sample(VideoScale *s,const AVFrame *f,unsigned edge,uint8_t *out,VenaFileInfo *meta) {
+static int gpu_sample(VideoScale *s,const AVFrame *f,unsigned edge,uint8_t *out,HarepathFileInfo *meta) {
     VideoShape tile;
     if (!s->buf || !f->hw_frames_ctx || !f->data[0] || !f->data[1] ||
         f->format!=AV_PIX_FMT_CUDA || !video_shape(f,edge,&tile)) return 0;

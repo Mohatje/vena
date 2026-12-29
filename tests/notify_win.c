@@ -18,7 +18,7 @@ static void change(const wchar_t *child,int make) {
 
 int main(void) {
     wchar_t folder[100],child[130];
-    swprintf(folder,100,L"Vena-watch-%lu",GetCurrentProcessId());
+    swprintf(folder,100,L"Harepath-watch-%lu",GetCurrentProcessId());
     swprintf(child,130,L"%ls\\new",folder);
     assert(CreateDirectoryW(folder,NULL));
     wchar_t *path=_wfullpath(NULL,folder,0);
@@ -30,11 +30,11 @@ int main(void) {
     assert(ready);
 
     // Poll-only callers must still see changes.
-    uint64_t watch=vena_watch(bytes,n);
+    uint64_t watch=harepath_watch(bytes,n);
     assert(watch && !((DirectoryWatch*)(uintptr_t)watch)->wait);
     change(child,1);
-    assert(vena_changed(watch)==1);
-    vena_unwatch(watch);
+    assert(harepath_changed(watch)==1);
+    harepath_unwatch(watch);
     change(child,0);
 
     // A recursive watch covers changes below the root without creating
@@ -45,46 +45,46 @@ int main(void) {
     swprintf(other,160,L"%ls\\moved.txt",child);
     FileStatus before={0},after={0};
     window.host=(uintptr_t)ready;
-    watch=vena_watch_tree(bytes,n,&before);
+    watch=harepath_watch_tree(bytes,n,&before);
     assert(watch && !((DirectoryWatch*)(uintptr_t)watch)->wait);
-    assert(before.serial && before.flags==VF_DIR && !vena_changed(watch));
+    assert(before.serial && before.flags==VF_DIR && !harepath_changed(watch));
     HANDLE handle=CreateFileW(file,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     assert(handle!=INVALID_HANDLE_VALUE && CloseHandle(handle));
-    assert(vena_changed(watch)==1);
+    assert(harepath_changed(watch)==1);
     handle=CreateFileW(file,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     DWORD written=0;
     assert(handle!=INVALID_HANDLE_VALUE && WriteFile(handle,"text",4,&written,NULL) && written==4 && CloseHandle(handle));
-    assert(vena_changed(watch)==1);
-    assert(SetFileAttributesW(file,FILE_ATTRIBUTE_HIDDEN) && vena_changed(watch)==1);
-    assert(MoveFileW(file,other) && vena_changed(watch)==1);
-    assert(DeleteFileW(other) && vena_changed(watch)==1);
-    vena_identify(bytes,n,&after);
+    assert(harepath_changed(watch)==1);
+    assert(SetFileAttributesW(file,FILE_ATTRIBUTE_HIDDEN) && harepath_changed(watch)==1);
+    assert(MoveFileW(file,other) && harepath_changed(watch)==1);
+    assert(DeleteFileW(other) && harepath_changed(watch)==1);
+    harepath_identify(bytes,n,&after);
     assert(after.serial==before.serial && !signals);
-    vena_unwatch(watch);
+    harepath_unwatch(watch);
     change(child,0);
 
     // A delivered hint must not consume the signal used to invalidate
     // history. Calling changed must rearm the same handle repeatedly.
     window.host=(uintptr_t)ready;
-    watch=vena_watch(bytes,n);
+    watch=harepath_watch(bytes,n);
     assert(watch && ((DirectoryWatch*)(uintptr_t)watch)->wait);
     for (unsigned i=0;i<64;i++) {
-        assert(!vena_changed(watch));
+        assert(!harepath_changed(watch));
         change(child,(i%2)==0);
         assert(WaitForSingleObject(ready,3000)==WAIT_OBJECT_0);
-        assert(vena_changed(watch)==1);
+        assert(harepath_changed(watch)==1);
     }
-    vena_unwatch(watch);
+    harepath_unwatch(watch);
     assert(signals>=64);
     DWORD initial,final;
     assert(GetProcessHandleCount(GetCurrentProcess(),&initial));
     for (unsigned i=0;i<512;i++) {
-        watch=vena_watch(bytes,n);
+        watch=harepath_watch(bytes,n);
         assert(watch);
         change(child,1);
-        if (i%2) assert(vena_changed(watch)==1);
+        if (i%2) assert(harepath_changed(watch)==1);
         // Releasing the directory and its host must wait for callbacks.
-        vena_unwatch(watch);
+        harepath_unwatch(watch);
         assert(CloseHandle(ready));
         ready=CreateEventW(NULL,FALSE,FALSE,NULL);
         assert(ready);

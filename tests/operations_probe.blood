@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only tests/operations.py supplies the temporary tree. All changes remain
 // on that volume. Undo of rename / move is a reverse move, never Trash.
@@ -14,7 +14,7 @@ fn timed_job(label:str,move job:Job,count:u64) -> Outcome needs {Native,std.sys.
 }
 
 fn operations(root:str) -> u8 needs {Native,std.sys.Stdio,std.tasks.Tasks} {
-    if !leaf(root).starts_with("vena-operations-") || Native.is_file(join(root,".fixture"))==0 {return 1}
+    if !leaf(root).starts_with("harepath-operations-") || Native.is_file(join(root,".fixture"))==0 {return 1}
     Native.start()
     let new=join(root,"notes.txt")
     let moved=join(root,"Moved")

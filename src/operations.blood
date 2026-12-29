@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Accept exactly one mutating batch at a time. Reads, previews and navigation
 // use separate workers. Selection and destination are frozen at command time.
@@ -17,6 +17,7 @@ struct Transfers {
     share:bool = false
     paste:str = ""
     drop:bool = false
+    move_paste:bool = false
     context:bool = false
     drag:Vec<str> = []
 }
@@ -67,10 +68,11 @@ fn file_action(mut s:State,a:Action) {
         if selection.paths.is_empty() {s.say("Select at least one item");return}
         s.transfer.clipboard=move selection
         s.transfer.share=true
-    } else if a is .Paste {
+    } else if a is .Paste | .MovePaste {
         if s.active().path=="" {return}
         s.transfer.paste=s.active().path.clone()
         s.transfer.drop=false
+        s.transfer.move_paste=a is .MovePaste
     } else if a is .Undo {
         if s.transfer.active {s.say("Wait for the operation to finish");return}
         if s.transfer.undo.is_empty() {s.say("Nothing to undo in this session");return}
@@ -112,7 +114,7 @@ fn outcome_message(result:Outcome) -> str {
     if result.issue!="" {return "${result.skipped} skipped · ${result.issue} · $count completed"}
     if result.kept>0 {return "$done · kept both names for ${result.kept}"}
     if result.kind is .Trash && result.undo.items.is_empty() {return "$done · restore from system trash"}
-    if !result.undo.items.is_empty() && !(result.kind is .Undo) {return "$done    ·    Ctrl Z to undo"}
+    if !result.undo.items.is_empty() && !(result.kind is .Undo) {return "$done    ·    ${key_label("Ctrl Z")} to undo"}
     done
 }
 fn finish_job(mut s:State,move result:Outcome) needs {Native} {
@@ -149,6 +151,7 @@ fn finish_job(mut s:State,move result:Outcome) needs {Native} {
     s.transfer.closing=false
 }
 fn paste_payload(mut s:State,move destination:str,drop:bool) needs {Native} {
+    let moving=std.mem.replace(mut s.transfer.move_paste,false)
     if s.transfer.active {s.say("A file operation is running · Esc to cancel",true);return}
     let source=if drop {1u32}else{0u32}
     let m=Meta {}
@@ -167,7 +170,7 @@ fn paste_payload(mut s:State,move destination:str,drop:bool) needs {Native} {
         let moved_to_self=for path in paths {if parent(path)!=destination {break false}} else {true}
         if moved_to_self {s.say("Already in this folder");return}
     }
-    let cut=(m.flags&1)!=0
+    let cut=(m.flags&1)!=0 || (!drop && moving)
     let job=Job {kind:if cut {.Move}else{.Copy},dest:destination,paths,sequence:if cut {m.stamp}else{0u64}}
     if !drop && m.stamp!=0 && (m.stamp==s.transfer.clipboard.sequence || s.transfer.clipboard.sequence==18446744073709551615u64) {
         job.match_clipboard(s.transfer.clipboard)
@@ -187,7 +190,7 @@ fn transfers(mut s:State,send:std.sync.Channel<Job>,results:std.sync.Channel<Out
             s.transfer.clipboard=Job {}
             s.say("Could not write files to the clipboard",true)
         }
-        else if seq==18446744073709551615u64 {s.say("Copied $count in Vena · system clipboard unavailable")}
+        else if seq==18446744073709551615u64 {s.say("Copied $count in Harepath · system clipboard unavailable")}
         else {s.say(if cut {"Cut $count · paste to move"}else{"Copied $count to clipboard"})}
         changed=true
     }

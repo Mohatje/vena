@@ -4,14 +4,16 @@
 #include "win.h"
 #include <wchar.h>
 
-enum { STATUS, ENABLE, DISABLE, LISTEN, UNINSTALL, SUSPEND, RESUME };
+enum { STATUS, ENABLE, DISABLE, LISTEN, UNINSTALL, SUSPEND, RESUME, UPGRADE_MSI };
 enum { ACTIVE=1, SIGN_IN=2, CONFLICT=4 };
 enum { LAUNCH=WM_APP+178, TRAY=WM_APP+179, STOP=WM_APP+180, KEY_ID=710 };
-static const wchar_t value_name[]=L"VenaWinE";
+static const wchar_t value_name[]=L"HarepathWinE";
+static const wchar_t previous_name[]=L"VenaWinE";
+static const wchar_t previous_class[]=L"Mohatje.Vena.WinE.1";
 static const wchar_t key_path[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-static const wchar_t window_class[]=L"Mohatje.Vena.WinE.1";
-static const wchar_t ready_flag[]=L"VenaWinEReady";
-static const wchar_t single_instance[]=L"Local\\Mohatje.Vena.WinE.1";
+static const wchar_t window_class[]=L"Mohatje.Harepath.WinE.1";
+static const wchar_t ready_flag[]=L"HarepathWinEReady";
+static const wchar_t single_instance[]=L"Local\\Mohatje.Harepath.WinE.1";
 
 typedef struct {
     wchar_t exe[MAX_PATH+1];
@@ -39,16 +41,20 @@ static DWORD shortcut_target(Shortcut *to) {
 }
 
 // Never replace an unrelated value or remove another portable copy's entry.
-static DWORD registration(const Shortcut *to,DWORD *state) {
+static DWORD read_entry(LPCWSTR name,LPCWSTR command,DWORD *state) {
     wchar_t old[MAX_PATH+1];
     DWORD size=sizeof(old);
-    LSTATUS result=RegGetValueW(HKEY_CURRENT_USER,key_path,value_name,RRF_RT_REG_SZ,NULL,old,&size);
+    LSTATUS result=RegGetValueW(HKEY_CURRENT_USER,key_path,name,RRF_RT_REG_SZ,NULL,old,&size);
     *state=0;
     if (result==ERROR_FILE_NOT_FOUND || result==ERROR_PATH_NOT_FOUND) return ERROR_SUCCESS;
     if (result!=ERROR_SUCCESS) return (DWORD)result;
-    *state=(size==(wcslen(to->command)+1)*sizeof(wchar_t) &&
-        CompareStringOrdinal(old,-1,to->command,-1,TRUE)==CSTR_EQUAL) ? SIGN_IN : CONFLICT;
+    *state=(size==(wcslen(command)+1)*sizeof(wchar_t) &&
+        CompareStringOrdinal(old,-1,command,-1,TRUE)==CSTR_EQUAL) ? SIGN_IN : CONFLICT;
     return ERROR_SUCCESS;
+}
+
+static DWORD registration(const Shortcut *to,DWORD *state) {
+    return read_entry(value_name,to->command,state);
 }
 
 static DWORD set_registration(const Shortcut *to,BOOL enable) {
@@ -63,6 +69,48 @@ static DWORD set_registration(const Shortcut *to,BOOL enable) {
     }
     return (DWORD)RegSetKeyValueW(HKEY_CURRENT_USER,key_path,value_name,REG_SZ,to->command,
         (DWORD)((wcslen(to->command)+1)*sizeof(wchar_t)));
+}
+
+// Called only by the per-user MSI after it has replaced a related product.
+// Transfer an opt-in only between the two known installer destinations.
+// A portable copy, a different command, or another running listener wins.
+static DWORD migrate_sign_in(const Shortcut *to,LPCWSTR base) {
+    wchar_t current[MAX_PATH+1],previous[MAX_PATH+1];
+    const wchar_t old_tail[]=L"\\Vena\\Vena.exe\" --win-e-listen";
+    const wchar_t new_tail[]=L"\\Harepath\\Harepath.exe";
+    size_t n=wcslen(base);
+    if (!n || n+1+ARRAYSIZE(old_tail)>ARRAYSIZE(previous) ||
+        n+ARRAYSIZE(new_tail)>ARRAYSIZE(current)) return ERROR_FILENAME_EXCED_RANGE;
+    memcpy(current,base,n*sizeof(wchar_t));
+    memcpy(current+n,new_tail,sizeof(new_tail));
+    if (CompareStringOrdinal(current,-1,to->exe,-1,TRUE)!=CSTR_EQUAL) return 0;
+    previous[0]=L'"';
+    memcpy(previous+1,base,n*sizeof(wchar_t));
+    memcpy(previous+1+n,old_tail,sizeof(old_tail));
+    DWORD old=0,state=0;
+    DWORD error=read_entry(previous_name,previous,&old);
+    if (error || old!=SIGN_IN) return error;
+    error=registration(to,&state);
+    if (error) return error;
+    if (state==CONFLICT || FindWindowW(previous_class,NULL) || FindWindowW(window_class,NULL))
+        return ERROR_ALREADY_EXISTS;
+    error=set_registration(to,TRUE);
+    if (error) return error;
+    // Re-check ownership before deleting. Never drop the old registration
+    // on a failed write or keep two entries on a failed delete.
+    error=read_entry(previous_name,previous,&old);
+    if (!error && old!=SIGN_IN) error=ERROR_ALREADY_EXISTS;
+    if (!error) error=(DWORD)RegDeleteKeyValueW(HKEY_CURRENT_USER,key_path,previous_name);
+    if (error && !state) set_registration(to,FALSE);
+    return error;
+}
+
+static DWORD upgrade_sign_in(const Shortcut *to) {
+    PWSTR base=NULL;
+    HRESULT result=SHGetKnownFolderPath(&FOLDERID_LocalAppData,KF_FLAG_DONT_VERIFY,NULL,&base);
+    DWORD rc=SUCCEEDED(result)?migrate_sign_in(to,base):HRESULT_CODE(result);
+    CoTaskMemFree(base);
+    return rc;
 }
 
 static DWORD spawn(const Shortcut *to,BOOL listener,HANDLE *child) {
@@ -143,20 +191,20 @@ static void unbind_shortcut(void) {
     handling_e=FALSE;
 }
 
-static void open_vena(void) {
+static void open_harepath(void) {
     if (!spawn(&target,FALSE,NULL)) return;
     // A portable copy may have been moved. Give Win+E back immediately.
     unbind_shortcut();
     set_registration(&target,FALSE);
-    MessageBoxW(owner,L"Vena could not open. Win+E has been returned to File Explorer.",
-                L"Vena",MB_OK|MB_ICONWARNING);
+    MessageBoxW(owner,L"Harepath could not open. Win+E has been returned to File Explorer.",
+                L"Harepath",MB_OK|MB_ICONWARNING);
     DestroyWindow(owner);
 }
 
 static void tray_menu(void) {
     HMENU menu=CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu,MF_STRING,1,L"Open &Vena\tWin+E");
+    AppendMenuW(menu,MF_STRING,1,L"Open &Harepath\tWin+E");
     AppendMenuW(menu,MF_SEPARATOR,0,NULL);
     AppendMenuW(menu,MF_STRING,2,L"&Restore File Explorer and stop at sign-in");
     SetMenuDefaultItem(menu,1,FALSE);
@@ -166,12 +214,12 @@ static void tray_menu(void) {
     UINT id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,at.x,at.y,0,owner,NULL);
     DestroyMenu(menu);
     PostMessageW(owner,WM_NULL,0,0);
-    if (id==1) open_vena();
+    if (id==1) open_harepath();
     if (id==2) {
         DWORD rc=set_registration(&target,FALSE);
         if (rc && rc!=ERROR_ALREADY_EXISTS) {
             MessageBoxW(owner,L"Startup could not be changed. Win+E will be restored for this session.",
-                        L"Vena",MB_OK|MB_ICONWARNING);
+                        L"Harepath",MB_OK|MB_ICONWARNING);
         }
         DestroyWindow(owner);
     }
@@ -183,11 +231,11 @@ static LRESULT CALLBACK tray_proc(HWND window,UINT message,WPARAM wp,LPARAM lp) 
         return 0;
     }
     switch (message) {
-    case WM_HOTKEY: if (wp==KEY_ID) open_vena();return 0;
-    case LAUNCH: open_vena();return 0;
+    case WM_HOTKEY: if (wp==KEY_ID) open_harepath();return 0;
+    case LAUNCH: open_harepath();return 0;
     case TRAY:
         if (lp==WM_RBUTTONUP || lp==WM_CONTEXTMENU) tray_menu();
-        else if (lp==WM_LBUTTONDBLCLK || lp==NIN_KEYSELECT) open_vena();
+        else if (lp==WM_LBUTTONDBLCLK || lp==NIN_KEYSELECT) open_harepath();
         return 0;
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION: if (wp) DestroyWindow(window);return 0;
@@ -206,6 +254,7 @@ static DWORD listen_shortcut(void) {
     DWORD state=0;
     DWORD rc=registration(&target,&state);
     if (rc || state!=SIGN_IN) return rc?rc:ERROR_CANCELLED;
+    if (FindWindowW(previous_class,NULL)) return ERROR_ALREADY_EXISTS;
     HANDLE lock=CreateMutexW(NULL,FALSE,single_instance);
     if (!lock) return GetLastError();
     if (GetLastError()==ERROR_ALREADY_EXISTS) {CloseHandle(lock);return ERROR_ALREADY_EXISTS;}
@@ -222,7 +271,7 @@ static DWORD listen_shortcut(void) {
     icon.hIcon=(HICON)LoadImageW(cls.hInstance,MAKEINTRESOURCEW(101),IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
     if (!icon.hIcon) icon.hIcon=LoadIconW(NULL,IDI_APPLICATION);
-    wcscpy_s(icon.szTip,ARRAYSIZE(icon.szTip),L"Vena  •  Win+E enabled. Right-click to restore File Explorer.");
+    wcscpy_s(icon.szTip,ARRAYSIZE(icon.szTip),L"Harepath  •  Win+E enabled. Right-click to restore File Explorer.");
     // Explorer may still be starting at sign-in. Never take the shortcut
     // without a visible way to turn it off.
     for (unsigned attempt=0;!Shell_NotifyIconW(NIM_ADD,&icon);++attempt) {
@@ -248,7 +297,7 @@ done:
 
 static DWORD shortcut_status(const Shortcut *to) {
     DWORD state=0;
-    if (registration(to,&state)) return CONFLICT;
+    if (registration(to,&state) || FindWindowW(previous_class,NULL)) return CONFLICT;
     HWND h=FindWindowW(window_class,to->exe);
     if (h) {
         UINT_PTR ready=(UINT_PTR)GetPropW(h,ready_flag);
@@ -299,7 +348,7 @@ static DWORD stop_shortcut(const Shortcut *to,BOOL remove) {
     return rc;
 }
 
-uint32_t vena_win_e(uint32_t action) {
+uint32_t harepath_win_e(uint32_t action) {
     DWORD rc=shortcut_target(&target);
     if (rc) return action==STATUS?CONFLICT:rc;
     switch (action) {
@@ -309,6 +358,10 @@ uint32_t vena_win_e(uint32_t action) {
     case LISTEN: return listen_shortcut();
     case UNINSTALL: return stop_shortcut(&target,TRUE);
     case SUSPEND: return stop_shortcut(&target,FALSE);
+    case UPGRADE_MSI:
+        rc=upgrade_sign_in(&target);
+        if (rc) return rc;
+        // fall through
     case RESUME: return (shortcut_status(&target)&SIGN_IN)?start_shortcut(&target):0;
     default: return ERROR_INVALID_PARAMETER;
     }

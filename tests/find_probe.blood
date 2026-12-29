@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Drive the normal event loop. Each keystroke has a fresh GPU readback
 // before the next one is dispatched. tests/fixtures.py makes 87,500

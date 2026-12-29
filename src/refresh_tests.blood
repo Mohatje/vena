@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 priv fn inbox() -> Listing {
     Listing {files:[
@@ -268,7 +268,7 @@ test "Tab cycles the pane picker and keeps the original marked batch" {
 
 test "folder preview counts 96 visible children exactly and reads past hidden entries" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena-preview")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-preview")?
         let dir=temp.path()
         defer temp.close_quiet()
         Native.start()

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn example_root() -> str {
     if std.os.windows() {"C:\\Exports"} else {"/tmp/Exports"}
@@ -98,7 +98,7 @@ test "search sorts by filename or location, opens the full path and keeps its te
 test "narrow details, lists and search results preserve distinguishing endings and original targets" {
     provide { Native, ui.WindowHost } {
         let s=State {width:590.0,height:480.0}
-        let sh=ui.Window.open(s.width,s.height,"Vena filenames",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath filenames",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
         let data=Listing {}

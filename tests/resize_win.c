@@ -65,10 +65,10 @@ static LRESULT CALLBACK trial_proc(HWND h,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR 
     trial_done=1;
     return 0;
 }
-uint32_t vena_test_queue(uint32_t w,uint32_t h,uint32_t button) {
+uint32_t harepath_test_queue(uint32_t w,uint32_t h,uint32_t button) {
     trial_done=0;
     if (!window.hwnd || !window.subclassed || !frame.active) return 0;
     if (!SetWindowSubclass(window.hwnd,trial_proc,42,0)) return 0;
     return PostMessageW(window.hwnd,TRIAL_MESSAGE,MAKELONG(w,h),button)!=0;
 }
-uint32_t vena_test_done(void) {return trial_done;}
+uint32_t harepath_test_done(void) {return trial_done;}

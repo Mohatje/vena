@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 fn scaled_pane(count:u64,dirs:u64) -> Pane {
     let source=Listing {}
@@ -245,7 +245,7 @@ test "sibling fast path preserves order, deduplication and parent coverage" {
 
 test "Tab completes against a clean listing and reads new names after a notification" {
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv,std.tasks.Tasks=std.tasks.PoolTasks } {
-        let temp=std.r#test.TempDir.with_prefix("vena")?
+        let temp=std.r#test.TempDir.with_prefix("harepath")?
         let dir=sys_path(9,temp.path())
         defer temp.close_quiet()
         assert Native.create(join(dir,"Book 10.md"),0)==0
@@ -304,7 +304,7 @@ test "Tab completes against a clean listing and reads new names after a notifica
 test "quick history reuses only a live, unchanged listing and expires on the clock" {
     if std.os.macos() {return}
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-history")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-history")?
         defer temp.close_quiet()
         let dir=sys_path(9,temp.path())
         let child=join(dir,"sub")

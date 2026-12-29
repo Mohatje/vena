@@ -8,9 +8,9 @@
 typedef struct {
     uint64_t bytes, stamp;
     uint32_t flags, error;
-} VenaFileInfo;
-_Static_assert(sizeof(VenaFileInfo)==24, "VenaFileInfo layout");
-typedef struct { uint64_t total, available; } VenaSpace;
+} HarepathFileInfo;
+_Static_assert(sizeof(HarepathFileInfo)==24, "HarepathFileInfo layout");
+typedef struct { uint64_t total, available; } HarepathSpace;
 enum { VF_DIR=1, VF_HIDDEN=2, VF_LINK=4, VF_OFFLINE=8,
        VF_READONLY=16, VF_SYSTEM=32, VF_ARCHIVE=64, VF_COMPRESSED=128 };
 enum { VP_HOME=0, VP_DESKTOP, VP_DOWNLOADS, VP_DOCUMENTS, VP_PICTURES, VP_MUSIC,
@@ -22,4 +22,4 @@ typedef struct {
 } FileStatus;
 _Static_assert(sizeof(FileStatus)==48, "FileStatus layout");
 void transfer_bytes(uint64_t current,uint64_t size);
-uint32_t vena_stopped(void);
+uint32_t harepath_stopped(void);

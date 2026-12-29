@@ -24,7 +24,7 @@ def verify(exe, script):
         def run(*extra, expected=True):
             result = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-File", script, "-Folder", album, "-App", exe, *extra],
-                env={**os.environ, "VENA_BENCH_CACHE": str(cache)}, timeout=120,
+                env={**os.environ, "HAREPATH_BENCH_CACHE": str(cache)}, timeout=120,
                 cwd=area, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             assert (result.returncode == 0) == expected, (result.stdout, result.stderr)
             assert not cache.exists()
@@ -55,4 +55,4 @@ def verify(exe, script):
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]).resolve(), ROOT/"scripts/Measure-Vena.ps1")
+    verify(Path(sys.argv[1]).resolve(), ROOT/"scripts/Measure-Harepath.ps1")

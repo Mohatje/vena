@@ -13,6 +13,44 @@ static __weak NSWindow *owner;
 static uint64_t handle;
 static id monitor;
 static NSEvent *lastDown;
+static CGFloat uiZoom=1;
+static uint32_t menuState;
+static uint64_t lights;
+#include "menu_mac.h"
+
+// NSWindow's buttons live outside the content view. Measure their actual
+// frames instead of assuming a particular OS version or display scale.
+static void measureButtons(void) {
+    NSView *view=owner.contentView;
+    if (!view || (owner.styleMask&NSWindowStyleMaskFullScreen)) return;
+    CGFloat right=0,bottom=0;
+    for (NSWindowButton i=NSWindowCloseButton;i<=NSWindowZoomButton;++i) {
+        NSButton *button=[owner standardWindowButton:i];
+        if (!button || button.window!=owner || button.isHiddenOrHasHiddenAncestor) return;
+        NSRect rect=[view convertRect:button.bounds fromView:button];
+        right=MAX(right,NSMaxX(rect));
+        bottom=MAX(bottom,view.isFlipped?NSMaxY(rect):NSHeight(view.bounds)-NSMinY(rect));
+    }
+    if (right>0 && bottom>0 && bottom<96)
+        lights=((uint64_t)ceil(right+9)<<32)|(uint32_t)ceil(bottom+5);
+}
+uint64_t harepath_mac_bar(uint32_t state,uint32_t zoom) {
+    menuState=state;
+    uiZoom=zoom?zoom/100.0:1;
+    if (!lights) measureButtons();
+    return lights?lights:((uint64_t)80<<32)|28;
+}
+
+static NSURL *diskSettingsURL(void) {
+    return [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"];
+}
+uint32_t harepath_disk_settings(void) {
+    // macOS owns both the choice and its authentication. Never probe a
+    // protected file, claim authorization or try to change a TCC grant.
+    @autoreleasepool {
+        return [NSWorkspace.sharedWorkspace openURL:diskSettingsURL()]?0:ENOTSUP;
+    }
+}
 
 static NSURL *url_for(const uint8_t *s,size_t n) {
     if (!n || *s!='/' || memchr(s,0,n)) return nil;
@@ -22,8 +60,8 @@ static NSURL *url_for(const uint8_t *s,size_t n) {
 
 // Apple provides the video frame decoder. Bound the returned CGImage and
 // apply the display transform so portrait camera recordings remain upright.
-void vena_close_media(void) {}
-uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+void harepath_close_media(void) {}
+uint32_t harepath_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,HarepathFileInfo *meta) {
     if (!out || !meta || !edge || edge>768 || cap<edge*edge*4) return 0;
     @autoreleasepool {
         NSURL *url=url_for(s,n);
@@ -98,14 +136,14 @@ static NSData *payload(NSPasteboard *pasteboard) {
     }
     return data;
 }
-uint32_t vena_dark(void) {
+uint32_t harepath_dark(void) {
     @autoreleasepool {
         NSAppearance *appearance=NSApp.effectiveAppearance?:NSAppearance.currentDrawingAppearance;
         NSAppearanceName name=[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
         return [name isEqualToString:NSAppearanceNameDarkAqua];
     }
 }
-uint32_t vena_terminal(const uint8_t *s,size_t n) {
+uint32_t harepath_terminal(const uint8_t *s,size_t n) {
     @autoreleasepool {
         NSURL *url=url_for(s,n);
         BOOL folder=NO;
@@ -120,13 +158,13 @@ uint32_t vena_terminal(const uint8_t *s,size_t n) {
         return 0;
     }
 }
-uint32_t vena_launch(const uint8_t *s,size_t n) {
+uint32_t harepath_launch(const uint8_t *s,size_t n) {
     @autoreleasepool {
         NSURL *url=url_for(s,n);
         return url && [[NSWorkspace sharedWorkspace] openURL:url]?0:EIO;
     }
 }
-uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+uint64_t harepath_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,HarepathFileInfo *meta) {
     @autoreleasepool {
         NSURL *url=url_for(s,n),*recycled=nil;
         NSError *error=nil;
@@ -137,12 +175,12 @@ uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileIn
         return emit_string(recycled.path.UTF8String,out,cap);
     }
 }
-uint32_t vena_restore(const uint8_t *s,size_t n,const uint8_t *token,size_t size) {
+uint32_t harepath_restore(const uint8_t *s,size_t n,const uint8_t *token,size_t size) {
     char *to=posix_path(s,n),*from=posix_path(token,size);
     uint32_t result=from&&to?rename_exclusive(from,to):EINVAL;
     free(from);free(to);return result;
 }
-uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
+uint64_t harepath_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
     @autoreleasepool {
         NSArray *items=urls(s,n);
         if (!items.count) return 0;
@@ -153,7 +191,7 @@ uint64_t vena_clip_set(const uint8_t *s,size_t n,uint32_t cut) {
         return p.changeCount;
     }
 }
-uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
+uint64_t harepath_payload(uint32_t dropped,HarepathFileInfo *meta) {
     @autoreleasepool {
         NSPasteboard *p=[NSPasteboard generalPasteboard];
         loaded=dropped?incoming:payload(p);
@@ -162,14 +200,14 @@ uint64_t vena_payload(uint32_t dropped,VenaFileInfo *meta) {
         return loaded.length;
     }
 }
-uint64_t vena_take(uint32_t dropped,uint8_t *out,size_t cap) {
+uint64_t harepath_take(uint32_t dropped,uint8_t *out,size_t cap) {
     (void)dropped;
     size_t used=loaded.length;
     if (used>cap) used=0;
     if (used) memcpy(out,loaded.bytes,used);
     loaded=nil;return used;
 }
-void vena_clip_finish(uint64_t seq) {
+void harepath_clip_finish(uint64_t seq) {
     NSPasteboard *p=[NSPasteboard generalPasteboard];
     if (seq && p.changeCount==(NSInteger)seq && p.changeCount==cutSequence) [p clearContents];
     cutSequence=-1;
@@ -178,11 +216,15 @@ static void emit(int kind,NSPoint windowPoint,BOOL move) {
     NSView *view=owner.contentView;
     NSPoint pt=[view convertPoint:windowPoint fromView:nil];
     if (!view.isFlipped) pt.y=view.bounds.size.height-pt.y;
-    blood_ui_post_event(handle,kind,move,llround(pt.x*16),llround(pt.y*16));
+    blood_ui_post_event(handle,kind,move,llround(pt.x*16/uiZoom),llround(pt.y*16/uiZoom));
 }
-@interface VenaDrops : NSView <NSDraggingSource,NSDraggingDestination>
+@interface HarepathDrops : NSView <NSDraggingSource,NSDraggingDestination>
 @end
-@implementation VenaDrops
+@implementation HarepathDrops
+- (void)layout {
+    [super layout];
+    measureButtons();
+}
 - (NSView*)hitTest:(NSPoint)pt { (void)pt;return nil; }
 - (NSDragOperation)draggingSession:(NSDraggingSession*)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     (void)session;(void)context;return NSDragOperationCopy|NSDragOperationMove;
@@ -203,36 +245,53 @@ static void emit(int kind,NSPoint windowPoint,BOOL move) {
     return incoming.length>0;
 }
 @end
-static VenaDrops *drops;
-uint32_t vena_attach(uint64_t host) {
+static HarepathDrops *drops;
+static NSEvent *handlePointer(NSEvent *e) {
+    if (e.window!=owner) return e;
+    if (e.type==NSEventTypeSwipe && e.deltaX!=0 && fabs(e.deltaX)>fabs(e.deltaY)) {
+        emit(e.deltaX>0?204:205,e.locationInWindow,NO);
+        return nil;
+    }
+    if (e.type==NSEventTypeRightMouseDown ||
+            (e.type==NSEventTypeLeftMouseDown && (e.modifierFlags&NSEventModifierFlagControl))) {
+        NSPoint pt=[owner.contentView convertPoint:e.locationInWindow fromView:nil];
+        if (!owner.contentView.isFlipped) pt.y=NSHeight(owner.contentView.bounds)-pt.y;
+        if (pt.x<(lights>>32) && pt.y<(uint32_t)lights) return e;
+        emit(202,e.locationInWindow,NO);
+        return nil;
+    }
+    if (e.type==NSEventTypeLeftMouseDown || e.type==NSEventTypeLeftMouseDragged) {lastDown=e;return e;}
+    if (e.type==NSEventTypeOtherMouseUp && e.buttonNumber>=2 && e.buttonNumber<=4)
+        emit(e.buttonNumber==2?203:e.buttonNumber==3?204:205,e.locationInWindow,NO);
+    return e;
+}
+uint32_t harepath_attach(uint64_t host) {
     @autoreleasepool {
         handle=host;
-        for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:@"Vena"]) {owner=w;break;}
+        for (NSWindow *w in NSApp.windows) if ([w.title isEqualToString:@"Harepath"]) {owner=w;break;}
         if (!owner) owner=NSApp.keyWindow?:NSApp.mainWindow;
         NSView *view=owner.contentView;
         if (!view) return ENODEV;
-        drops=[[VenaDrops alloc] initWithFrame:view.bounds];
+        measureButtons();
+        installMenus();
+        drops=[[HarepathDrops alloc] initWithFrame:view.bounds];
         drops.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         [drops registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         [view addSubview:drops];
-        NSEventMask mask=NSEventMaskRightMouseUp|NSEventMaskOtherMouseUp|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged;
+        NSEventMask mask=NSEventMaskRightMouseDown|NSEventMaskOtherMouseUp|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged|NSEventMaskSwipe;
         monitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent *e) {
-            if (e.window!=owner) return e;
-            if (e.type==NSEventTypeLeftMouseDown || e.type==NSEventTypeLeftMouseDragged) {lastDown=e;return e;}
-            if (e.type==NSEventTypeRightMouseUp) emit(202,e.locationInWindow,NO);
-            else if (e.type==NSEventTypeOtherMouseUp) emit(e.buttonNumber==2?203:e.buttonNumber==3?204:205,e.locationInWindow,NO);
-            return e;
+            return handlePointer(e);
         }];
         return 0;
     }
 }
-void vena_detach(void) {
+void harepath_detach(void) {
     if (monitor) [NSEvent removeMonitor:monitor];
     monitor=nil;lastDown=nil;
     [drops unregisterDraggedTypes];[drops removeFromSuperview];drops=nil;
-    incoming=nil;loaded=nil;handle=0;
+    incoming=nil;loaded=nil;handle=0;owner=nil;lights=0;uiZoom=1;menuState=0;
 }
-uint32_t vena_drag(const uint8_t *s,size_t n) {
+uint32_t harepath_drag(const uint8_t *s,size_t n) {
     @autoreleasepool {
         if (!lastDown || !drops || !([NSEvent pressedMouseButtons]&1)) return ECANCELED;
         NSMutableArray *items=[NSMutableArray array];
@@ -248,7 +307,7 @@ uint32_t vena_drag(const uint8_t *s,size_t n) {
         return 0;
     }
 }
-uint32_t vena_menu(const uint8_t *s,size_t n) {
+uint32_t harepath_menu(const uint8_t *s,size_t n) {
     @autoreleasepool {
         NSArray *items=urls(s,n);
         if (!items.count) return EINVAL;

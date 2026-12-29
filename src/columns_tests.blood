@@ -1,11 +1,11 @@
-namespace vena
+namespace harepath
 
 test "appearance fits at minimum height with both cache controls and the last action stays clickable" {
     provide { Native,ui.WindowHost } {
         let s=State {now_ms:1000,width:590.0,height:360.0}
         s.visit("fixture")
         assert accept(mut s,Reply {id:1,listing:sample()})
-        let sh=ui.Window.open(s.width,s.height,"Vena choices",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath choices",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -25,11 +25,20 @@ test "appearance fits at minimum height with both cache controls and the last ac
             let (row,height)=menu_size(choices,s.height)
             let top=std.num.min(s.pointer.menu_y,s.height-height-3.0)
             let y=top+height-4.0-row/2.0
+            if std.os.macos() {
+                send_input(mut s,sh,mut scene,ui.engine.EV_MOVE,415*16,y.to_i32()*16)
+                assert s.hover_note.contains("private app data") && !s.window.disk_settings
+            }
             click(mut s,sh,mut scene,415,y.to_i32())
             // The input handler only queues a request. No settings or OS
             // action is serviced in this isolated headless window.
             assert s.mode is .Browse
             if std.os.windows() {assert s.shortcut.toggle;s.shortcut.toggle=false}
+            else if std.os.macos() {
+                assert choices[choices.len()-1].act is .DiskSettings
+                assert s.window.disk_settings && !s.saved_tiles.clear && !s.resume.toggle
+                s.window.disk_settings=false
+            }
             else if enabled {assert s.saved_tiles.clear}
             else {assert s.resume.toggle}
         }
@@ -41,7 +50,7 @@ test "view button, appearance controls and the details menu work without the com
         let s=State {now_ms:1000}
         s.visit("fixture")
         assert accept(mut s,Reply {id:1,listing:sample()})
-        let sh=ui.Window.open(s.width,s.height,"Vena choices",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath choices",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)
@@ -91,7 +100,7 @@ test "details drag handles resize, cancel and move columns without sorting" {
         let s=State {now_ms:1000}
         s.visit("fixture")
         assert accept(mut s,Reply {id:1,listing:sample()})
-        let sh=ui.Window.open(s.width,s.height,"Vena columns",.Dark,.Headless {scale:.Scale1x})
+        let sh=ui.Window.open(s.width,s.height,"Harepath columns",.Dark,.Headless {scale:.Scale1x})
         defer sh.close()
         assert sh.is_open()
         let scene=ui.Scene.open<Msg>(512,s.width,s.height)

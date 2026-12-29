@@ -21,8 +21,8 @@ def measure(app, folder, size, workers, cache, stream=False):
     start = time.perf_counter_ns()
     run = subprocess.run(
         [app, folder, str(size), str(workers)], capture_output=True,
-        env={**os.environ, "VENA_BENCH_CACHE": str(cache) if cache else "off",
-             "VENA_BENCH_STREAM": "1" if stream else "0"},
+        env={**os.environ, "HAREPATH_BENCH_CACHE": str(cache) if cache else "off",
+             "HAREPATH_BENCH_STREAM": "1" if stream else "0"},
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=3600,
     )
     wall = (time.perf_counter_ns() - start) // 1000
@@ -85,7 +85,7 @@ def main():
         parser.error("Keep the CSV outside the media folder")
     args.csv.parent.mkdir(parents=True, exist_ok=True)
     groups = {}
-    with args.csv.open("x", newline="") as out, tempfile.TemporaryDirectory(prefix="vena-tiles-") as tmp:
+    with args.csv.open("x", newline="") as out, tempfile.TemporaryDirectory(prefix="harepath-tiles-") as tmp:
         for index in range(1, args.runs+1):
             values = measure(app, folder, args.size, args.workers, Path(tmp) if args.save else None, args.stream)
             mode = "off" if not args.save else ("empty" if index == 1 else "repeat")

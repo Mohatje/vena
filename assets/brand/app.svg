@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Harepath · Bend</title>
+<defs>
+    <linearGradient id="face" x1="0" x2="0.28" y1="0" y2="1">
+      <stop stop-color="#29282b"/>
+<stop offset="0.49" stop-color="#1b1b1f"/>
+<stop offset="1" stop-color="#111113"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".26"/>
+<stop offset=".55" stop-color="#fff" stop-opacity=".13"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".075"/>
+    </linearGradient>
+</defs>
+    <rect x="16.0" y="16.0" width="992.0" height="992.0" rx="216.256" fill="url(#face)"/>
+    <rect x="21.248" y="21.248" width="981.504" height="981.504" rx="211.008" fill="none" stroke="url(#rim)" stroke-width="10.496"/>
+    <g transform="translate(113.94983759555078 128.99499782135075) scale(8.009063180827887)">
+<path fill="#ff6657" fill-rule="evenodd" d="M5.2 95 Q0 62.7 28 47.1 C15 39.9 10.1 26.4 13.2 6.4 C33.4 14.4 40.1 33 40.1 43.9 Q44 43.2 48.5 43.8 C46.3 24.3 57 11.6 69.1 3.2 C74 24.3 67.7 37.6 60 46 Q72 49.4 82 59.9 C43.6 60 21.3 69.1 32.6 80.5 C40.9 88.8 25.6 92.4 18.8 95 Z"/>
+<path fill="#ff6657" fill-rule="evenodd" d="M58.2 95 C74.3 83.3 24.1 80.5 52.3 69.9 Q66.8 64.5 85.5 64 Q97 77.8 94.6 95 Z"/>
+</g>
+</svg>

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Documentation only. Input runs through the normal Blood event handlers.
 // Launch from showcase.py, which creates real disposable folders and captures
@@ -264,7 +264,7 @@ fn showcase_step(mut s:State,sh:ui.Window,mut scene:ui.Scene<Msg>,name:str,i:u64
             if s.launch!=sys_path(9,join("Orbit","Frames")) || s.pane_count()!=2 ||
                 s.active().path!=s.launch || s.active().marked.len()!=4 ||
                 s.tabs[0].panes[1].path!=sys_path(9,join("Orbit","Selects")) ||
-                Native.is_file(sys_path(9,".vena-demo"))==0 {return false}
+                Native.is_file(sys_path(9,".harepath-demo"))==0 {return false}
             demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_F5,2)
         } else if i==23 {demo_key(mut s,sh,mut scene,ui.engine.HOST_KEY_SPACE)}
         else if i==24 {demo_text(mut s,sh,mut scene,"k")}

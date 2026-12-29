@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // A standalone driver linked to the actual model and worker code in either
 // checkout. A single-threaded queue lets the caller time the completed action

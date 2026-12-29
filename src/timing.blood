@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Diagnostic-only. A synchronous GPU readback includes rendering as well as dispatch,
 // filtering and layout. Each result comes from a fresh process and window.

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only paint the abbreviated text. File commands and selection always use
 // Entry.name, including the complete relative path for a search result.

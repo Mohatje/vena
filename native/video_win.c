@@ -37,11 +37,11 @@ static BOOL CALLBACK initialize(PINIT_ONCE state,void *arg,void **result) {
 }
 
 // Called after the inspector and all thumbnail workers have joined.
-#ifdef VENA_VIDEO_PACK
+#ifdef HAREPATH_VIDEO_PACK
 static void close_pack(void);
 #endif
 void video_close(void) {
-#ifdef VENA_VIDEO_PACK
+#ifdef HAREPATH_VIDEO_PACK
     close_pack();
 #endif
     if (available) { stop_frames(); shutdown_mf(); }
@@ -56,7 +56,7 @@ static uint8_t clamp8(int x) { return x<0 ? 0 : x>255 ? 255 : (uint8_t)x; }
 // Convert only the output pixels. The NV12 buffer can include padding around
 // the visible area. Validate both planes and all crop bounds before reading.
 static int reduce_nv12(const BYTE *data,DWORD size,UINT32 stride,IMFMediaType *actual,UINT64 native,
-                       UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
+                       UINT32 edge,uint8_t *out,HarepathFileInfo *meta) {
     GUID format;
     UINT64 dims=0;
     if (FAILED(IMFMediaType_GetGUID(actual,&MF_MT_SUBTYPE,&format)) ||
@@ -115,7 +115,7 @@ static int reduce_nv12(const BYTE *data,DWORD size,UINT32 stride,IMFMediaType *a
 // out and back even when a thumbnail only touches a small sample of them.
 // Use the generic lock for layouts where either plane offset is ambiguous.
 static int from_buffer(IMFMediaBuffer *buffer,IMFMediaType *actual,UINT64 dims,UINT32 edge,
-                       uint8_t *out,VenaFileInfo *meta) {
+                       uint8_t *out,HarepathFileInfo *meta) {
     IMF2DBuffer2 *frame=NULL;
     BYTE *data=NULL;
     DWORD size=0;
@@ -160,7 +160,7 @@ static void thumbnail_mode(IMFSourceReader *reader, DWORD id) {
 
 // Some phone clips and exports open on a black frame. Try one bounded
 // seek in that case, keeping the original if the source cannot seek.
-static int dark_frame(const uint8_t *rgba,const VenaFileInfo *meta) {
+static int dark_frame(const uint8_t *rgba,const HarepathFileInfo *meta) {
     unsigned area=(unsigned)(meta->bytes*meta->stamp);
     if (!area) return 0;
     for (unsigned i=0;i<area;i+=1+area/100) {
@@ -170,7 +170,7 @@ static int dark_frame(const uint8_t *rgba,const VenaFileInfo *meta) {
     return 1;
 }
 
-static int try_later(IMFSourceReader *reader,const uint8_t *rgba,VenaFileInfo *meta) {
+static int try_later(IMFSourceReader *reader,const uint8_t *rgba,HarepathFileInfo *meta) {
     if (!dark_frame(rgba,meta)) return 0;
     PROPVARIANT length={0};
     HRESULT hr=IMFSourceReader_GetPresentationAttribute(reader,MF_SOURCE_READER_MEDIASOURCE,
@@ -257,17 +257,17 @@ static unsigned decoder_cost(UINT32 pixels,ULONGLONG available_gib) {
     return pixels<=1280*720 && available_gib>=6 ? 2 : 3;
 }
 
-#ifdef VENA_VIDEO_PACK
+#ifdef HAREPATH_VIDEO_PACK
 #include "video_pack_win.h"
 #endif
 
 // Open a checked local file as raw bytes. Do not feed user paths to a URL
 // resolver. The quick path handles H.264 in ISO-BMFF files only.
-int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,VenaFileInfo *meta) {
+int video_frame(const wchar_t *path,UINT32 edge,uint8_t *out,HarepathFileInfo *meta) {
     const wchar_t *suffix=wcsrchr(path,L'.');
     if (!suffix || (_wcsicmp(suffix,L".mp4") && _wcsicmp(suffix,L".m4v") && _wcsicmp(suffix,L".mov"))) return 0;
     if (!edge || edge>768) return 0;
-#ifdef VENA_VIDEO_PACK
+#ifdef HAREPATH_VIDEO_PACK
     if (read_pack(path,edge,out,meta)) return 1;
 #endif
     if (!InitOnceExecuteOnce(&once,initialize,NULL,NULL) || !available) return 0;

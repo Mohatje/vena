@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 @derive(Copy)
 struct HeaderDrag {
@@ -21,7 +21,19 @@ struct Divider {
     last:u64 = PANE_LIMIT
     time:u64 = 0
 }
+// A precision device sends many sub-row deltas, including a momentum tail.
+// Retain the fraction only while scrolling the same pane or control.
+@derive(Copy)
+struct WheelTravel {
+    tab:u64 = 0
+    target:u64 = 0
+    snapshot:u64 = 0
+    distance:i64 = 0
+    unit:i64 = 0
+    last:u64 = 0
+}
 struct Pointer {
+    wheel:WheelTravel = WheelTravel {}
     divider:Divider = Divider {}
     band:Marquee = Marquee {}
     before:Set<u64> = Set.new()
@@ -199,7 +211,7 @@ fn desktop_event(mut s:State,e:ui.engine.HostEvent) {
     let m=pane_layout(s,s.tabs[t].panes[side],side)
     s.pointer_x=x
     s.pointer_y=y
-    if e.kind==203 && y<TOP {
+    if e.kind==203 && y<title_height(s) {
         if tab_at(s,m,x) is .Some(index) {s.close_tab(index)}
         return
     }

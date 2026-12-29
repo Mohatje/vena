@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 const CAPTION_BUTTON:f32=43.0
 const CAPTION_EVENT:u32=212
@@ -14,8 +14,19 @@ struct WindowBar {
     right:i32 = -1
     logo:i32 = -1
     scale:u64 = 0
+    // AppKit places the three window controls in screen points. Blood lays
+    // out the rest of the bar in zoomed logical points, even on Retina.
+    lights_w:f32 = 0.0
+    lights_h:f32 = 0.0
+    disk_settings:bool = false
 }
-fn tab_start(m:Layout) -> f32 {if m.side>0.0 {m.side+EDGE} else {26.0}}
+fn title_height(s:State) -> f32 {
+    std.num.max(TOP,s.window.lights_h*100.0/s.window.applied.to_f32())
+}
+fn tab_start(s:State,m:Layout) -> f32 {
+    let left=s.window.lights_w*100.0/s.window.applied.to_f32()
+    std.num.max(m.side+EDGE,left+26.0)
+}
 // The standard Linux UI font needs a wider label beside the Ctrl P keycap.
 // Share the allocation with the tab layout and native hit testing.
 fn command_width() -> f32 {if std.os.windows() || std.os.macos() {126.0} else {146.0}}
@@ -26,22 +37,39 @@ fn tool_reserve(s:State) -> f32 {
 fn tab_space(s:State,m:Layout) -> f32 {
     // Keep an empty stretch for dragging even when tabs overflow.
     let reserve=if s.window.custom {92.0f32} else {72.0f32}
-    std.num.max(98.0f32,s.width-tab_start(m)-tool_reserve(s)-reserve)
+    std.num.max(98.0f32,s.width-tab_start(s,m)-tool_reserve(s)-reserve)
 }
 fn tab_at(s:State,m:Layout,x:f32) -> Option<u64> {
-    let start=tab_start(m)
+    let start=tab_start(s,m)
     if x<start {return .None}
     let cap=tab_capacity(s,m)
     let first=if s.tab<cap {0u64} else {s.tab+1-cap}
     let index=((x-start)/(tab_width(s,m)+2.0)).to_u64()
-    if index<cap && first+index<s.tabs.len() {.Some(first+index)} else {.None}
+    if index<cap && first+index<s.tabs.len() && x-start-index.to_f32()*(tab_width(s,m)+2.0)<tab_width(s,m) {
+        .Some(first+index)
+    } else {.None}
 }
 fn sync_caption(mut s:State) needs {Native} {
+    if std.os.macos() {
+        let flags=if s.mode is .Browse {1u32} else {0u32}
+        if s.bar {flags|=2}
+        if s.preview_on() {flags|=4}
+        if s.hidden {flags|=8}
+        if s.split() {flags|=16}
+        if s.mode is .Browse && s.active().cursor<s.active().rows.len() && !s.active().leaving() {flags|=32}
+        if s.mode is .Path | .Search | .Filter | .Find | .NewFile | .NewDir | .Rename | .Palette | .Tabs | .Folders {flags|=64}
+        let bounds=Native.mac_bar(flags,s.window.applied.to_u32())
+        if bounds!=0 {
+            s.window.lights_w=(bounds>>32).to_f32()
+            s.window.lights_h=(bounds&0xffffffff).to_f32()
+        }
+        return
+    }
     if !s.window.custom {return}
     let m=layout(s,false)
     let count=std.num.min(s.tabs.len(),tab_capacity(s,m))
     let overflow=if s.tabs.len()>count {53.0f32} else {0.0f32}
-    let last=tab_start(m)+(tab_width(s,m)+2.0)*count.to_f32()+25.0+overflow
+    let last=tab_start(s,m)+(tab_width(s,m)+2.0)*count.to_f32()+25.0+overflow
     let left=(last*16.0).to_i32()
     let right=((tool_reserve(s)+2.0)*16.0).to_i32()
     let logo=if m.side>0.0 {((m.side-34.0)*16.0).to_i32()} else {0i32}
@@ -114,6 +142,9 @@ fn zoom_window(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>) needs {ui.W
         s.say("Zoom is unavailable on this display",true)
         return
     }
+    // Blood zooms AppKit document windows in place. Reapply the logical
+    // minimum so a subsequent resize can't clip the right or bottom edge.
+    if std.os.macos() {let _=sh.set_min_size(590.0,360.0)}
     s.window.applied=s.zoom
     let e=ui.engine.HostEvent {kind:ui.engine.EV_RESIZE,mods:0,a:(w*16).to_i32(),b:(h*16).to_i32(),t_ns:std.perf.now_ns()}
     route(mut s,sh,mut scene,e)

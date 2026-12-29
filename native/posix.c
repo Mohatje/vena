@@ -57,7 +57,7 @@ static int xdg_place(uint32_t what,char *out) {
     fclose(f);return ok;
 }
 #endif
-uint64_t vena_path(uint32_t key,const uint8_t *s,size_t n,uint8_t *out,size_t cap) {
+uint64_t harepath_path(uint32_t key,const uint8_t *s,size_t n,uint8_t *out,size_t cap) {
     static const char *names[]={"","Desktop","Downloads","Documents","Pictures","Music",
 #ifdef __APPLE__
         "Movies","Library/Application Support"
@@ -101,7 +101,7 @@ uint64_t vena_path(uint32_t key,const uint8_t *s,size_t n,uint8_t *out,size_t ca
     }
     free(path);return emit_string(buf,out,cap);
 }
-uint64_t vena_workspace_lock(const uint8_t *s,size_t n) {
+uint64_t harepath_workspace_lock(const uint8_t *s,size_t n) {
     char *path=posix_path(s,n);
     if (!path) return 0;
     int fd=open(path,O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
@@ -113,15 +113,15 @@ uint64_t vena_workspace_lock(const uint8_t *s,size_t n) {
     }
     return (uint64_t)fd+1;
 }
-void vena_workspace_unlock(uint64_t handle) {
+void harepath_workspace_unlock(uint64_t handle) {
     if (handle) close((int)(handle-1));
 }
 
-uint64_t vena_error(uint32_t code,uint8_t *out,size_t cap) {
+uint64_t harepath_error(uint32_t code,uint8_t *out,size_t cap) {
     return emit_string(strerror((int)code),out,cap);
 }
-uint32_t vena_drives(void) {return 0;}
-uint64_t vena_local(uint64_t stamp) {
+uint32_t harepath_drives(void) {return 0;}
+uint64_t harepath_local(uint64_t stamp) {
     time_t ts=(time_t)(stamp/1000000000);
     struct tm t;
     if (!localtime_r(&ts,&t)) return 0;
@@ -138,13 +138,13 @@ static uint64_t stamp(const struct stat *st) {
 static uint32_t flags_from(const struct stat *st) {
     return S_ISDIR(st->st_mode)?VF_DIR:S_ISREG(st->st_mode)?0:VF_LINK;
 }
-uint64_t vena_dir_open(const uint8_t *s,size_t n,VenaFileInfo *meta) {
+uint64_t harepath_dir_open(const uint8_t *s,size_t n,HarepathFileInfo *meta) {
     char *path=posix_path(s,n);
     DIR *d=path?opendir(path):NULL;
     if (!d) meta->error=errno;
     free(path);return (uintptr_t)d;
 }
-uint64_t vena_dir_next(uint64_t ref,VenaFileInfo *meta,uint8_t *out,size_t cap) {
+uint64_t harepath_dir_next(uint64_t ref,HarepathFileInfo *meta,uint8_t *out,size_t cap) {
     DIR *dir=(DIR*)(uintptr_t)ref;
     for (;;) {
         errno=0;
@@ -177,13 +177,13 @@ uint64_t vena_dir_next(uint64_t ref,VenaFileInfo *meta,uint8_t *out,size_t cap) 
         return size;
     }
 }
-void vena_dir_close(uint64_t ref) {if (ref) closedir((DIR*)(uintptr_t)ref);}
-uint32_t vena_is_file(const uint8_t *s,size_t n) {
+void harepath_dir_close(uint64_t ref) {if (ref) closedir((DIR*)(uintptr_t)ref);}
+uint32_t harepath_is_file(const uint8_t *s,size_t n) {
     char *path=posix_path(s,n);struct stat st;
     int yes=path && !stat(path,&st) && S_ISREG(st.st_mode);
     free(path);return yes;
 }
-uint64_t vena_read_at(const uint8_t *s,size_t n,uint64_t offset,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+uint64_t harepath_read_at(const uint8_t *s,size_t n,uint64_t offset,uint8_t *out,size_t cap,HarepathFileInfo *meta) {
     char *path=posix_path(s,n);
     int fd=path?open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK):-1;
     if (fd<0) meta->error=errno;
@@ -204,10 +204,10 @@ uint64_t vena_read_at(const uint8_t *s,size_t n,uint64_t offset,uint8_t *out,siz
     }
     close(fd);return done;
 }
-uint64_t vena_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
-    return vena_read_at(s,n,0,out,cap,meta);
+uint64_t harepath_read(const uint8_t *s,size_t n,uint8_t *out,size_t cap,HarepathFileInfo *meta) {
+    return harepath_read_at(s,n,0,out,cap,meta);
 }
-void vena_identify(const uint8_t *s,size_t n,FileStatus *status) {
+void harepath_identify(const uint8_t *s,size_t n,FileStatus *status) {
     char *path=posix_path(s,n);struct stat st;
     if (!path || lstat(path,&st)!=0) status->error=errno;
     else {
@@ -219,7 +219,7 @@ void vena_identify(const uint8_t *s,size_t n,FileStatus *status) {
     }
     free(path);
 }
-uint32_t vena_create(const uint8_t *s,size_t n,uint32_t folder) {
+uint32_t harepath_create(const uint8_t *s,size_t n,uint32_t folder) {
     char *path=posix_path(s,n);
     if (!path) return errno;
     int error=0;
@@ -237,12 +237,12 @@ uint32_t rename_exclusive(const char *a,const char *b) {
     return syscall(SYS_renameat2,AT_FDCWD,a,AT_FDCWD,b,RENAME_NOREPLACE)?errno:0;
 #endif
 }
-uint32_t vena_move(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
+uint32_t harepath_move(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
     char *from=posix_path(a,na),*to=posix_path(b,nb);
     uint32_t code=from&&to?rename_exclusive(from,to):EINVAL;
     free(from);free(to);return code;
 }
-uint32_t vena_nested(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
+uint32_t harepath_nested(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
     char *from=posix_path(a,na),*to=posix_path(b,nb);
     char one[PATH_MAX],two[PATH_MAX];
     int ok=from&&to&&realpath(from,one)&&realpath(to,two);
@@ -261,14 +261,14 @@ uint32_t vena_nested(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
     return 0;
 }
 
-uint32_t vena_copy(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
+uint32_t harepath_copy(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
     char *from=posix_path(a,na),*to=posix_path(b,nb);
     int src=-1,dst=-1,code=0;
     struct stat input,created,now;
     uint8_t *buffer=NULL;
     uint64_t copied=0;
     if (!from || !to) {code=EINVAL;goto finish;}
-    if (vena_stopped()) {code=ECANCELED;goto finish;}
+    if (harepath_stopped()) {code=ECANCELED;goto finish;}
     src=open(from,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
     if (src<0 || fstat(src,&input)) {code=errno;goto finish;}
     if (!S_ISREG(input.st_mode)) {code=ENOTSUP;goto finish;}
@@ -277,7 +277,7 @@ uint32_t vena_copy(const uint8_t *a,size_t na,const uint8_t *b,size_t nb) {
     buffer=malloc(512*1024);
     if (!buffer) {code=ENOMEM;goto finish;}
     for (;;) {
-        if (vena_stopped()) {code=ECANCELED;break;}
+        if (harepath_stopped()) {code=ECANCELED;break;}
         ssize_t got=read(src,buffer,512*1024);
         if (got<0 && errno==EINTR) continue;
         if (got<0) {code=errno;break;}
@@ -311,11 +311,11 @@ finish:
 }
 
 typedef struct { int events,fd; } Watch;
-uint64_t vena_watch_tree(const uint8_t *s,size_t n,FileStatus *before) {
+uint64_t harepath_watch_tree(const uint8_t *s,size_t n,FileStatus *before) {
     (void)s;(void)n;(void)before;
     return 0;
 }
-uint64_t vena_watch(const uint8_t *s,size_t n) {
+uint64_t harepath_watch(const uint8_t *s,size_t n) {
     char *path=posix_path(s,n);
     if (!path) return 0;
     Watch *w=malloc(sizeof(*w));
@@ -344,11 +344,11 @@ uint64_t vena_watch(const uint8_t *s,size_t n) {
     }
     return (uintptr_t)w;
 }
-int32_t vena_watch_descriptor(uint64_t ref) {
+int32_t harepath_watch_descriptor(uint64_t ref) {
     Watch *w=(Watch*)(uintptr_t)ref;
     return w?w->events:-1;
 }
-uint32_t vena_changed(uint64_t ref) {
+uint32_t harepath_changed(uint64_t ref) {
     Watch *w=(Watch*)(uintptr_t)ref;
 #ifdef __APPLE__
     struct kevent e;struct timespec zero={0};
@@ -375,7 +375,7 @@ uint32_t vena_changed(uint64_t ref) {
     return changed;
 #endif
 }
-void vena_unwatch(uint64_t ref) {
+void harepath_unwatch(uint64_t ref) {
     Watch *w=(Watch*)(uintptr_t)ref;
     if (!w) return;
     close(w->events);
@@ -385,27 +385,33 @@ void vena_unwatch(uint64_t ref) {
     free(w);
 }
 
-void vena_software(uint32_t enable) {(void)enable;}
-uint32_t vena_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int32_t button,uint32_t zoom) {
+void harepath_software(uint32_t enable) {(void)enable;}
+uint32_t harepath_caption(int32_t left,int32_t right,int32_t logo,int32_t height,int32_t button,uint32_t zoom) {
     (void)left;(void)right;(void)logo;(void)height;(void)button;(void)zoom;
     return 0;
 }
-uint32_t vena_win_e(uint32_t action) {return action==0?0:ENOSYS;}
-uint64_t vena_client_span(uint32_t zoom) {(void)zoom;return 0;}
-void vena_window_action(uint32_t action) {(void)action;}
-uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
+uint32_t harepath_win_e(uint32_t action) {return action==0?0:ENOSYS;}
+#ifndef __APPLE__
+uint64_t harepath_mac_bar(uint32_t state,uint32_t zoom) {(void)state;(void)zoom;return 0;}
+uint32_t harepath_disk_settings(void) {return ENOTSUP;}
+#endif
+uint64_t harepath_client_span(uint32_t zoom) {(void)zoom;return 0;}
+void harepath_window_action(uint32_t action) {(void)action;}
+#ifndef __APPLE__
+uint64_t harepath_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
                       uint32_t flags,int32_t x,int32_t y) {
     (void)s;(void)n;(void)labels;(void)length;(void)flags;(void)x;(void)y;
     return (uint64_t)ENOTSUP<<32;
 }
+#endif
 
 // The portable scaled decoder lives in Blood. A zero result selects it.
-uint32_t vena_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
+uint32_t harepath_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
                    uint32_t w,uint32_t h,uint8_t *out,size_t cap) {
     (void)data;(void)len;(void)sw;(void)sh;(void)w;(void)h;(void)out;(void)cap;
     return 0;
 }
 
-uint32_t vena_file_icon(const uint8_t *s,size_t n,uint32_t edge,uint8_t *out,size_t cap) {
+uint32_t harepath_file_icon(const uint8_t *s,size_t n,uint32_t edge,uint8_t *out,size_t cap) {
     (void)s;(void)n;(void)edge;(void)out;(void)cap;return 0;
 }

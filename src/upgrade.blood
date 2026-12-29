@@ -1,0 +1,57 @@
+namespace harepath
+
+// The Vena MSI kept program files next to settings. Never rename that
+// directory or copy its contents wholesale. Only import a recognized
+// profile into a new one. Native.copy_file refuses to replace a file.
+fn import_profile(base:str) -> bool needs {Native} {
+    if root_len(base)==0 {return false}
+    let old=join(base,"Vena")
+    let dir=join(base,"Harepath")
+    let prev=status_of(old)
+    if prev.error!=0 || prev.flags!=1 {return false}
+    let folder=status_of(dir)
+    let fresh=missing(folder.error)
+    let dest=join(dir,"workspace.json")
+    let settings_path=join(dir,"settings.json")
+    if !fresh {
+        if folder.error!=0 || folder.flags!=1 {return false}
+        if !missing(status_of(dest).error) || !missing(status_of(settings_path).error) {return false}
+    }
+    let prefs=join(old,"settings.json")
+    let layout=join(old,"workspace.json")
+    let before=status_of(prefs)
+    let has_settings=!missing(before.error)
+    if has_settings && read_preferences(prefs,before).version!=1 {return false}
+    // A user can save a workspace without ever changing a preference.
+    let doc=read_workspace(layout)
+    let has_workspace=doc.valid() && !doc.tabs.is_empty()
+    if !has_settings && !has_workspace {return false}
+    if fresh && Native.create(dir,1)!=0 {return false}
+    if has_settings && Native.copy_file(prefs,settings_path)!=0 {return false}
+    if has_workspace {let _=Native.copy_file(layout,dest)}
+    has_settings
+}
+
+// Reuse the optional, bounded thumbnail store without copying up to a GiB
+// during launch. Skip unknown files and unsupported or busy filesystems.
+// Native.relocate is a same-volume, no-replace rename on all three platforms.
+fn import_thumbnails(dir:str) needs {Native} {
+    if root_len(dir)==0 || dir.starts_with("\\\\") {return}
+    let old=join(parent(dir),"Vena")
+    let folder=status_of(old)
+    if folder.error!=0 || folder.flags!=1 {return}
+    let file=join(old,"thumbnails-v1.bin")
+    let info=status_of(file)
+    if info.flags!=0 || info.error!=0 || info.bytes<32 {return}
+    let header=std.buf.filled<u8>(8,0)
+    let meta=Meta {}
+    if Native.read(file,mut std.buf.slice_u8_mut(mut header,0,8),mut meta)!=8 || meta.error!=0 {return}
+    // Little-endian MAGIC in native/tile_store.c.
+    let magic=[86u8,78u8,84u8,73u8,76u8,69u8,83u8,1u8]
+    for i in 0..8u64 {if header[i]!=magic[i] {return}}
+    let now=status_of(dir)
+    if missing(now.error) {
+        if Native.create(dir,1)!=0 {return}
+    } else if now.error!=0 || now.flags!=1 {return}
+    let _=Native.relocate(file,join(dir,"thumbnails-v1.bin"))
+}

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 test "natural ordering and zeroes" {
     assert natural("file2", "file10") is .Less
     assert natural("002", "2") is .Greater

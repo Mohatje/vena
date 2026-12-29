@@ -2,14 +2,14 @@
 // as an RTV rectangle clear. Leave shadow, antialiasing and blending to the
 // original shader. Draws and clears stay in the original stacking order.
 // Input channels and bitmap sizes are finite, non-negative binary16 values.
-static float vena_linear(uint16_t h) {
+static float harepath_linear(uint16_t h) {
     if (h<1024) return h*(1.0f/16777216.0f);
     uint32_t v=((uint32_t)h<<13)+(112u<<23);
     float f;
     memcpy(&f,&v,4);
     return f;
 }
-static bool vena_opaque_rect(UiGpu *g,const QuadInst *q,uint32_t nc,D3D12_RECT *r,float fill[4]) {
+static bool harepath_opaque_rect(UiGpu *g,const QuadInst *q,uint32_t nc,D3D12_RECT *r,float fill[4]) {
     // Small fills also pay for themselves on the software adapter.
     if(q->kind!=0 || q->rect[2]*q->rect[3]<(g->shared->is_warp ? 80.0f : 4096.0f)) return false;
     uint16_t color[4];uint64_t radii,shadow,border;
@@ -45,46 +45,46 @@ static bool vena_opaque_rect(UiGpu *g,const QuadInst *q,uint32_t nc,D3D12_RECT *
         x!=(q->rect[0]+q->rect[2])*scale || y!=(q->rect[1]+q->rect[3])*scale ||
         x-l<=2*scale || y-t<=2*scale))return false;
     *r=(D3D12_RECT){(LONG)l,(LONG)t,(LONG)x,(LONG)y};
-    for(int k=0;k<4;k++)fill[k]=vena_linear(color[k]);
+    for(int k=0;k<4;k++)fill[k]=harepath_linear(color[k]);
     return true;
 }
-static bool vena_border(const QuadInst *q) {
+static bool harepath_border(const QuadInst *q) {
     uint16_t width;
     memcpy(&width,&q->border,2);
     return width!=0;
 }
-static bool vena_screen(UiGpu *g,D3D12_RECT r) {
+static bool harepath_screen(UiGpu *g,D3D12_RECT r) {
     return r.left==0 && r.top==0 && r.right==(LONG)g->px_w && r.bottom==(LONG)g->px_h;
 }
-static bool vena_full_clear(UiGpu *g,unsigned count,unsigned clips) {
+static bool harepath_full_clear(UiGpu *g,unsigned count,unsigned clips) {
     D3D12_RECT r;
     float fill[4];
-    return count && ui_draw_band(g->quads[0].flags)==0 && !vena_border(&g->quads[0]) &&
-        vena_opaque_rect(g,&g->quads[0],clips,&r,fill) && vena_screen(g,r);
+    return count && ui_draw_band(g->quads[0].flags)==0 && !harepath_border(&g->quads[0]) &&
+        harepath_opaque_rect(g,&g->quads[0],clips,&r,fill) && harepath_screen(g,r);
 }
-static void vena_clear_rect(UiGpu *g,ID3D12GraphicsCommandList *cmd,const QuadInst *q,D3D12_RECT r,float fill[4]) {
-    if (vena_border(q)) {
+static void harepath_clear_rect(UiGpu *g,ID3D12GraphicsCommandList *cmd,const QuadInst *q,D3D12_RECT r,float fill[4]) {
+    if (harepath_border(q)) {
         uint16_t edge[4];
         float ink[4];
         memcpy(edge,&q->second_ink,8);
-        for(int k=0;k<4;k++) ink[k]=vena_linear(edge[k]);
+        for(int k=0;k<4;k++) ink[k]=harepath_linear(edge[k]);
         LONG s=(LONG)g->scale;
         D3D12_RECT inner={r.left+s,r.top+s,r.right-s,r.bottom-s};
         D3D12_RECT bars[4]={
             {r.left,r.top,r.right,inner.top},{r.left,inner.bottom,r.right,r.bottom},
             {r.left,inner.top,inner.left,inner.bottom},{inner.right,inner.top,r.right,inner.bottom}
         };
-        ID3D12GraphicsCommandList_ClearRenderTargetView(cmd,g->vena_target,ink,4,bars);
+        ID3D12GraphicsCommandList_ClearRenderTargetView(cmd,g->harepath_target,ink,4,bars);
         r=inner;
     }
-    if (vena_screen(g,r)) ID3D12GraphicsCommandList_ClearRenderTargetView(cmd,g->vena_target,fill,0,NULL);
-    else ID3D12GraphicsCommandList_ClearRenderTargetView(cmd,g->vena_target,fill,1,&r);
+    if (harepath_screen(g,r)) ID3D12GraphicsCommandList_ClearRenderTargetView(cmd,g->harepath_target,fill,0,NULL);
+    else ID3D12GraphicsCommandList_ClearRenderTargetView(cmd,g->harepath_target,fill,1,&r);
 }
 
 // WARP shades glyph by glyph. When every sample is inside an unrounded
 // clip, the shader would multiply by one. Keep the two polarity bits,
 // and leave all feathered, fractional-edge or partly clipped runs alone.
-static void vena_glyph_clips(UiGpu *g, uint32_t count, uint32_t clips) {
+static void harepath_glyph_clips(UiGpu *g, uint32_t count, uint32_t clips) {
     if (clips>0xffffu || !clips) return;
     const float scale=g->scale;
     for (uint32_t i=0;i<count;i++) {
@@ -100,8 +100,8 @@ static void vena_glyph_clips(UiGpu *g, uint32_t count, uint32_t clips) {
         memcpy(span,&ink->size,4);
         float x=ink->pos[0], y=ink->pos[1];
         if (floorf(x)>=c->rect[0]*scale && floorf(y)>=c->rect[1]*scale &&
-            ceilf(x)+vena_linear(span[0])<=(c->rect[0]+c->rect[2])*scale &&
-            ceilf(y)+vena_linear(span[1])<=(c->rect[1]+c->rect[3])*scale)
+            ceilf(x)+harepath_linear(span[0])<=(c->rect[0]+c->rect[2])*scale &&
+            ceilf(y)+harepath_linear(span[1])<=(c->rect[1]+c->rect[3])*scale)
             ink->clip_ix|=0xffffu;
     }
 }

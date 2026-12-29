@@ -71,7 +71,7 @@ def make_pack(prefix, dest):
     verify(headers, NV_SHA)
     licenses = prefix.parent / "source" / RELEASE
     if not dest.resolve().is_relative_to(dest.parent.resolve()):
-        raise SystemExit("Choose an output without a redirected VenaVideo directory")
+        raise SystemExit("Choose an output without a redirected HarepathVideo directory")
     dest.mkdir(exist_ok=True, parents=True)
     source = dest / "Source"
     source.mkdir(exist_ok=True)
@@ -114,7 +114,7 @@ def make_pack(prefix, dest):
         (source / file).parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / file, source / file)
     (dest / "README.txt").write_text(
-        "Vena uses libraries from the FFmpeg project under the GNU LGPL version 2.1 or later.\n"
+        "Harepath uses libraries from the FFmpeg project under the GNU LGPL version 2.1 or later.\n"
         "FFmpeg 9.1 is copyright the FFmpeg developers. https://ffmpeg.org/\n"
         "The three FFmpeg DLLs are unmodified builds. You can replace these DLLs with\n"
         "compatible builds or remove this directory to use the Windows decoder.\n"
@@ -122,16 +122,16 @@ def make_pack(prefix, dest):
         "NVDEC support uses the MIT-licensed nv-codec-headers from the FFmpeg project.\n"
         "The Source file named " + NV_HEADERS + "\n"
         "is their original tar.gz archive. No NVIDIA driver or CUDA toolkit is included.\n"
-        "Set VENA_VIDEO_CPU=1 before launch to disable GPU video decoding.\n"
+        "Set HAREPATH_VIDEO_CPU=1 before launch to disable GPU video decoding.\n"
         "Source includes the complete upstream archive, configure flags, build scripts\n"
         "and the MIT-licensed adapter. To reproduce it in a fresh directory, with\n"
         "Python 3, Git for Windows, Clang with the NVPTX target and the Windows SDK on the build machine,\n"
         "run the following commands in Source. The first uses local tools in out/.\n"
         "  python scripts/video_pack.py --prepare\n"
-        "  python scripts/video_pack.py --prefix out/video-codec/ffmpeg-install --output out/Vena.exe\n",
+        "  python scripts/video_pack.py --prefix out/video-codec/ffmpeg-install --output out/Harepath.exe\n",
         encoding="utf-8")
     with tempfile.TemporaryDirectory(dir=dest) as work:
-        adapter = Path(work) / "VenaVideo.dll"
+        adapter = Path(work) / "HarepathVideo.dll"
         # Clang can emit the small, original sampler directly. Its source
         # only uses arithmetic and compiler intrinsics, no CUDA toolkit.
         cc = os.environ.get("BLOOD_CC", "clang.exe")
@@ -161,6 +161,6 @@ if __name__ == "__main__":
     if options.prepare:
         prepare(ROOT / "out/video-codec")
     elif options.output:
-        make_pack(options.prefix.resolve(), options.output.resolve().parent / "VenaVideo")
+        make_pack(options.prefix.resolve(), options.output.resolve().parent / "HarepathVideo")
     else:
         parser.error("--prefix requires --output")

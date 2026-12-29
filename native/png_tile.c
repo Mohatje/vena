@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__x86_64__) && !defined(VENA_PNG_PORTABLE)
+#if defined(__x86_64__) && !defined(HAREPATH_PNG_PORTABLE)
 #include <emmintrin.h>
 #define PNG_SSE2 1
 #endif
@@ -443,7 +443,7 @@ static int inflate_tile(Tile *t,const uint8_t *z,size_t n) {
     return 0;
 }
 
-uint32_t vena_png_tile(const uint8_t *z,size_t n,uint32_t sw,uint32_t sh,uint32_t channels,
+uint32_t harepath_png_tile(const uint8_t *z,size_t n,uint32_t sw,uint32_t sh,uint32_t channels,
                        uint32_t w,uint32_t h,uint8_t *out,size_t cap) {
     if (!z || n<8 || n>4u*1024*1024 || !out || !w || !h || !sw || !sh ||
         w>SIDE || h>SIDE || w>sw || h>sh || cap<4u*w*h ||

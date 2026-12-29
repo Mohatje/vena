@@ -1,7 +1,7 @@
-namespace vena
+namespace harepath
 
-// Only an explicit context request opens the Windows shell. The toolbar
-// actions and the portable menu remain available without shell integration.
+// Only an explicit context request goes to the desktop. Keep the toolbar
+// actions and the portable menu available without shell integration.
 struct Popup {
     kind:MenuTarget = .Item
     path:str = ""
@@ -30,7 +30,8 @@ priv fn request_context(mut s:State,kind:MenuTarget,keyboard:bool,extended:bool=
         let p=s.active()
         if p.cursor<p.rows.len() && p.row(p.cursor).folder() && p.marked.len()<=1 {s.popup.path=p.target()}
     }
-    if std.os.windows() && s.window.custom && !s.pointer.local_only {
+    let native=(std.os.windows() && s.window.custom) || (std.os.macos() && s.window.lights_w>0.0)
+    if native && !s.pointer.local_only {
         if kind is .Item {s.popup.selection=s.active().selection()}
         else {s.popup.selection.push(s.popup.path.clone())}
         if s.popup.selection.is_empty() || s.popup.selection[0]=="" {return}
@@ -62,6 +63,12 @@ fn pin_label(s:State,path:str) -> str {
 fn shell_choices(s:State) -> Vec<Choice> {
     let v:Vec<Choice>=[]
     for c in context_choices(s) {
+        if std.os.macos() {
+            if c.act is .Context {continue}
+            let divider=c.act is .Copy | .Rename | .SelectionTools | .Shell | .Terminal | .Paste | .Views
+            v.push(Choice {label:c.label.clone(),keys:c.keys.clone(),act:c.act,icon:c.icon.clone(),divider})
+            continue
+        }
         if c.act is .Open | .Shell | .Context | .Trash | .Copy | .Cut | .Rename {continue}
         v.push(Choice {label:c.label.clone(),keys:c.keys.clone(),act:c.act,icon:c.icon.clone()})
     }
@@ -112,7 +119,11 @@ fn show_shell_menu(mut s:State) needs {Native} {
     let choices=shell_choices(s)
     let labels:Vec<str>=[]
     for c in choices {
-        let label=if c.keys=="" {c.label.clone()} else {"${c.label}\t${c.keys}"}
+        let label=if std.os.macos() {
+            // These are static command labels and icons, never file paths.
+            let prefix=if c.divider {"-"} else {""}
+            "$prefix${c.label}\t${c.keys}\t${c.icon}"
+        } else if c.keys=="" {c.label.clone()} else {"${c.label}\t${c.keys}"}
         labels.push(move label)
     }
     let flags=if s.popup.kind is .Folder {1u32}
@@ -125,7 +136,7 @@ fn show_shell_menu(mut s:State) needs {Native} {
     s.on_focus=true
     if err!=0 {
         if (id&1)==0 {set_mode(mut s,.Menu)}
-        s.say("Windows menu · ${os_error(err)}",true)
+        s.say("System menu · ${os_error(err)}",true)
         return
     }
     if id>=32768 && id<32768+choices.len() {context_action(mut s,choices[id-32768].act)}
@@ -143,9 +154,9 @@ fn location_event(mut s:State,scene:ui.Scene<Msg>,e:ui.engine.HostEvent) -> bool
     let y=e.b.to_f32()/16.0
     let m=layout(s,false)
     if y>=s.height-BOTTOM {return false}
-    let sidebar=x<m.start && y>=TOP && y<s.height-BOTTOM-28.0
+    let sidebar=x<m.start && y>=m.top && y<s.height-BOTTOM-28.0
     let inspector=m.peek>0.0 && x>=m.start+m.pane+EDGE
-    let tab=y<TOP && e.kind==202
+    let tab=y<m.top && e.kind==202
     let side=pane_side(s,x,y)
     let top=pane_layout(s,s.tabs[s.tab].panes[side],side).top
     let bar=y>=top && y<top+PATH_H

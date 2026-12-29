@@ -1,0 +1,93 @@
+namespace harepath
+
+test "native traffic lights reserve logical space with and without a sidebar at Retina scale" {
+    provide { Native,ui.WindowHost } {
+        let s=State {width:940.0,height:500.0,now_ms:1000}
+        s.window.lights_w=84.0
+        s.window.lights_h=28.0
+        s.visit("fixture")
+        assert accept(mut s,Reply {id:s.seq,listing:sample()})
+        s.add_tab("another")
+        assert accept(mut s,Reply {id:s.seq,listing:sample()})
+        let sh=ui.Window.open(s.width,s.height,"Harepath title",.Dark,.Headless {scale:.Retina2x})
+        defer sh.close()
+        assert sh.is_open()
+        let scene=ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for zoom in [75u64,100u64,125u64,160u64] {
+            s.window.applied=zoom
+            s.zoom=zoom
+            s.bar=false
+            scene.invalidate()
+            paint(mut s,mut sh,mut scene)
+            let m=layout(s,false)
+            let start=tab_start(s,m)
+            let y=title_height(s)/2.0
+            assert m.top==title_height(s) && m.top*zoom.to_f32()>=2799.0
+            assert (start-25.0)*zoom.to_f32()>=8400.0
+            assert tab_at(s,m,start-2.0) is .None
+            assert tab_at(s,m,start+6.0) is .Some(i) && i==0
+            click(mut s,sh,mut scene,(start+26.0).to_i32(),y.to_i32())
+            assert s.tab==0
+            paint(mut s,mut sh,mut scene)
+            click(mut s,sh,mut scene,(start-13.0).to_i32(),y.to_i32())
+            assert s.bar
+            paint(mut s,mut sh,mut scene)
+            let wide=layout(s,false)
+            assert tab_start(s,wide)==EDGE+SIDE_W && wide.side==SIDE_W
+            let second=tab_start(s,wide)+tab_width(s,wide)+28.0
+            click(mut s,sh,mut scene,second.to_i32(),y.to_i32())
+            assert s.tab==1
+        }
+    }
+}
+
+test "trackpad movement accumulates by row, handles momentum and keeps mouse wheel steps" {
+    let s=State {width:1100.0,height:500.0,peek:false,pointer_x:430.0,pointer_y:230.0,compact:false}
+    s.visit("photos")
+    assert s.tabs[0].panes[0].finish(1,mock_pictures(500),false)
+    let wheel=ui.engine.HostEvent {kind:ui.engine.EV_SCROLL,mods:ui.engine.WHEEL_PRECISE,a:0,b:-16,t_ns:100}
+    for _i in 0..24u64 {assert consume(mut s,wheel)}
+    assert s.active().top==0
+    assert consume(mut s,wheel) && s.active().top==1
+    let momentum=ui.engine.WHEEL_PHASE_CHANGED<<ui.engine.WHEEL_MOMENTUM_SHIFT
+    assert consume(mut s,ui.engine.HostEvent {mods:wheel.mods|momentum,b:-50*16,..wheel}) && s.active().top==3
+    assert consume(mut s,ui.engine.HostEvent {mods:0,b:120,..wheel}) && s.active().top==0
+    s.window.applied=125
+    for _i in 0..31u64 {assert consume(mut s,wheel)}
+    assert s.active().top==0
+    assert consume(mut s,wheel) && s.active().top==1
+    let begin=ui.engine.WHEEL_PHASE_BEGAN<<ui.engine.WHEEL_PHASE_SHIFT
+    let start=ui.engine.HostEvent {mods:wheel.mods|begin,b:0,..wheel}
+    let _=consume(mut s,start)
+    assert consume(mut s,ui.engine.HostEvent {b:-29*16,..wheel})
+    let _=consume(mut s,start)
+    assert consume(mut s,ui.engine.HostEvent {b:-3*16,..wheel}) && s.active().top==1
+    s.window.applied=100
+    act(mut s,.Gallery)
+    let m=pane_layout(s,s.active())
+    assert consume(mut s,ui.engine.HostEvent {b:-135*16,..wheel}) && s.active().top==0
+    assert consume(mut s,wheel) && s.active().top==m.cols
+    assert consume(mut s,ui.engine.HostEvent {mods:wheel.mods|1|momentum,b:-80*16,..wheel}) && s.zoom==100
+    assert consume(mut s,ui.engine.HostEvent {mods:wheel.mods|1,b:48*16,..wheel}) && s.zoom==110
+}
+
+test "Mac file shortcuts are isolated from text editing and optional system permissions" {
+    let s=State {}
+    s.visit("fixture")
+    assert s.tabs[0].panes[0].finish(1,sample(),false)
+    assert filtered_commands("full disk access").len()==(if std.os.macos() {1u64} else {0u64})
+    if std.os.macos() {
+        let option=ui.Mods {opt:true,cmd:true}
+        assert action_key(mut s,118,option) && s.transfer.move_paste && s.transfer.paste=="fixture"
+        assert action_key(mut s,118,ui.Mods {cmd:true}) && !s.transfer.move_paste
+        s.transfer.paste=""
+        assert action_key(mut s,114,option) && s.transfer.context
+        assert action_key(mut s,46,ui.Mods {cmd:true,shift:true}) && s.hidden
+        assert action_key(mut s,103,ui.Mods {cmd:true,shift:true}) && s.mode is .Path
+        let paste=ui.engine.HostEvent {kind:ui.engine.EV_KEY,a:118,b:0,mods:5,t_ns:0}
+        let _=consume(mut s,paste)
+        assert s.mode is .Path && s.transfer.paste=="" && !s.transfer.move_paste
+        assert !s.window.disk_settings
+    }
+}

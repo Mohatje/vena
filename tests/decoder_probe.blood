@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 // A/B test in a disposable build using the exact same input bytes on both paths.
 fn decoder_trial() -> u8 needs {Native, std.sys.Stdio,std.sys.Env} {
     let args=std.os.args()

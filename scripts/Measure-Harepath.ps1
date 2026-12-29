@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-Time a real Vena gallery in a fresh process for each visit.
+Time a real Harepath gallery in a fresh process for each visit.
 .DESCRIPTION
 Local Windows x64 only. Use a flat, stable folder. The first visit is an
-extra warm-up for the OS file cache, recorded separately. No saved Vena
+extra warm-up for the OS file cache, recorded separately. No saved Harepath
 thumbnails or user preferences. The timer includes navigation, listing,
 decoding, drawing and reading the complete pages back from the graphics
 device. Process start is outside this timer. No paths are saved to the CSV.
 .EXAMPLE
-.\Measure-Vena.ps1 -Folder D:\SamplePictures -Runs 5 -FourK
+.\Measure-Harepath.ps1 -Folder D:\SamplePictures -Runs 5 -FourK
 .EXAMPLE
-.\scripts\Measure-Vena.ps1 .\album -App .\out\preview\Vena.exe -Csv .\visit.csv
+.\scripts\Measure-Harepath.ps1 .\album -App .\out\preview\Harepath.exe -Csv .\visit.csv
 #>
 [CmdletBinding()]
 param(
@@ -28,14 +28,14 @@ if ($directory -isnot [System.IO.DirectoryInfo] -or !$directory.Parent) {
     throw 'Choose a folder below the root of a drive.'
 }
 if (!$App) {
-    $App=Join-Path $PSScriptRoot 'Windows\Vena.exe'
+    $App=Join-Path $PSScriptRoot 'Windows\Harepath.exe'
     if (!(Test-Path -LiteralPath $App -PathType Leaf)) {
-        throw 'Pass -App with the full path of a Vena executable you trust.'
+        throw 'Pass -App with the full path of a Harepath executable you trust.'
     }
 }
 $binary=Get-Item -LiteralPath $App -Force
 if ($binary -isnot [System.IO.FileInfo] -or $binary.Extension -ne '.exe') {
-    throw 'Expected a Vena executable.'
+    throw 'Expected a Harepath executable.'
 }
 if ($Csv) {
     $destination=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Csv)
@@ -57,22 +57,22 @@ $start.RedirectStandardOutput=$true
 $start.RedirectStandardError=$true
 $literal=$directory.FullName.TrimEnd('\')
 $start.Arguments='--no-settings '+$fixed+'--width '+$width+' --height '+$height+' --bench-library "'+$literal+'"'
-foreach ($name in 'VENA_BENCH_CACHE','BLOOD_THREADS','VENA_DIRECT_GPU','BLOOD_UI_FORCE_WARP','VENA_VIDEO_CPU') {
+foreach ($name in 'HAREPATH_BENCH_CACHE','BLOOD_THREADS','HAREPATH_DIRECT_GPU','BLOOD_UI_FORCE_WARP','HAREPATH_VIDEO_CPU') {
     $start.EnvironmentVariables.Remove($name)
 }
-function Invoke-VenaVisit {
+function Invoke-HarepathVisit {
     param([int]$Index)
     $proc=New-Object Diagnostics.Process
     $proc.StartInfo=$start
     $started=$false
     try {
         $started=$proc.Start()
-        if (!$started) { throw 'Could not start Vena.' }
+        if (!$started) { throw 'Could not start Harepath.' }
         $stdout=$proc.StandardOutput.ReadToEndAsync()
         $stderr=$proc.StandardError.ReadToEndAsync()
         if (!$proc.WaitForExit(3650000)) { throw 'The visit timed out.' }
         $text=$stdout.Result+[Environment]::NewLine+$stderr.Result
-        if ($proc.ExitCode -ne 0) { throw "Vena could not complete visit $Index. Exit code $($proc.ExitCode)." }
+        if ($proc.ExitCode -ne 0) { throw "Harepath could not complete visit $Index. Exit code $($proc.ExitCode)." }
     } finally {
         if ($started -and !$proc.HasExited) { $proc.Kill(); $proc.WaitForExit() }
         $proc.Dispose()
@@ -83,7 +83,7 @@ function Invoke-VenaVisit {
     }
     foreach ($key in 'entries','pages','covered','last','view_width','view_height','shown_cells','missing_cells',
                       'decoded','fallback','elapsed_us','viewport_us','first_picture_us','disk_hits','disk_writes') {
-        if (!$values.ContainsKey($key)) { throw "Missing $key. Use Vena 0.6.0 or later." }
+        if (!$values.ContainsKey($key)) { throw "Missing $key. Use Harepath 0.6.0 or later." }
     }
     if ($values.view_width -ne $width -or $values.view_height -ne $height) {
         throw 'The desktop changed the window size. Try -FourK for a fixed offscreen surface.'
@@ -104,9 +104,9 @@ function Invoke-VenaVisit {
     }
 }
 
-Write-Host "Vena  |  $width x $height  |  no saved thumbnails  |  app already open"
+Write-Host "Harepath  |  $width x $height  |  no saved thumbnails  |  app already open"
 Write-Host 'The OS cache may be warm. The first visit is excluded from the median.'
-$records=@(for ($i=0; $i -le $Runs; $i++) { Invoke-VenaVisit $i })
+$records=@(for ($i=0; $i -le $Runs; $i++) { Invoke-HarepathVisit $i })
 if ($Csv) {
     $data=($records | ConvertTo-Csv -NoTypeInformation) -join [Environment]::NewLine
     $bytes=[Text.Encoding]::UTF8.GetBytes($data+[Environment]::NewLine)

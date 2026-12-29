@@ -20,8 +20,8 @@ static HRESULT STDMETHODCALLTYPE pre_delete(Sink *s,DWORD flags,IShellItem *item
     (void)item;
     Watch *w=(Watch*)s;
     w->flags=flags;
-    if (vena_stopped() || !(flags&TSF_DELETE_RECYCLE_IF_POSSIBLE)) {
-        w->status=HRESULT_FROM_WIN32(vena_stopped()?ERROR_CANCELLED:ERROR_NOT_SUPPORTED);
+    if (harepath_stopped() || !(flags&TSF_DELETE_RECYCLE_IF_POSSIBLE)) {
+        w->status=HRESULT_FROM_WIN32(harepath_stopped()?ERROR_CANCELLED:ERROR_NOT_SUPPORTED);
         return E_ABORT;
     }
     return S_OK;
@@ -38,7 +38,7 @@ static HRESULT STDMETHODCALLTYPE post_delete(Sink *s,DWORD flags,IShellItem *ite
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE tick(Sink *s,UINT total,UINT done) {
-    (void)s;(void)done;(void)total;return vena_stopped()?E_ABORT:S_OK;
+    (void)s;(void)done;(void)total;return harepath_stopped()?E_ABORT:S_OK;
 }
 static HRESULT STDMETHODCALLTYPE no_args(Sink *s) { (void)s;return S_OK; }
 static HRESULT STDMETHODCALLTYPE finished(Sink *s,HRESULT hr) { (void)s;(void)hr;return S_OK; }
@@ -64,7 +64,7 @@ static HRESULT create_op(IFileOperation **op,DWORD flags) {
     if (SUCCEEDED(hr)) hr=IFileOperation_SetOperationFlags(*op,flags|FOF_NOERRORUI|FOF_SILENT|FOFX_EARLYFAILURE);
     return hr;
 }
-uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileInfo *meta) {
+uint64_t harepath_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,HarepathFileInfo *meta) {
     wchar_t *path=absolute_path(s,n);
     if (!path || wcslen(path)<=3 || path[1]!=L':' || path[2]!=L'\\') {
         free(path);meta->error=ERROR_NOT_SUPPORTED;return 0;
@@ -97,7 +97,7 @@ uint64_t vena_trash(const uint8_t *s,size_t n,uint8_t *out,size_t cap,VenaFileIn
     return written;
 }
 
-uint32_t vena_restore(const uint8_t *s,size_t n,const uint8_t *pidl,size_t size) {
+uint32_t harepath_restore(const uint8_t *s,size_t n,const uint8_t *pidl,size_t size) {
     if (size<4 || size>65536) return ERROR_INVALID_DATA;
     wchar_t *path=absolute_path(s,n);
     if (!path) return ERROR_INVALID_NAME;

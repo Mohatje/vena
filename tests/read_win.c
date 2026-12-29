@@ -60,18 +60,18 @@ static DirCursor *open_cursor(unsigned id, unsigned count, DWORD error, wchar_t 
 }
 static void check(DirCursor *it,unsigned first,unsigned end) {
     uint8_t bytes[8];
-    VenaFileInfo meta={0};
+    HarepathFileInfo meta={0};
     for (unsigned i=first;i<end;i++) {
-        assert(vena_dir_next((uintptr_t)it,&meta,bytes,sizeof(bytes))==1);
+        assert(harepath_dir_next((uintptr_t)it,&meta,bytes,sizeof(bytes))==1);
         assert(meta.error==0 && bytes[0]=='a'+i%26 && meta.bytes==i && meta.stamp==40000+i);
         if (i%7==5) SwitchToThread();
     }
 }
 static void finish(DirCursor *it,DWORD error) {
     uint8_t bytes[8];
-    VenaFileInfo meta={0};
+    HarepathFileInfo meta={0};
     for (int i=0;i<2;++i) {
-        assert(!vena_dir_next((uintptr_t)it,&meta,bytes,sizeof(bytes)));
+        assert(!harepath_dir_next((uintptr_t)it,&meta,bytes,sizeof(bytes)));
         assert(meta.error==(error==ERROR_NO_MORE_FILES?0:error));
     }
 }
@@ -98,7 +98,7 @@ int main(void) {
             unsigned end=(trial+i)%3==0?6+trial%37:s->count;
             check(it[i],6,end);
             if (end==s->count) finish(it[i],s->error);
-            vena_dir_close((uintptr_t)it[i]);
+            harepath_dir_close((uintptr_t)it[i]);
             assert(s->busy==0 && s->next>=end && s->next<=end+BLOCK_COUNT);
         }
         assert(!active_readers);

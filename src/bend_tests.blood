@@ -1,0 +1,24 @@
+namespace harepath
+
+test "Bend keeps both ears and the open path at desktop and fractional scales" {
+    for n in [17u64,22u64,28u64,33u64,39u64,44u64,66u64,88u64,141u64] {
+        let dark=bend_pixels(n,true)
+        let light=bend_pixels(n,false)
+        assert dark.len()==n*n*4 && light.len()==dark.len()
+        assert dark[0]==255 && dark[1]==118 && dark[2]==104
+        assert light[0]==192 && light[1]==60 && light[2]==48
+        for i in 0..n*n {assert dark[i*4+3]==light[i*4+3]}
+        // Two separate ears, a connected head, then the path between the banks.
+        for row in [25u64,53u64,81u64] {
+            let y=n*row/100
+            let inside=false
+            let runs=0u64
+            for x in 0..n {
+                let fill=dark[(y*n+x)*4+3]>=128
+                if fill && !inside {runs+=1}
+                inside=fill
+            }
+            if row==53 {assert runs==1} else {assert runs==2}
+        }
+    }
+}

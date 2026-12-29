@@ -1,4 +1,4 @@
-"""Run Vena's repeatable, sequential thumbnail workloads on generated media."""
+"""Run Harepath's repeatable, sequential thumbnail workloads on generated media."""
 import argparse
 from hashlib import sha256
 import json

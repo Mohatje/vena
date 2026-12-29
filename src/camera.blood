@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Read orientation from the first TIFF IFD. Confine every offset to its
 // APP1 segment. Unsupported or incomplete metadata never prevents decoding.

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only an explicit Tab begins a read. Nothing tracks typing outside the field.
 struct Completion {

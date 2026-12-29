@@ -184,7 +184,7 @@ def test_video(exe,temp):
 
 def checks(exe,full,videos,formats):
     (ROOT/"out").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="Vena media ",dir=ROOT/"out") as t:
+    with tempfile.TemporaryDirectory(prefix="Harepath media ",dir=ROOT/"out") as t:
         temp=Path(t)
         test_grids(exe,temp,full)
         test_orientation(exe,temp)

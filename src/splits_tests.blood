@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 priv fn add_sample(mut s:State,path:str,down:bool) {
     if s.active().path!="" {s.split_pane(down)}

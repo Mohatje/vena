@@ -11,12 +11,14 @@ enum { V_KEY=7,V_OPT=4 };
 enum { V_POINTER_MOVE=3,V_RIGHT=202,V_MIDDLE,V_BACK,V_FORWARD,V_FILES,V_OVER,V_LEAVE,V_TAB,V_CONTEXT,V_WATCH,V_FRAME };
 static struct {
     HWND hwnd;
+    HICON small_icon,large_icon;
     uint64_t host;
     BOOL ole,registered,dragging,subclassed;
     IContextMenu3 *context;
     IContextMenu2 *context2;
 } window;
 #include "frame_win.h"
+#include "icon_win.h"
 
 static uint64_t send_event(UINT kind,LONG x,LONG y,UINT mods) {
     UINT dpi=window_dpi(window.hwnd);
@@ -35,7 +37,8 @@ static BOOL path_chord(LPARAM lp) {
 }
 static LRESULT CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR context) {
     (void)context;
-    if (msg==WM_APP+137) { // VENA_DEVICE_READY from the staged D3D12 host.
+    if (msg==WM_DPICHANGED) refresh_icons(hwnd,LOWORD(wp));
+    if (msg==WM_APP+137) { // HAREPATH_DEVICE_READY from the staged D3D12 host.
         blood_ui_post_event(window.host,213,0,0,0);
         return 0;
     }
@@ -147,7 +150,7 @@ static HRESULT STDMETHODCALLTYPE drop(IDropTarget *t,IDataObject *obj,DWORD keys
         if (SUCCEEDED(IDataObject_GetData(obj,&hdrop,&data))) {
             if (data.tymed==TYMED_HGLOBAL && accept_drop(data.hGlobal,desired==DROPEFFECT_MOVE)) {
                 POINT pt=client(p);
-                // Vena owns asynchronous source removal. Never tell a source
+                // Harepath owns asynchronous source removal. Never tell a source
                 // to delete its copy before our I/O worker has succeeded.
                 if (send_event(V_FILES,pt.x,pt.y,desired==DROPEFFECT_MOVE)) *effect=DROPEFFECT_COPY;
             }
@@ -159,18 +162,14 @@ static HRESULT STDMETHODCALLTYPE drop(IDropTarget *t,IDataObject *obj,DWORD keys
 static IDropTargetVtbl methods={query,retain,release,enter,over,leave,drop};
 static DropTarget target={.api={&methods},.references=1};
 
-uint32_t vena_attach(uint64_t host) {
+uint32_t harepath_attach(uint64_t host) {
     if (!host) return ERROR_INVALID_HANDLE;
     window.host=host;
     EnumThreadWindows(GetCurrentThreadId(),find_window,(LPARAM)&window.hwnd);
     if (!window.hwnd) return ERROR_INVALID_WINDOW_HANDLE;
     if (!SetWindowSubclass(window.hwnd,handle,1,0)) return ERROR_INVALID_FUNCTION;
     window.subclassed=TRUE;
-    HICON icon=LoadIconW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101));
-    if (icon) {
-        SendMessageW(window.hwnd,WM_SETICON,ICON_BIG,(LPARAM)icon);
-        SendMessageW(window.hwnd,WM_SETICON,ICON_SMALL,(LPARAM)icon);
-    }
+    refresh_icons(window.hwnd,window_dpi(window.hwnd));
     HRESULT hr=OleInitialize(NULL);
     if (FAILED(hr)) return win_hresult(hr);
     window.ole=TRUE;
@@ -178,7 +177,9 @@ uint32_t vena_attach(uint64_t host) {
     window.registered=SUCCEEDED(hr);
     return win_hresult(hr);
 }
-void vena_detach(void) {
+void harepath_detach(void) {
+    drop_icon(window.hwnd,TRUE);
+    drop_icon(window.hwnd,FALSE);
     if (window.registered) RevokeDragDrop(window.hwnd);
     if (window.hwnd) RemoveWindowSubclass(window.hwnd,handle,1);
     if (window.ole) OleUninitialize();
@@ -213,7 +214,7 @@ static uint64_t start_watch(const uint8_t *s,size_t n,FileStatus *before) {
     if (before) {
         // Record the root on both sides of subscribing. A directory can be
         // replaced by another with the same spelling between the two calls.
-        vena_identify(s,n,before);
+        harepath_identify(s,n,before);
         if (before->error || !before->serial || before->flags!=VF_DIR) return 0;
         flags|=FILE_NOTIFY_CHANGE_CREATION|FILE_NOTIFY_CHANGE_SECURITY;
     }
@@ -232,16 +233,16 @@ static uint64_t start_watch(const uint8_t *s,size_t n,FileStatus *before) {
     }
     return (uintptr_t)w;
 }
-uint64_t vena_watch(const uint8_t *s,size_t n) {
+uint64_t harepath_watch(const uint8_t *s,size_t n) {
     return start_watch(s,n,NULL);
 }
 // Polled only when a subsequent query could reuse a complete listing.
 // A single event in any descendant invalidates the whole record.
-uint64_t vena_watch_tree(const uint8_t *s,size_t n,FileStatus *before) {
+uint64_t harepath_watch_tree(const uint8_t *s,size_t n,FileStatus *before) {
     return start_watch(s,n,before);
 }
-int32_t vena_watch_descriptor(uint64_t ref) { (void)ref;return -1; }
-uint32_t vena_changed(uint64_t ref) {
+int32_t harepath_watch_descriptor(uint64_t ref) { (void)ref;return -1; }
+uint32_t harepath_changed(uint64_t ref) {
     DirectoryWatch *w=(DirectoryWatch*)(uintptr_t)ref;
     if (!w) return 2;
     DWORD status=WaitForSingleObject(w->change,0);
@@ -250,7 +251,7 @@ uint32_t vena_changed(uint64_t ref) {
     if (w->wait) SetThreadpoolWait(w->wait,w->change,NULL);
     return 1;
 }
-void vena_unwatch(uint64_t ref) {
+void harepath_unwatch(uint64_t ref) {
     DirectoryWatch *w=(DirectoryWatch*)(uintptr_t)ref;
     if (!w) return;
     if (w->wait) {
@@ -284,7 +285,7 @@ static HRESULT shell_items(const uint8_t *s,size_t n,IShellItemArray **out) {
     free(ids);
     return hr;
 }
-uint32_t vena_drag(const uint8_t *s,size_t n) {
+uint32_t harepath_drag(const uint8_t *s,size_t n) {
     if (!window.ole || !(GetKeyState(VK_LBUTTON)&0x8000)) return ERROR_CANCELLED;
     IShellItemArray *items=NULL;
     IDataObject *data=NULL;
@@ -333,7 +334,7 @@ static HRESULT context_for(IShellItemArray *items,UINT flags,IContextMenu **menu
 
 // The app owns the labels and dispatches the selected action in Blood.
 // Extension verbs stay in their original order and ID range.
-static BOOL add_vena_menu(HMENU popup,const uint8_t *labels,size_t length) {
+static BOOL add_harepath_menu(HMENU popup,const uint8_t *labels,size_t length) {
     if (!length) return TRUE;
     if (length>65536) return FALSE;
     HMENU extra=CreatePopupMenu();
@@ -349,7 +350,7 @@ static BOOL add_vena_menu(HMENU popup,const uint8_t *labels,size_t length) {
         offset=next+1;
     }
     if (GetMenuItemCount(popup)>0) AppendMenuW(popup,MF_SEPARATOR,0,NULL);
-    if (!AppendMenuW(popup,MF_POPUP,(UINT_PTR)extra,L"&Vena")) {
+    if (!AppendMenuW(popup,MF_POPUP,(UINT_PTR)extra,L"&Harepath")) {
         DestroyMenu(extra);
         return FALSE;
     }
@@ -362,7 +363,7 @@ static HRESULT populate_menu(IContextMenu *menu,HMENU popup,UINT flags,const uin
     HRESULT hr=IContextMenu_QueryContextMenu(menu,popup,0,1,APP_FIRST-1,request);
     if (FAILED(hr)) return hr;
     if (GetMenuItemCount(popup)<=0) return E_NOINTERFACE;
-    if (!add_vena_menu(popup,labels,length)) return E_OUTOFMEMORY;
+    if (!add_harepath_menu(popup,labels,length)) return E_OUTOFMEMORY;
     return S_OK;
 }
 static UINT app_verb(IContextMenu *menu,UINT id,UINT flags) {
@@ -394,7 +395,7 @@ static HRESULT invoke_shell(IContextMenu *menu,UINT verb,POINT pos,UINT flags) {
 
 // Return zero for cancel/success, a menu id for an application command,
 // or a Win32 error in the high word. A displayed menu must never be retried.
-uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
+uint64_t harepath_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t length,
                       uint32_t flags,int32_t x,int32_t y) {
     IShellItemArray *items=NULL;
     IContextMenu *menu=NULL;
@@ -434,6 +435,6 @@ uint64_t vena_context(const uint8_t *s,size_t n,const uint8_t *labels,size_t len
         return ((uint64_t)win_hresult(hr)<<32)|(shown?1u:0u);
     return result;
 }
-uint32_t vena_menu(const uint8_t *s,size_t n) {
-    return (uint32_t)(vena_context(s,n,NULL,0,0,-1,-1)>>32);
+uint32_t harepath_menu(const uint8_t *s,size_t n) {
+    return (uint32_t)(harepath_context(s,n,NULL,0,0,-1,-1)>>32);
 }

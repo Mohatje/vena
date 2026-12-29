@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Name fills the space between the optional gutter and the metadata.
 // Store stable names, not array offsets, so new columns can be appended.

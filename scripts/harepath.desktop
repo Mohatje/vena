@@ -1,10 +1,10 @@
 [Desktop Entry]
-Name=Vena
+Name=Harepath
 GenericName=File Manager
 Comment=Browse, preview and organize files
 Type=Application
-Icon=vena
-Exec=vena %f
+Icon=harepath
+Exec=harepath %f
 Terminal=false
 Categories=System;FileTools;FileManager;
 StartupNotify=false

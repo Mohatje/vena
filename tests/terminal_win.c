@@ -35,7 +35,7 @@ static BOOL WINAPI probe_start(LPCWSTR app,LPWSTR args,LPSECURITY_ATTRIBUTES a,
 int main(int argc,char **argv) {
     if (argc>1) {
         wchar_t expected[32768],cwd[32768];
-        if (!GetEnvironmentVariableW(L"VENA_PROBE_EXPECTED",expected,32768) ||
+        if (!GetEnvironmentVariableW(L"HAREPATH_PROBE_EXPECTED",expected,32768) ||
             !GetCurrentDirectoryW(32768,cwd) || wcscmp(cwd,expected)) return 1;
         if (argc!=3) return 2;
         return (!strcmp(argv[1],"-d") && !strcmp(argv[2],".")) ||
@@ -46,13 +46,13 @@ int main(int argc,char **argv) {
     assert(CreateDirectoryW(name,NULL));
     wchar_t path[32768];
     assert(GetFullPathNameW(name,32768,path,NULL));
-    assert(SetEnvironmentVariableW(L"VENA_PROBE_EXPECTED",path));
+    assert(SetEnvironmentVariableW(L"HAREPATH_PROBE_EXPECTED",path));
     uint8_t bytes[131072];
     size_t n=utf8(path,bytes,sizeof(bytes));
-    assert(n && !vena_terminal(bytes,n) && calls==1);
+    assert(n && !harepath_terminal(bytes,n) && calls==1);
     calls=0;fallback=1;
-    assert(!vena_terminal(bytes,n) && calls==2);
-    assert(vena_terminal(bytes,n+1)==ERROR_INVALID_NAME);
+    assert(!harepath_terminal(bytes,n) && calls==2);
+    assert(harepath_terminal(bytes,n+1)==ERROR_INVALID_NAME);
     assert(RemoveDirectoryW(path));
     puts("Windows Terminal and PowerShell opened the exact Unicode directory in a hidden test child.");
     return 0;

@@ -13,17 +13,17 @@
 #include <stdatomic.h>
 
 // Keep a portable path for older processors and for non-x86 builds.
-#if defined(__x86_64__) && defined(__clang__) && !defined(VENA_JPEG_PORTABLE)
+#if defined(__x86_64__) && defined(__clang__) && !defined(HAREPATH_JPEG_PORTABLE)
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #ifdef PF_AVX2_INSTRUCTIONS_AVAILABLE
-#define VENA_USE_AVX2() IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)
+#define HAREPATH_USE_AVX2() IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE)
 #endif
 #else
-#define VENA_USE_AVX2() __builtin_cpu_supports("avx2")
+#define HAREPATH_USE_AVX2() __builtin_cpu_supports("avx2")
 #endif
 #endif
 
@@ -867,20 +867,20 @@ FORCE_INLINE int render_pixels(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
 }
 // Only vectorize reconstruction more widely. Keep the entropy reader
 // shared, and keep the same math and reduction order for both paths.
-#ifdef VENA_USE_AVX2
+#ifdef HAREPATH_USE_AVX2
 __attribute__((target("avx2"), noinline))
 static int render_wide(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
     return render_pixels(f,w,h,rgba);
 }
 #endif
 static int render(Frame *f,unsigned w,unsigned h,uint8_t *rgba) {
-#ifdef VENA_USE_AVX2
-    if (VENA_USE_AVX2()) return render_wide(f,w,h,rgba);
+#ifdef HAREPATH_USE_AVX2
+    if (HAREPATH_USE_AVX2()) return render_wide(f,w,h,rgba);
 #endif
     return render_pixels(f,w,h,rgba);
 }
 
-uint32_t vena_jpeg_tile(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
+uint32_t harepath_jpeg_tile(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
                         uint32_t w,uint32_t h,uint8_t *out,size_t cap) {
     if (!data || len<8 || len>24u*1024*1024 || !out || !w || !h ||
         !sw || !sh || sw>32768 || sh>32768 || (uint64_t)sw*sh>32000000 ||

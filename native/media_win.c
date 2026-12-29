@@ -33,7 +33,7 @@ static IWICImagingFactory *get_wic_factory(void) {
     return f;
 }
 
-void vena_close_media(void) {
+void harepath_close_media(void) {
     video_close();
     AcquireSRWLockExclusive(&media_lock);
     if (shared_wic) { IWICImagingFactory_Release(shared_wic); shared_wic = NULL; }
@@ -43,7 +43,7 @@ void vena_close_media(void) {
 
 // Ask the Windows WIC codec (JPEG or PNG) for a reduced RGBA raster. The stream
 // borrows the checked, bounded file bytes only until the decoder finishes copying.
-uint32_t vena_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
+uint32_t harepath_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
                    uint32_t w,uint32_t h,uint8_t *out,size_t cap) {
     if (!data || len<8 || len>32u*1024*1024 || !out || !w || !h ||
         w>768 || h>768 || (uint64_t)sw*sh>32000000 || w>sw || h>sh || cap<4u*w*h) return 0;
@@ -97,8 +97,8 @@ uint32_t vena_reduce(const uint8_t *data,size_t len,uint32_t sw,uint32_t sh,
 
 // Use the system's isolated media providers. WTS_EXTRACTDONOTCACHE avoids
 // persistent thumbnail writes. Do not accept file-type icons as video frames.
-uint32_t vena_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,
-                     VenaFileInfo *meta) {
+uint32_t harepath_poster(const uint8_t *s,size_t n,uint32_t edge,uint32_t still,uint8_t *out,size_t cap,
+                     HarepathFileInfo *meta) {
     if (!out || !edge || edge>768 || cap<edge*edge*4 || !meta) return 0;
     wchar_t *path=absolute_path(s,n);
     if (!path || wcslen(path)<3 || path[1]!=L':') { free(path);return 0; }
@@ -209,7 +209,7 @@ static HICON shortcut_resource(const wchar_t *path,UINT edge) {
     return icon;
 }
 
-uint32_t vena_file_icon(const uint8_t *s,size_t n,uint32_t edge,uint8_t *out,size_t cap) {
+uint32_t harepath_file_icon(const uint8_t *s,size_t n,uint32_t edge,uint8_t *out,size_t cap) {
     if (!s || !n || !out || edge<16 || edge>128 || cap<edge*edge*4 || memchr(s,0,n)) return 0;
     wchar_t *path=absolute_path(s,n);
     if (!path) return 0;

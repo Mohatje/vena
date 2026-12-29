@@ -8,12 +8,12 @@
 #include <unistd.h>
 
 // A network filesystem may block indefinitely in statvfs. Never wait for
-// it on the window thread or occupy Vena's navigation workers. These probes
+// it on the window thread or occupy Harepath's navigation workers. These probes
 // own their paths and have no reference to the window or the Blood runtime.
 typedef struct {
     uint64_t id;
     char path[PATH_MAX];
-    VenaSpace space;
+    HarepathSpace space;
     time_t checked;
     int busy;
 } Probe;
@@ -22,8 +22,8 @@ static Probe cache[64];
 static unsigned running;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 
-static VenaSpace measure(const Probe *p) {
-    VenaSpace space={0};
+static HarepathSpace measure(const Probe *p) {
+    HarepathSpace space={0};
     // O_PATH avoids triggering a dormant automount after a disconnect.
     // Check the mount ID before reporting space on a replacement volume.
     int fd=open(p->path,O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
@@ -43,7 +43,7 @@ static VenaSpace measure(const Probe *p) {
 
 static void *probe_space(void *arg) {
     Probe *p=arg;
-    VenaSpace space=measure(p);
+    HarepathSpace space=measure(p);
     pthread_mutex_lock(&lock);
     p->space=space;
     p->busy=0;
@@ -52,8 +52,8 @@ static void *probe_space(void *arg) {
     return NULL;
 }
 
-void vena_space(const uint8_t *path,size_t n,uint64_t id,VenaSpace *out) {
-    *out=(VenaSpace){0};
+void harepath_space(const uint8_t *path,size_t n,uint64_t id,HarepathSpace *out) {
+    *out=(HarepathSpace){0};
     if (!n || n>=PATH_MAX || !id) return;
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC,&now)) return;

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Time completed commands against a real fixture. Scanning the input folder
 // and rendering are measured separately by the release executable.

@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "directory signals catch a follow-up save and bound continuous writes" {
     let events=WatchSignals {}
@@ -36,13 +36,13 @@ priv fn finish_watch_test() needs {Native} {
 
 test "native directory events wake the Blood window, rearm and follow a replacement watch" {
     provide { Native, ui.WindowHost, std.sys.Host } {
-        let temp=std.r#test.TempDir.with_prefix("vena-watch")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-watch")?
         let root=sys_path(9,temp.path())
         defer temp.close_quiet()
         let mode:ui.SurfaceMode=if std.os.windows() {
             .Standard {start_hidden:true}
         } else {.Headless {scale:.Scale1x}}
-        let sh=ui.Window.open(800.0,480.0,"Vena watch test",.Dark,mode)
+        let sh=ui.Window.open(800.0,480.0,"Harepath watch test",.Dark,mode)
         assert sh.is_open()
         defer sh.close()
         if std.os.windows() {assert Native.attach(sh.host_handle())==0}
@@ -90,7 +90,7 @@ test "native directory events wake the Blood window, rearm and follow a replacem
 test "a background tab skips a scan only while its own directory watch is continuous" {
     if std.os.macos() {return}
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-tabs")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-tabs")?
         defer temp.close_quiet()
         let dir=sys_path(9,temp.path())
         let child=join(dir,"sub")
@@ -133,7 +133,7 @@ test "a background tab skips a scan only while its own directory watch is contin
 test "duplicate tabs keep watching, evicted tabs re-read, close releases notifications" {
     if std.os.macos() {return}
     provide { Native,std.sys.SystemFs,std.sys.SystemEnv } {
-        let temp=std.r#test.TempDir.with_prefix("vena-watches")?
+        let temp=std.r#test.TempDir.with_prefix("harepath-watches")?
         defer temp.close_quiet()
         let dir=sys_path(9,temp.path())
         let s=State {now_ms:1000,seq:20}

@@ -1,7 +1,7 @@
 Package {
-    name: "vena"
+    name: "harepath"
     src: "src"
-    entry: "vena.main"
+    entry: "harepath.main"
     toolchain: "0.0.22"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
@@ -9,7 +9,7 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["vena_*", "blood_ui_post_event"]
+        symbols: ["harepath_*", "blood_ui_post_event"]
         macos: Link {
             c_sources: ["native/progress.c", "native/jpeg_tile.c", "native/png_tile.c", "native/tile_store.c", "native/posix.c", "native/mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]

@@ -37,7 +37,7 @@ SCENES = {
 
 
 def sample_project(studio, images):
-    (studio/".vena-demo").touch()
+    (studio/".harepath-demo").touch()
     root = studio/"Orbit"
     for folder in ("Frames", "Selects", "Notes", "Exports", "Archive/Frames"):
         (root/folder).mkdir(parents=True)
@@ -65,9 +65,7 @@ def capture(probe, out, scene, images):
     with tempfile.TemporaryDirectory(dir=ROOT/"out", prefix="demo-") as tmp:
         # Use real, descriptive ancestors in place of random temporary
         # directory names when a wide breadcrumb trail is visible.
-        workspace = Path(tmp)
-        if scene in ("selection", "folders"):
-            workspace /= "Earth observations/Photo library/Editorial projects/Mission 74/October 2025"
+        workspace = Path(tmp)/"Earth observations/Photo library/Editorial projects/Mission 74/October 2025"
         studio = workspace/"Workspace"/"Studio"
         studio.mkdir(parents=True)
         sample_project(studio, images)

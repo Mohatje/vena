@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Pane IDs are monotonic within a session. An abandoned scan can finish but
 // cannot commit to a pane that's already moved on.

@@ -1,8 +1,21 @@
-namespace vena
+namespace harepath
 
 fn key_label(keys:str) -> str {
-    if std.os.macos() && keys=="Ctrl Alt T" {return "⌘ ⌥ T"}
-    if std.os.macos() && keys.starts_with("Ctrl ") {return "⌘ ${keys[5..keys.len()]}"}
+    if !std.os.macos() {return keys.clone()}
+    if keys=="Ctrl Alt T" {return "⌥ ⌘ T"}
+    if keys=="Ctrl H" {return "⇧ ⌘ ."}
+    if keys=="Ctrl Tab" {return "⌃ Tab"}
+    if keys=="Ctrl Shift Tab" {return "⌃ ⇧ Tab"}
+    if keys=="F3" {return "⇧ ⌘ P"}
+    if keys=="Del" || keys=="Delete" {return "⌘ ⌫"}
+    if keys=="Backspace" {return "⌘ ↑"}
+    if keys=="Alt Left" {return "⌥ ←"}
+    if keys=="Alt Right" {return "⌥ →"}
+    if keys=="Alt Enter" {return "⌥ Return"}
+    if keys=="Ctrl Enter" {return "⌘ Return"}
+    if keys=="Ctrl Shift Enter" {return "⇧ ⌘ Return"}
+    if keys.starts_with("Ctrl Shift ") {return "⇧ ⌘ ${keys[11..keys.len()]}"}
+    if keys.starts_with("Ctrl ") {return "⌘ ${keys[5..keys.len()]}"}
     keys.clone()
 }
 

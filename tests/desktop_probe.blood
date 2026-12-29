@@ -1,10 +1,10 @@
-namespace vena
+namespace harepath
 
 // Only linked by tests/desktop.py. This host has a real, hidden HWND on
 // Windows. Every size change travels through the application's normal poll.
 extern service Trial {
-    fn queue(width:u32,height:u32,button:u32) -> u32 = "vena_test_queue"
-    fn done() -> u32 = "vena_test_done"
+    fn queue(width:u32,height:u32,button:u32) -> u32 = "harepath_test_queue"
+    fn done() -> u32 = "harepath_test_done"
 }
 
 fn trial_drain(mut s:State,mut sh:ui.Window,mut scene:ui.Scene<Msg>,width:u32,height:u32,button:u32)
@@ -56,7 +56,7 @@ fn trial() -> u8 needs {Trial,ui.WindowHost,Native,std.sys.Stdio} {
         listing.files.push(Entry {name:name.clone(),key:lower(name),flags:if i<8 {1u32}else{0u32},bytes:600+i,stamp:134104896000000000})
     }
     if !s.tabs[0].panes[0].finish(1,move listing,false) {return 1}
-    let sh=ui.Window.open(s.width,s.height,"Vena resize test",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
+    let sh=ui.Window.open(s.width,s.height,"Harepath resize test",.Dark,.Standard {start_hidden:true,min_w_pt:590.0,min_h_pt:360.0})
     defer sh.close()
     if !sh.is_open() {return 2}
     let scene=ui.Scene.open<Msg>(512,s.width,s.height)

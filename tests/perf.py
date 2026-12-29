@@ -17,7 +17,7 @@ def trial(exe, mode, amount, software=False):
     elapsed = (time.perf_counter_ns() - start) // 1000
     data = (run.stdout + run.stderr).decode("utf-8", "replace")
     if run.returncode:
-        raise RuntimeError(f"Vena exited with {run.returncode}\n{data}")
+        raise RuntimeError(f"Harepath exited with {run.returncode}\n{data}")
     values = {k: int(v) for k,v in re.findall(r'([a-z0-9_]+)=(\d+)', data)}
     if psutil is not None:
         values["system_cpu_pct"] = psutil.cpu_percent()

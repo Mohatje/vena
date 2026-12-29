@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "Linux volumes decode names, hide system mounts and include cloud folders" {
     if std.os.windows() {return}

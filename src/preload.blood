@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Only the first viewport may use the larger queue, while the platform
 // initializes graphics. Returning the first reply directly preserves FIFO

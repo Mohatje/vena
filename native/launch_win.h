@@ -2,7 +2,7 @@
 // Use this only on plugged-in machines with spare cores and a small window.
 // A large software surface would make the first interactions noticeably slow.
 // This header is compiled inside the pinned Blood D3D12 translation unit.
-#define VENA_DEVICE_READY (WM_APP+137)
+#define HAREPATH_DEVICE_READY (WM_APP+137)
 #define BOOT_IMAGE_LIMIT (32u*1024u*1024u)
 
 typedef struct {
@@ -10,7 +10,7 @@ typedef struct {
     unsigned w, h;
 } BootImage;
 
-typedef struct VenaStartup {
+typedef struct HarepathStartup {
     HANDLE thread;
     volatile LONG finished;
     UiGpu next;
@@ -18,11 +18,11 @@ typedef struct VenaStartup {
     SRWLOCK lock;
     BootImage latest[MAX_IMAGES];
     size_t bytes;
-} VenaStartup;
+} HarepathStartup;
 
-static bool vena_parallel_start(const UiGpu *g) {
+static bool harepath_parallel_start(const UiGpu *g) {
     if (g->surf.kind!=UI_WIN_SURFACE_DCOMP || !g->surf.hwnd || g->surf.prefer_warp ||
-        env_is_one("BLOOD_UI_FORCE_WARP") || env_is_one("VENA_DIRECT_GPU") ||
+        env_is_one("BLOOD_UI_FORCE_WARP") || env_is_one("HAREPATH_DIRECT_GPU") ||
         env_is_one("BLOOD_UI_D3D12_DEBUG") || GetSystemMetrics(SM_REMOTESESSION) ||
         (double)g->width_pt*g->height_pt*g->scale*g->scale>1500000.0) return false;
     SYSTEM_POWER_STATUS power;
@@ -31,10 +31,10 @@ static bool vena_parallel_start(const UiGpu *g) {
         GetSystemPowerStatus(&power) && power.ACLineStatus==1 && !power.SystemStatusFlag;
 }
 
-// The latest revision of each live Vena image is enough. Never hold the
+// The latest revision of each live Harepath image is enough. Never hold the
 // lock while making a graphics call or waiting for the other device.
-static void vena_keep_image(UiGpu *g,uint32_t slot,const uint8_t *src,unsigned w,unsigned h) {
-    VenaStartup *b=g->startup;
+static void harepath_keep_image(UiGpu *g,uint32_t slot,const uint8_t *src,unsigned w,unsigned h) {
+    HarepathStartup *b=g->startup;
     if (!b || !slot || slot>MAX_IMAGES || b->failed) return;
     size_t size=(size_t)w*h*4;
     uint8_t *p=NULL;
@@ -58,7 +58,7 @@ static void vena_keep_image(UiGpu *g,uint32_t slot,const uint8_t *src,unsigned w
     free(p);
 }
 
-static bool vena_replay_images(VenaStartup *b) {
+static bool harepath_replay_images(HarepathStartup *b) {
     for (unsigned i=0;i<MAX_IMAGES;i++) {
         AcquireSRWLockExclusive(&b->lock);
         BootImage image=b->latest[i];
@@ -74,8 +74,8 @@ static bool vena_replay_images(VenaStartup *b) {
     return true;
 }
 
-static DWORD WINAPI vena_prepare_device(void *arg) {
-    VenaStartup *b=arg;
+static DWORD WINAPI harepath_prepare_device(void *arg) {
+    HarepathStartup *b=arg;
     UiGpu *g=&b->next;
     HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
     // The WARP device has already initialized Blood's process-wide debug
@@ -92,30 +92,30 @@ static DWORD WINAPI vena_prepare_device(void *arg) {
         if (g->shared) {
             g->fence_ev=CreateEventW(NULL,FALSE,FALSE,NULL);
             g->preparing=true;
-            b->ok=g->fence_ev && create_gpu_objects(g) && vena_replay_images(b);
+            b->ok=g->fence_ev && create_gpu_objects(g) && harepath_replay_images(b);
             g->preparing=false;
         }
     }
     if (!g->shared && hardware) shared_destroy(hardware);
     if (SUCCEEDED(hr)) CoUninitialize();
     InterlockedExchange(&b->finished,1);
-    PostMessageW((HWND)g->surf.hwnd,VENA_DEVICE_READY,0,0);
+    PostMessageW((HWND)g->surf.hwnd,HAREPATH_DEVICE_READY,0,0);
     return 0;
 }
 
-static void vena_start_device(UiGpu *g) {
-    VenaStartup *b=calloc(1,sizeof *b);
+static void harepath_start_device(UiGpu *g) {
+    HarepathStartup *b=calloc(1,sizeof *b);
     if (!b) return;
     InitializeSRWLock(&b->lock);
     b->next.surf=g->surf;
     b->next.surf.prefer_warp=false;
-    b->thread=CreateThread(NULL,0,vena_prepare_device,b,0,NULL);
+    b->thread=CreateThread(NULL,0,harepath_prepare_device,b,0,NULL);
     if (!b->thread) {free(b);return;}
     g->startup=b;
 }
 
 // The owner thread alone handles swap chains and their wait handles.
-static bool vena_switch_device(UiGpu *g,VenaStartup *b) {
+static bool harepath_switch_device(UiGpu *g,HarepathStartup *b) {
     UiGpu *next=&b->next;
     if (!b->ok || b->failed || g->device_lost || next->device_lost ||
         ID3D12Device_GetDeviceRemovedReason(next->shared->device)!=S_OK) return false;
@@ -123,7 +123,7 @@ static bool vena_switch_device(UiGpu *g,VenaStartup *b) {
     next->width_pt=g->width_pt;
     next->height_pt=g->height_pt;
     next->scale=g->scale;
-    if (!configure_targets(next) || !vena_replay_images(b)) return false;
+    if (!configure_targets(next) || !harepath_replay_images(b)) return false;
     for (unsigned i=0;i<MAX_IMAGES;i++) {
         const TexSlot *s=&g->images[i],*to=&next->images[i];
         if (!s->tex) {
@@ -149,7 +149,7 @@ static bool vena_switch_device(UiGpu *g,VenaStartup *b) {
     return true;
 }
 
-static void vena_free_device(VenaStartup *b) {
+static void harepath_free_device(HarepathStartup *b) {
     UiGpu *g=&b->next;
     if (g->shared) {
         release_gpu_objects(g,false);
@@ -160,16 +160,16 @@ static void vena_free_device(VenaStartup *b) {
     free(b);
 }
 
-static DWORD WINAPI vena_retire_device(void *arg) {
+static DWORD WINAPI harepath_retire_device(void *arg) {
     HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
-    vena_free_device(arg);
+    harepath_free_device(arg);
     if (SUCCEEDED(hr)) CoUninitialize();
     return 0;
 }
 
 // A driver may send window messages during teardown. Keep servicing those
 // synchronous sends even when the window closes during device creation.
-static void vena_join_device(HANDLE thread) {
+static void harepath_join_device(HANDLE thread) {
     while (MsgWaitForMultipleObjectsEx(1,&thread,INFINITE,QS_SENDMESSAGE,MWMO_INPUTAVAILABLE)==WAIT_OBJECT_0+1) {
         MSG msg;
         PeekMessageW(&msg,NULL,0,0,PM_NOREMOVE|PM_QS_SENDMESSAGE);
@@ -178,17 +178,17 @@ static void vena_join_device(HANDLE thread) {
     CloseHandle(thread);
 }
 
-static void vena_poll_device(UiGpu *g,bool closing) {
+static void harepath_poll_device(UiGpu *g,bool closing) {
     if (g->retiring && (closing || WaitForSingleObject(g->retiring,0)==WAIT_OBJECT_0)) {
-        vena_join_device(g->retiring);
+        harepath_join_device(g->retiring);
         g->retiring=NULL;
     }
-    VenaStartup *b=g->startup;
+    HarepathStartup *b=g->startup;
     if (!b || (!closing && !InterlockedCompareExchange(&b->finished,0,0))) return;
     g->startup=NULL;
-    vena_join_device(b->thread);
-    if (!closing) (void)vena_switch_device(g,b);
+    harepath_join_device(b->thread);
+    if (!closing) (void)harepath_switch_device(g,b);
     drop_targets(&b->next);
     release_swapchain(&b->next);
-    if (closing || !(g->retiring=CreateThread(NULL,0,vena_retire_device,b,0,NULL))) vena_free_device(b);
+    if (closing || !(g->retiring=CreateThread(NULL,0,harepath_retire_device,b,0,NULL))) harepath_free_device(b);
 }

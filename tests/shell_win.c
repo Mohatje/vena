@@ -27,7 +27,7 @@ static void test_popup(const uint8_t *paths,size_t n,UINT flags) {
     assert(extra && GetMenuItemCount(extra)==3 && GetMenuItemID(extra,0)==APP_FIRST);
     assert(app_verb(menu,GetMenuItemID(extra,2),flags)==APP_FIRST+2);
     assert(!app_verb(menu,0,flags));
-    printf("Shell popup flags %u has %d Windows slots and %d Vena entries\n",flags,total-2,GetMenuItemCount(extra));
+    printf("Shell popup flags %u has %d Windows slots and %d Harepath entries\n",flags,total-2,GetMenuItemCount(extra));
     DestroyMenu(popup);
     IContextMenu_Release(menu);
     IShellItemArray_Release(items);
@@ -49,13 +49,13 @@ int main(void) {
     assert(SUCCEEDED(hr));
     const uint8_t sample[]="C:\\Data\\日本語.txt\0D:\\A \\🪟.txt";
     uint8_t result[8192]={0};
-    VenaFileInfo meta={0};
+    HarepathFileInfo meta={0};
     HGLOBAL blob=build_drop(sample,sizeof(sample)-1);
     assert(blob && accept_drop(blob,1));
-    assert(vena_payload(1,&meta)==sizeof(sample)-1 && meta.flags==1);
-    assert(vena_take(1,result,sizeof(result))==sizeof(sample)-1);
+    assert(harepath_payload(1,&meta)==sizeof(sample)-1 && meta.flags==1);
+    assert(harepath_take(1,result,sizeof(result))==sizeof(sample)-1);
     assert(!memcmp(result,sample,sizeof(sample)-1));
-    assert(vena_payload(1,&meta)==0);
+    assert(harepath_payload(1,&meta)==0);
     GlobalFree(blob);
     assert(!build_drop(sample,sizeof(sample)));
     HGLOBAL bad=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,64);
@@ -90,8 +90,8 @@ int main(void) {
     assert(SUCCEEDED(IDropTarget_DragOver(dest,MK_SHIFT,pt,&effect)) && effect==DROPEFFECT_MOVE);
     assert(SUCCEEDED(IDropTarget_Drop(dest,data,MK_SHIFT,pt,&effect)));
     assert(effect==DROPEFFECT_COPY && event_kind==V_LEAVE);
-    assert(vena_payload(1,&meta)==count && meta.flags==1);
-    assert(vena_take(1,result,sizeof(result))==count && !memcmp(paths,result,count));
+    assert(harepath_payload(1,&meta)==count && meta.flags==1);
+    assert(harepath_take(1,result,sizeof(result))==count && !memcmp(paths,result,count));
     window.dragging=TRUE;
     effect=DROPEFFECT_COPY|DROPEFFECT_MOVE;
     event_kind=0;
@@ -103,8 +103,8 @@ int main(void) {
     assert(!event_kind);
     assert(SUCCEEDED(IDropTarget_Drop(dest,data,0,pt,&effect)));
     assert(effect==DROPEFFECT_COPY && event_kind==V_FILES);
-    assert(vena_payload(1,&meta)==count && !meta.flags);
-    assert(vena_take(1,result,sizeof(result))==count && !memcmp(paths,result,count));
+    assert(harepath_payload(1,&meta)==count && !meta.flags);
+    assert(harepath_take(1,result,sizeof(result))==count && !memcmp(paths,result,count));
     window.dragging=FALSE;
     IDataObject_Release(data);
     IContextMenu *menu=NULL;

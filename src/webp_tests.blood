@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 test "WebP plane reduction counts odd borders without sampling decoder padding" {
     // The last column alone is white and the padding has a third value.

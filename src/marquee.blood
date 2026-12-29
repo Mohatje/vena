@@ -1,4 +1,4 @@
-namespace vena
+namespace harepath
 
 // Half-open cells in the virtual grid, independent of the current scroll.
 @derive(Copy,Eq)
